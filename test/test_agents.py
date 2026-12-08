@@ -4,6 +4,7 @@ from agtbox import core
 from agtbox.agents.bash import Bash
 from agtbox.agents.claude import Claude
 from agtbox.agents.codex import Codex
+from agtbox.agents.pi import Pi
 from agtbox.agents.omos import OMOS
 from agtbox.agents.opencode import Opencode
 
@@ -32,11 +33,26 @@ class AgentContract(unittest.TestCase):
         self.assertEqual(a.bin, f"{core.AGENT_TOOLS}/bin/codex")
         self.assertIn("OPENAI_API_KEY", a.env_forward)
 
+    def test_pi(self):
+        a = Pi()
+        self.assertEqual(a.bin, f"{core.AGENT_TOOLS}/bin/pi")
+        self.assertEqual(a.packages, ("@earendil-works/pi-coding-agent",))
+        self.assertIn("ANTHROPIC_API_KEY", a.env_forward)
+
+    def test_pi_downloaded_binaries_are_per_arch(self):
+        # Mounted inside ~/.pi, so it must come after the bind that supplies it.
+        dsts = [b.dst for b in Pi().binds]
+        parent, child = f"{core.HOME}/.pi", f"{core.HOME}/.pi/agent/bin"
+        self.assertLess(dsts.index(parent), dsts.index(child))
+        self.assertEqual(Pi().binds[dsts.index(child)].src,
+                         f"{core.AGENT_CACHE}/{core.ARCH}/pi/bin")
+
     def test_skill_bound_read_only_after_its_parent_bind(self):
         # The skill lives *inside* the agent's other binds, so each one must come
         # after the bind (if any) that supplies its parent directory.
         expected = {Claude: ".claude/skills", Codex: ".agents/skills",
-                    Opencode: ".agents/skills", OMOS: ".agents/skills"}
+                    Opencode: ".agents/skills", OMOS: ".agents/skills",
+                    Pi: ".agents/skills"}
         for cls, skills in expected.items():
             binds = cls().binds
             dst = f"{core.HOME}/{skills}/agent-box"

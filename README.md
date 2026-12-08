@@ -1,6 +1,6 @@
 # Agent Box
 
-Run terminal AI coding agents — **Claude Code**, **opencode**, and **OpenAI Codex** — inside an unprivileged sandbox, behind one small launcher. On Linux it uses **[bubblewrap](https://github.com/containers/bubblewrap)** over your host's own tools; on macOS (or any host without bwrap) it uses **podman** over a slim Linux image. Either way the agents are walled off from the rest of your machine, and the same per-user toolchain is shared between both.
+Run terminal AI coding agents — **Claude Code**, **opencode**, **OpenAI Codex**, and **pi** — inside an unprivileged sandbox, behind one small launcher. On Linux it uses **[bubblewrap](https://github.com/containers/bubblewrap)** over your host's own tools; on macOS (or any host without bwrap) it uses **podman** over a slim Linux image. Either way the agents are walled off from the rest of your machine, and the same per-user toolchain is shared between both.
 
 The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin shim over it.
 
@@ -26,19 +26,20 @@ cd agent-box
 ./bin/agtbox.py claude        # Claude Code in the current directory
 ./bin/agtbox.py opencode      # opencode
 ./bin/agtbox.py codex         # OpenAI Codex
+./bin/agtbox.py pi            # pi
 ```
 
-The **first** launch installs the toolchain (node + `uv` + the three CLIs + `gh`/`glab`) into `~/.local/share/agent-box` — a one-time download, done inside the sandbox so the installers can't touch your host (under podman it also builds the image first). `uv` is installed from its GitHub release tarball; later launches start instantly. Your current directory is bound into the sandbox **at the same absolute path**, so any path the agent prints is valid on your host. `bin/agtbox.py` can be run from anywhere.
+The **first** launch installs the toolchain (node + `uv` + the requested agent's CLI + `gh`/`glab`) into `~/.local/share/agent-box` — a one-time download, done inside the sandbox so the installers can't touch your host (under podman it also builds the image first). `uv` is installed from its GitHub release tarball; later launches start instantly. Your current directory is bound into the sandbox **at the same absolute path**, so any path the agent prints is valid on your host. `bin/agtbox.py` can be run from anywhere.
 
 ## Usage
 
 ```
-agtbox.py [flags] <claude|opencode|codex|bash> [-- agent args…]
+agtbox.py [flags] <claude|opencode|codex|pi|bash> [-- agent args…]
 ```
 
 Flags come **before** the agent name. To pass arguments to the agent, put them **after a `--` separator** — everything after `--` is forwarded verbatim (the same convention as `cargo run --`, `kubectl exec --`, `env`). A bare `agtbox.py <agent>` needs no `--`. Run `agtbox.py <agent> -- --help` for an agent's own help. `-h` shows the launcher's help.
 
-`bash` is a fourth agent choice: it drops you into an interactive shell **inside the sandbox** with the same binds and env, so you can audit/verify the sandbox setup directly (`agtbox.py bash`, or `agtbox.py bash -- -c '…'`) instead of finding the container/namespace and attaching. It runs the system `/usr/bin/bash`.
+`bash` is also an agent choice: it drops you into an interactive shell **inside the sandbox** with the same binds and env, so you can audit/verify the sandbox setup directly (`agtbox.py bash`, or `agtbox.py bash -- -c '…'`) instead of finding the container/namespace and attaching. It runs the system `/usr/bin/bash`.
 
 | Flag | Meaning |
 |------|---------|
@@ -60,7 +61,7 @@ Flags come **before** the agent name. To pass arguments to the agent, put them *
 ./bin/agtbox.py -u claude                              # update toolchain + claude, then run
 ```
 
-Session handling is just each agent's native syntax, after `--`: claude `--continue` / `--resume [ID]` / `--fork-session`; opencode `--continue` / `--session ID` / `--fork`; codex `resume [ID]` / `fork [ID]`.
+Session handling is just each agent's native syntax, after `--`: claude `--continue` / `--resume [ID]` / `--fork-session`; opencode `--continue` / `--session ID` / `--fork`; codex `resume [ID]` / `fork [ID]`; pi `--continue` / `--resume` / `--session ID` / `--fork ID`.
 
 opencode is **v2**, launched `--standalone` (a private server per run) with its shared background service disabled. Upgrading from v1: `./bin/agtbox.py -u opencode`. V1 plugins don't run under v2 — port them in your opencode config (`~/.config/agent-box/opencode`), which also gains a `service.json` to commit or gitignore.
 
@@ -129,9 +130,9 @@ testing), or `0` to force the shared database.
 - **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only**; `$HOME` and `/tmp` are fresh tmpfs; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, `~/.config/agent-box`, `~/.local/share/agent-box/<arch>` (only the per-arch toolchain dir — OpenCode's master credentials in `~/.local/share/agent-box/opencode/` stay outside the sandbox), `~/.local/state/agent-box`, `~/.cache/agent-box`. Nothing else on the host is even visible.
 - **Container sandbox (podman).** When bwrap isn't available, the same dirs are bind-mounted (`-v`, with `:ro` for `-r`) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs stay in the bind-mounted toolchain, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `-b` rebuilds it.
 - **Persistent toolchain + global installs.** `~/.local/share/agent-box/<arch>` holds node, `uv`, the agent CLIs, the `gh`/`glab` git-hosting CLIs, and anything an agent installs globally (`npm -g`, `uv tool`, `uv python install 3.12` — which also puts `python3.12` on the PATH — and `pip install --user`). It persists across runs and is shared between agents, so installs stick around and the CLIs can auto-update. It's **namespaced by CPU architecture** (`x86_64`, `aarch64`, …) so a single shared home can serve machines of different arches (see the shared-filesystem caveat below); your config and state stay un-namespaced and shared. Plain `pip install` targets the system Python, which is read-only in bwrap, so use `uv`, a venv, or `pip install --user`. Project dependencies still belong in the project (a `.venv`, `node_modules`, …).
-- **Config, wired straight in.** Each agent's config is bound from `~/.config/agent-box/<agent>` onto the path the agent expects (`~/.claude`, `~/.codex`, opencode's XDG dirs, `~/.claude.json`, `gh`/`glab`/`git` config so logins and git identity persist, and `~/.ssh` so SSH keys/`known_hosts` are available for git push). Drop your SSH key into `~/.config/agent-box/ssh/`. One dir to back up or wipe.
-- **Download caches** (npm/pip/uv) live in `~/.cache/agent-box` and persist, so re-installs are fast. The OpenCode and omos caches hold downloaded native binaries (e.g. `rg`), so they're per CPU arch: `~/.cache/agent-box/<arch>/opencode` and `…/omos`.
-- **A bundled skill.** `skills/agent-box/SKILL.md` tells the agent what its sandbox provides (`uv`/`uvx`/`npm`/`npx`/`gh`/`glab`, how to get more software without asking, what persists). It's mounted read-only as a single `agent-box` directory inside the agent's own skills dir (`~/.claude/skills` for Claude, `~/.agents/skills` for Codex, opencode, and omos), so the agent's own skills are untouched. Put your own skills in `~/.config/agent-box/claude/skills/` (Claude) or `~/.config/agent-box/opencode/skills/` (opencode). Don't name your own skill `agent-box`: that name is the bundled mount point, which also leaves an empty `agent-box` directory in your Claude skills folder.
+- **Config, wired straight in.** Each agent's config is bound from `~/.config/agent-box/<agent>` onto the path the agent expects (`~/.claude`, `~/.codex`, `~/.pi`, opencode's XDG dirs, `~/.claude.json`, `gh`/`glab`/`git` config so logins and git identity persist, and `~/.ssh` so SSH keys/`known_hosts` are available for git push). Drop your SSH key into `~/.config/agent-box/ssh/`. One dir to back up or wipe.
+- **Download caches** (npm/pip/uv) live in `~/.cache/agent-box` and persist, so re-installs are fast. The OpenCode and omos caches hold downloaded native binaries (e.g. `rg`), so they're per CPU arch: `~/.cache/agent-box/<arch>/opencode` and `…/omos`. So do the `fd`/`rg` binaries pi downloads (`…/pi/bin`).
+- **A bundled skill.** `skills/agent-box/SKILL.md` tells the agent what its sandbox provides (`uv`/`uvx`/`npm`/`npx`/`gh`/`glab`, how to get more software without asking, what persists). It's mounted read-only as a single `agent-box` directory inside the agent's own skills dir (`~/.claude/skills` for Claude, `~/.agents/skills` for Codex, opencode, omos, and pi), so the agent's own skills are untouched. Put your own skills in `~/.config/agent-box/claude/skills/` (Claude) or `~/.config/agent-box/opencode/skills/` (opencode). Don't name your own skill `agent-box`: that name is the bundled mount point, which also leaves an empty `agent-box` directory in your Claude skills folder.
 
 ## Pointing an agent at a local model
 
@@ -139,6 +140,7 @@ Serve the model yourself (e.g. LM Studio), then (these env vars are forwarded in
 
 - **Claude Code** — export `ANTHROPIC_BASE_URL` (and optionally `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_DEFAULT_SONNET_MODEL`).
 - **Codex** — set the endpoint in `~/.config/agent-box/codex/config.toml` (codex ignores `OPENAI_BASE_URL`), or `./bin/agtbox.py codex --oss --local-provider lmstudio`.
+- **pi** — add the endpoint to `~/.config/agent-box/pi/agent/models.json`.
 
 ## Layout
 
@@ -156,6 +158,7 @@ agtbox/
     opencode.py           # opencode
     omos.py               # omos (opencode-based)
     codex.py              # OpenAI Codex
+    pi.py                 # pi
     bash.py               # audit shell
   sandboxes/
     base.py               # Sandbox ABC
