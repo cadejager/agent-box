@@ -80,6 +80,7 @@ class Bwrap(Sandbox):
             "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin",
             "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
             "--ro-bind-try", "/opt", "/opt", "--ro-bind-try", "/cpe", "/cpe",
+            "--ro-bind-try", "/uenv", "/uenv",
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             "--tmpfs", core.HOME,
             "--bind", core.AGENT_TOOLS, core.AGENT_TOOLS,

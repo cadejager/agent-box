@@ -131,7 +131,7 @@ class BwrapArgv(LauncherTest):
             self.assertArg(argv, d)
         self.assertArg(argv, "--ro-bind")
         self.assertArg(argv, "--ro-bind-try")
-        for d in ("/sbin", "/opt", "/cpe"):
+        for d in ("/sbin", "/opt", "/cpe", "/uenv"):
             self.assertArg(argv, d)
         # ephemeral home + min /dev,/proc + isolation primitives
         self.assertArg(argv, "--tmpfs")
