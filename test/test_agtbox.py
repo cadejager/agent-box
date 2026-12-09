@@ -67,7 +67,7 @@ class LauncherTest(unittest.TestCase):
         self.tools = self.home / ".local/share/agent-box" / os.uname().machine
         (self.tools / "bin").mkdir(parents=True)
         (self.tools / "node/bin").mkdir(parents=True)
-        for b in ("claude", "opencode", "codex", "uv"):
+        for b in ("claude", "opencode", "codex", "pi", "uv"):
             self._exe(self.tools / "bin" / b)
         self._exe(self.tools / "node/bin/node")
         (self.tools / ".stamp").write_text("seeded\n")
@@ -319,6 +319,66 @@ class Tools(LauncherTest):
         self.assertEqual(rc, 0, err)
         i = len(argv) - 1 - argv[::-1].index(str(self.tools / "bin/opencode"))
         self.assertEqual(argv[i:], [str(self.tools / "bin/opencode"), "--standalone", "--continue"])
+
+
+class Pi(LauncherTest):
+    """pi mounts per-arch dirs INSIDE its ~/.pi config bind (fd/rg, installed
+    packages, the -e cache), so they must reach the sandbox after that bind."""
+
+    def _pi_binds(self):
+        cfg = self.home / ".config/agent-box"
+        cache = self.home / ".cache/agent-box" / os.uname().machine
+        agent = self.home / ".pi/agent"
+        return [
+            (cfg / "pi", self.home / ".pi"),
+            (cache / "pi/bin", agent / "bin"),
+            (self.tools / "pi/npm", agent / "npm"),
+            (self.tools / "pi/git", agent / "git"),
+            (cache / "pi/tmp", agent / "tmp"),
+        ]
+
+    def test_bwrap_nested_binds_in_order(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "pi")
+        self.assertEqual(rc, 0, err)
+        last = -1
+        for src, dst in self._pi_binds():
+            with self.subTest(dst=str(dst)):
+                i = argv.index(str(dst))
+                self.assertEqual(argv[i - 2:i + 1], ["--bind", str(src), str(dst)])
+                self.assertGreater(i, last)     # each nested bind after ~/.pi
+                last = i if dst == self.home / ".pi" else last
+                self.assertTrue(src.is_dir(), f"{src} not created on the host")
+        skill = self.home / ".agents/skills/agent-box"
+        i = argv.index(str(skill))
+        self.assertEqual(argv[i - 2], "--ro-bind")
+
+    def test_podman_nested_binds_in_order(self):
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "pi")
+        self.assertEqual(rc, 0, err)
+        idx = [argv.index(f"{src}:{dst}") for src, dst in self._pi_binds()]
+        self.assertEqual(idx[0], min(idx))     # ~/.pi before everything inside it
+        self.assertArg(argv, str(self.tools / "bin/pi"))
+
+    def test_args_pass_through_without_setup_run(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
+                                    "pi", "--", "--session", "S1")
+        self.assertEqual(rc, 0, err)
+        pi = str(self.tools / "bin/pi")
+        self.assertEqual(argv.count(pi), 1)           # no setup run
+        self.assertEqual(argv[argv.index(pi):], [pi, "--session", "S1"])
+
+    def test_no_api_keys_forwarded(self):
+        # pi relies on /login (auth.json); exported keys must not reach it.
+        keys = {"ANTHROPIC_API_KEY": "sek-a", "OPENAI_API_KEY": "sek-o",
+                "GEMINI_API_KEY": "sek-g", "ANTHROPIC_OAUTH_TOKEN": "sek-t"}
+        for engine in ("bwrap", "podman"):
+            with self.subTest(engine=engine):
+                rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "pi",
+                                            env_add=keys)
+                self.assertEqual(rc, 0, err)
+                for k, v in keys.items():
+                    self.assertFalse([a for a in argv if k in a or v in a],
+                                     f"{k} leaked into {engine} argv")
 
 
 class Bash(LauncherTest):
@@ -599,7 +659,7 @@ class ShimEntryPoint(unittest.TestCase):
         p = self._run_shim("-h")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("usage:", p.stdout.lower())
-        for agent in ("bash", "claude", "codex", "opencode"):
+        for agent in ("bash", "claude", "codex", "opencode", "pi"):
             self.assertIn(agent, p.stdout)         # dynamically-discovered agent choices
         for flag in ("-s", "-w", "-u"):
             self.assertIn(flag, p.stdout)          # renamed/new flags surfaced
