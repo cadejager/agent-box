@@ -37,7 +37,7 @@ class AgentContract(unittest.TestCase):
         a = Pi()
         self.assertEqual(a.bin, f"{core.AGENT_TOOLS}/bin/pi")
         self.assertEqual(a.packages, ("@earendil-works/pi-coding-agent",))
-        self.assertIn("ANTHROPIC_API_KEY", a.env_forward)
+        self.assertEqual(a.env_forward, ())  # credentials come from /login
 
     def test_pi_native_code_is_per_arch(self):
         # fd/rg, installed packages and the -e cache hold native code, so each is

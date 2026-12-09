@@ -5,9 +5,9 @@ from agtbox.agents.base import Agent
 class Pi(Agent):
     name = "pi"
     packages = ("@earendil-works/pi-coding-agent",)
-    env_forward = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
-                   "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY",
-                   "MISTRAL_API_KEY", "XAI_API_KEY")
+    # No env_forward: sign in with pi's own /login, which persists the credential
+    # in ~/.pi/agent/auth.json (bound from AGENT_CONFIG), like opencode. Keeps
+    # API keys out of the host shell env.
 
     @property
     def binds(self):

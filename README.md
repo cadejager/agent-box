@@ -63,6 +63,8 @@ Flags come **before** the agent name. To pass arguments to the agent, put them *
 
 Session handling is just each agent's native syntax, after `--`: claude `--continue` / `--resume [ID]` / `--fork-session`; opencode `--continue` / `--session ID` / `--fork`; codex `resume [ID]` / `fork [ID]`; pi `--continue` / `--resume` / `--session ID` / `--fork ID`.
 
+pi signs in with its own `/login` (subscription OAuth or a pasted API key), saved in `~/.config/agent-box/pi/agent/auth.json`, so it persists across runs and projects. Agent Box doesn't forward provider API-key env vars into pi, so an exported `ANTHROPIC_API_KEY` etc. won't reach it.
+
 opencode is **v2**, launched `--standalone` (a private server per run) with its shared background service disabled. Upgrading from v1: `./bin/agtbox.py -u opencode`. V1 plugins don't run under v2 — port them in your opencode config (`~/.config/agent-box/opencode`), which also gains a `service.json` to commit or gitignore.
 
 OpenCode shares its **config, state, cache, and software environment** across
