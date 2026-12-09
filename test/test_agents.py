@@ -39,13 +39,23 @@ class AgentContract(unittest.TestCase):
         self.assertEqual(a.packages, ("@earendil-works/pi-coding-agent",))
         self.assertIn("ANTHROPIC_API_KEY", a.env_forward)
 
-    def test_pi_downloaded_binaries_are_per_arch(self):
-        # Mounted inside ~/.pi, so it must come after the bind that supplies it.
-        dsts = [b.dst for b in Pi().binds]
-        parent, child = f"{core.HOME}/.pi", f"{core.HOME}/.pi/agent/bin"
-        self.assertLess(dsts.index(parent), dsts.index(child))
-        self.assertEqual(Pi().binds[dsts.index(child)].src,
-                         f"{core.AGENT_CACHE}/{core.ARCH}/pi/bin")
+    def test_pi_native_code_is_per_arch(self):
+        # fd/rg, installed packages and the -e cache hold native code, so each is
+        # bound from a per-arch dir, mounted inside ~/.pi after the bind for it.
+        binds = Pi().binds
+        dsts = [b.dst for b in binds]
+        parent = dsts.index(f"{core.HOME}/.pi")
+        expected = {
+            "bin": f"{core.AGENT_CACHE}/{core.ARCH}/pi/bin",
+            "npm": f"{core.AGENT_TOOLS}/pi/npm",
+            "git": f"{core.AGENT_TOOLS}/pi/git",
+            "tmp": f"{core.AGENT_CACHE}/{core.ARCH}/pi/tmp",
+        }
+        for sub, src in expected.items():
+            child = dsts.index(f"{core.HOME}/.pi/agent/{sub}")
+            self.assertLess(parent, child)
+            self.assertEqual(binds[child].src, src)
+            self.assertIn(f"/{core.ARCH}", binds[child].src)
 
     def test_skill_bound_read_only_after_its_parent_bind(self):
         # The skill lives *inside* the agent's other binds, so each one must come
