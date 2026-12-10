@@ -26,10 +26,18 @@ def skill_bind(skills_dir):
     return Bind(SKILL_SRC, f"{skills_dir}/{SKILL_NAME}", "ro")
 
 
+def claude_binds():
+    """Claude Code's config and login. Shared by every agent that can run it."""
+    return [
+        Bind(f"{AGENT_CONFIG}/claude", f"{HOME}/.claude"),
+        Bind(f"{AGENT_CONFIG}/claude.json", f"{HOME}/.claude.json", "file"),
+    ]
+
+
 @dataclass
 class Bind:
     """A host->sandbox mount. kind: 'dir'/'file' both emit a bind arg (file is
-    seeded '{}' if absent); 'ro' is a read-only bind of an existing
+    seeded '{}' if absent or empty); 'ro' is a read-only bind of an existing
     host path (never created); 'seed' emits NO bind arg -- it is written inside an
     already-bound dir (see core.ensure_sources)."""
     src: str
@@ -101,7 +109,7 @@ SHARED_BINDS = [
 def ensure_sources(binds):
     """Create host-side bind sources so a fresh user can launch. `binds` is the
     full merged list (shared + agent). dir/file -> create the dir; file -> seed
-    '{}' if absent; ro -> must already exist (else exit with a clear error); seed -> create an empty file inside its (already-created) dir.
+    '{}' if absent or empty; ro -> must already exist (else exit with a clear error); seed -> create an empty file inside its (already-created) dir.
     NB: synthetic passwd/group identity files are NOT generated here -- they are a
     bwrap-only concern, generated in Bwrap.prepare."""
     for d in (AGENT_TOOLS, f"{AGENT_CACHE}/npm", f"{AGENT_CACHE}/pip", f"{AGENT_CACHE}/uv"):
@@ -111,7 +119,7 @@ def ensure_sources(binds):
             os.makedirs(b.src, exist_ok=True)
         elif b.kind == "file":
             os.makedirs(os.path.dirname(b.src), exist_ok=True)
-            if not os.path.exists(b.src):
+            if not os.path.exists(b.src) or os.path.getsize(b.src) == 0:
                 with open(b.src, "w") as fh:
                     fh.write("{}")
         elif b.kind == "ro":
