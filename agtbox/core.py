@@ -26,6 +26,14 @@ def skill_bind(skills_dir):
     return Bind(SKILL_SRC, f"{skills_dir}/{SKILL_NAME}", "ro")
 
 
+def claude_binds():
+    """Claude Code's config and login. Shared by every agent that can run it."""
+    return [
+        Bind(f"{AGENT_CONFIG}/claude", f"{HOME}/.claude"),
+        Bind(f"{AGENT_CONFIG}/claude.json", f"{HOME}/.claude.json", "file"),
+    ]
+
+
 @dataclass
 class Bind:
     """A host->sandbox mount. kind: 'dir'/'file' both emit a bind arg (file is
