@@ -73,6 +73,13 @@ If the agent supports skills, also add `core.skill_bind(<its skills dir>)`
 `skills/agent-box` read-only *inside* that dir, beside the user's own skills.
 `bash` deliberately has none.
 
+**Nested binds go after their parent.** A bind whose dest is *inside* another
+of the agent's binds must come later in the list, or the parent mount hides it.
+Use this to split per-arch native code out of an otherwise shared config dir:
+`pi.py` binds `~/.pi` from `AGENT_CONFIG`, then mounts `~/.pi/agent/{bin,tmp}`
+from `{core.AGENT_CACHE}/{core.ARCH}/pi` and `~/.pi/agent/{npm,git}` from
+`{core.AGENT_TOOLS}/pi` on top of it.
+
 ## Worked example
 
 A hypothetical `gemini` agent (npm package `@google/gemini-cli`, config in
@@ -99,5 +106,5 @@ its config persists under `~/.config/agent-box/gemini`, and `GEMINI_API_KEY` is
 forwarded when you have it exported.
 
 See `claude.py` (dir + JSON-file binds, several forwards), `opencode.py` (shared
-data/state/config/cache, and per-project databases and locks on network filesystems), `codex.py` (minimal), and `bash.py` (degenerate: a system
+data/state/config/cache, and per-project databases and locks on network filesystems), `codex.py` (minimal), `pi.py` (per-arch binds nested inside its config bind, no env forwards — it signs in with its own `/login`), and `bash.py` (degenerate: a system
 binary, no packages/binds/env) for real examples.

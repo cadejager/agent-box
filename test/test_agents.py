@@ -55,7 +55,6 @@ class AgentContract(unittest.TestCase):
             child = dsts.index(f"{core.HOME}/.pi/agent/{sub}")
             self.assertLess(parent, child)
             self.assertEqual(binds[child].src, src)
-            self.assertIn(f"/{core.ARCH}", binds[child].src)
 
     def test_skill_bound_read_only_after_its_parent_bind(self):
         # The skill lives *inside* the agent's other binds, so each one must come
