@@ -187,7 +187,7 @@ class PathChecks(_HomeCase):
 
     def test_check_mount_paths_refuses_home_ancestors_and_agent_box(self):
         home = self.home
-        for bad in (home, home.parent, "/", f"{home}/.agent-box", f"{home}/.agent-box/opencode"):
+        for bad in (home, home.parent, "/", f"{home}/.agent-box"):
             with self.assertRaises(SystemExit, msg=str(bad)):
                 self.c.check_mount_paths([str(bad)])
 
@@ -202,15 +202,11 @@ class PathChecks(_HomeCase):
         home = self.home
         self.c.check_mount_paths([f"{home}/src/proj", f"{home}/.config", f"{home}/.agent-boxes"])
 
-    def test_check_mount_paths_refuses_anything_in_agent_box(self):
-        # Including other homes: ~/.agent-box is never mounted by hand.
+    def test_check_mount_paths_allows_inside_agent_box(self):
         ab = f"{self.home}/.agent-box"
-        for bad in (f"{ab}/home", f"{ab}/other-home", f"{ab}/opencode/h_abc/credentials.json",
-                    f"{ab}/passwd"):
-            with self.assertRaises(SystemExit, msg=bad):
-                self.c.check_mount_paths([bad])
+        self.c.check_mount_paths([f"{ab}/home", f"{ab}/other-home", f"{ab}/opencode/h_abc"])
 
-    def test_check_home_path_allows_homes_inside_agent_box_only(self):
+    def test_check_home_path_refuses_agent_box_and_above_only(self):
         ab = f"{self.home}/.agent-box"
         self.c.check_home_path(f"{ab}/home", "bwrap")
         self.c.check_home_path(f"{ab}/other-home", "bwrap")
@@ -251,7 +247,7 @@ class PathChecksSymlinks(_HomeCase):
 
     def test_resolved_form_of_agent_box_refused(self):
         home, link, c = self._linked()
-        for bad in (f"{home}/.agent-box", f"{home}/.agent-box/opencode", f"{home}/.agent-box/home"):
+        for bad in (f"{home}/.agent-box", str(home)):
             with self.assertRaises(SystemExit, msg=bad), mock.patch.object(sys, "stderr", io.StringIO()):
                 c.check_mount_paths([bad])
 

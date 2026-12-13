@@ -61,31 +61,24 @@ def _refuse(path, reason):
     sys.exit(1)
 
 
-def _check_one(path, home_ok=False):
-    """Refuse a path that is or contains the real home, or that is, contains or
-    (unless `home_ok`: an Agent Box home may live there) is inside ~/.agent-box."""
+def _check_one(path):
+    """Refuse a path that is, or contains, the real home or ~/.agent-box."""
     forms = {path, os.path.realpath(path)}
-    homes = {HOME, os.path.realpath(HOME)}
-    boxes = {AGENT_BOX, os.path.realpath(AGENT_BOX)}
-    if any(_is_ancestor_or_equal(f, h) for f in forms for h in homes):
-        _refuse(path, "it is or contains your home directory.")
-    if any(_is_ancestor_or_equal(f, b) for f in forms for b in boxes):
-        _refuse(path, "it is or contains Agent Box's host-only ~/.agent-box.")
-    if not home_ok and any(_is_ancestor_or_equal(b, f) for f in forms for b in boxes):
-        _refuse(path, "it is inside Agent Box's host-only ~/.agent-box.")
+    for targets, what in (({HOME, os.path.realpath(HOME)}, "your home directory"),
+                          ({AGENT_BOX, os.path.realpath(AGENT_BOX)}, "Agent Box's ~/.agent-box")):
+        if any(_is_ancestor_or_equal(f, t) for f in forms for t in targets):
+            _refuse(path, f"it is or contains {what}.")
 
 
 def check_mount_paths(paths):
-    """Exit 1 if any path is, or contains, the real home, or is, contains or is
-    inside ~/.agent-box."""
+    """Exit 1 if any path is, or contains, the real home or ~/.agent-box."""
     for p in paths:
         _check_one(p)
 
 
 def check_home_path(home, sandbox_name):
-    """The same for an Agent Box home, which may sit inside ~/.agent-box; on
-    macOS+podman it must also sit inside $HOME."""
-    _check_one(home, home_ok=True)
+    """The same for an Agent Box home; on macOS+podman it must also sit inside $HOME."""
+    _check_one(home)
     if sys.platform == "darwin" and sandbox_name == "podman":
         if not any(_is_ancestor_or_equal(h, home) and os.path.normpath(h) != os.path.normpath(home)
                    for h in {HOME, os.path.realpath(HOME)}):
