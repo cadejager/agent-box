@@ -1,5 +1,7 @@
 """Core constants, the Bind type, env tables, and host-side source setup."""
+import hashlib
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -8,7 +10,26 @@ if not HOME:
     print("Error: HOME is not set.", file=sys.stderr)
     sys.exit(1)
 
-ARCH = os.uname().machine
+
+
+def normalize_arch(machine):
+    """macOS reports arm64 where Linux says aarch64; anything else is unchanged."""
+    return "aarch64" if machine == "arm64" else machine
+
+
+def path_id(path, sep):
+    """`<sanitized basename of realpath><sep><12 hex of sha256(realpath)>`."""
+    real = os.path.realpath(path)
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real)) or "root"
+    return f"{base}{sep}{hashlib.sha256(os.fsencode(real)).hexdigest()[:12]}"
+
+
+ARCH = normalize_arch(os.uname().machine)
+AGENT_BOX = f"{HOME}/.agent-box"
+DEFAULT_HOME = f"{AGENT_BOX}/home"
+# Home-relative paths stored per arch (<path>_<arch> on the host) and mounted over <path>.
+PER_ARCH_PATHS = (".local/bin", ".local/lib", ".local/include", ".local/share/uv", ".cache")
+STAMP = f"{HOME}/.local/lib/agent-box.stamp"
 AGENT_TOOLS = f"{HOME}/.local/share/agent-box/{ARCH}"
 AGENT_CONFIG = f"{HOME}/.config/agent-box"
 AGENT_STATE = f"{HOME}/.local/state/agent-box"

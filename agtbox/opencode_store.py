@@ -16,9 +16,7 @@ from agtbox import core
 
 def project_id(app_dir):
     """`<basename>-<12 hex of sha256(realpath)>`: readable, unique per path."""
-    real = os.path.realpath(app_dir)
-    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real)) or "root"
-    return f"{base}-{hashlib.sha256(os.fsencode(real)).hexdigest()[:12]}"
+    return core.path_id(app_dir, "-")
 
 
 def master_dir():

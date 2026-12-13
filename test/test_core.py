@@ -35,6 +35,19 @@ class _HomeCase(unittest.TestCase):
 
 
 class Constants(unittest.TestCase):
+    def test_normalize_arch(self):
+        self.assertEqual(_canon_core.normalize_arch("arm64"), "aarch64")
+        self.assertEqual(_canon_core.normalize_arch("aarch64"), "aarch64")
+        self.assertEqual(_canon_core.normalize_arch("x86_64"), "x86_64")
+
+    def test_path_id_shape(self):
+        d = Path(tempfile.mkdtemp()) / "my proj"
+        d.mkdir()
+        self.addCleanup(shutil.rmtree, d.parent, ignore_errors=True)
+        pid = _canon_core.path_id(str(d), "_")
+        self.assertRegex(pid, r"^my_proj_[0-9a-f]{12}$")
+        self.assertEqual(_canon_core.path_id(str(d), "-")[:-13], "my_proj")
+
     def test_arch_namespaced_paths(self):
         home = Path(tempfile.mkdtemp())
         c = fresh_core(home)
