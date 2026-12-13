@@ -79,6 +79,15 @@ class AgentContract(unittest.TestCase):
             self.assertEqual(srcs[f"{core.HOME}/.cache/opencode"],
                              f"{core.AGENT_CACHE}/{core.ARCH}/{name}")
 
+    def test_opencode_and_omos_share_the_claude_login(self):
+        # claude-agent tools run Claude Code inside opencode, which keeps its login
+        # in ~/.claude and ~/.claude.json; unbound they die with the tmpfs home.
+        claude = [b for b in Claude().binds if b.kind != "ro"]
+        self.assertEqual(len(claude), 2)
+        for cls in (Opencode, OMOS):
+            for bind in claude:
+                self.assertIn(bind, cls().binds, cls.__name__)
+
     def test_bash_has_no_skill(self):
         self.assertFalse(any(b.kind == "ro" for b in Bash().binds))
 

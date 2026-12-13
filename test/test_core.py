@@ -114,6 +114,17 @@ class EnsureSources(_HomeCase):
                           *c.SHARED_BINDS])
         self.assertEqual((cfg / "claude.json").read_text(), '{"real":"login-state"}')
 
+    def test_empty_file_bind_is_reseeded(self):
+        # A 0-byte claude.json is not valid JSON and holds nothing worth keeping.
+        home = self._home()
+        c = fresh_core(home)
+        cfg = home / ".config/agent-box"
+        cfg.mkdir(parents=True)
+        (cfg / "claude.json").touch()
+        c.ensure_sources([c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
+                          *c.SHARED_BINDS])
+        self.assertEqual((cfg / "claude.json").read_text(), "{}")
+
     def test_normalize_rw_wins_over_ro_with_warning(self):
         c = fresh_core(self._home())
         d = Path(tempfile.mkdtemp())
