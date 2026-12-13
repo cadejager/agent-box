@@ -1,4 +1,5 @@
-import importlib.util, os, shutil, tempfile, unittest
+import importlib.util, io, os, shutil, sys, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 import agtbox.core as _canon_core
 
@@ -199,3 +200,48 @@ class SkillBind(_HomeCase):
         c = fresh_core(home)
         c.ensure_sources([c.Bind(f"{c.AGENT_CACHE}/{c.ARCH}/opencode", "/x"), *c.SHARED_BINDS])
         self.assertTrue((Path(c.AGENT_CACHE) / c.ARCH / "opencode").is_dir())
+
+
+class PathChecks(_HomeCase):
+    def setUp(self):
+        self.home = self._home()
+        self.c = fresh_core(self.home)
+
+    def test_check_mount_paths_refuses_home_ancestors_and_host_only(self):
+        home = self.home
+        for bad in (home, home.parent, "/", f"{home}/.agent-box", f"{home}/.agent-box/opencode"):
+            with self.assertRaises(SystemExit, msg=str(bad)):
+                self.c.check_mount_paths([str(bad)])
+
+    def test_check_mount_paths_refuses_realpath_of_home(self):
+        link = self.home.parent / "link"
+        link.symlink_to(self.home)
+        c = fresh_core(link)
+        with self.assertRaises(SystemExit):
+            c.check_mount_paths([str(self.home)])
+
+    def test_check_mount_paths_allows_inside_home_and_other_homes(self):
+        home = self.home
+        self.c.check_mount_paths([f"{home}/src/proj", f"{home}/.agent-box/home", f"{home}/.config"])
+
+    def test_component_not_prefix(self):
+        self.c.check_mount_paths([f"{self.home}x"])
+
+    def test_refusal_exit_code_and_message(self):
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err), self.assertRaises(SystemExit) as cm:
+            self.c.check_mount_paths([str(self.home)])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn(f"Error: refusing to mount {self.home}: ", err.getvalue())
+
+    def test_check_home_path_same_checks(self):
+        with self.assertRaises(SystemExit):
+            self.c.check_home_path(str(self.home), "bwrap")
+        self.c.check_home_path(f"{self.home}/.agent-box/home", "bwrap")
+
+    def test_check_home_path_darwin_podman_outside_home(self):
+        with mock.patch.object(sys, "platform", "darwin"):
+            with self.assertRaises(SystemExit):
+                self.c.check_home_path("/opt/h", "podman")
+            self.c.check_home_path("/opt/h", "bwrap")
+            self.c.check_home_path(f"{self.home}/h", "podman")

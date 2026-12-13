@@ -27,6 +27,45 @@ def path_id(path, sep):
 ARCH = normalize_arch(os.uname().machine)
 AGENT_BOX = f"{HOME}/.agent-box"
 DEFAULT_HOME = f"{AGENT_BOX}/home"
+# Host-only Agent Box files: never mounted into a sandbox.
+HOST_ONLY = (f"{AGENT_BOX}/opencode", f"{AGENT_BOX}/passwd", f"{AGENT_BOX}/group")
+
+
+def _is_ancestor_or_equal(path, target):
+    """True when `path` equals `target` or is a parent of it, by path components."""
+    a = os.path.normpath(path).split(os.sep)
+    b = os.path.normpath(target).split(os.sep)
+    a = [x for x in a if x]
+    b = [x for x in b if x]
+    return b[:len(a)] == a
+
+
+def _refuse(path, reason):
+    print(f"Error: refusing to mount {path}: {reason}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _check_one(path):
+    protected_home = {HOME, os.path.realpath(HOME)}
+    if any(_is_ancestor_or_equal(path, h) for h in protected_home):
+        _refuse(path, "it is or contains your home directory.")
+    if any(_is_ancestor_or_equal(path, h) for h in HOST_ONLY):
+        _refuse(path, "it is or contains Agent Box's host-only files.")
+
+
+def check_mount_paths(paths):
+    """Exit 1 if any path is, or contains, the real home or Agent Box's host-only files."""
+    for p in paths:
+        _check_one(p)
+
+
+def check_home_path(home, sandbox_name):
+    """Same checks for an Agent Box home; on macOS+podman it must also sit inside $HOME."""
+    _check_one(home)
+    if sys.platform == "darwin" and sandbox_name == "podman":
+        if not any(_is_ancestor_or_equal(h, home) and os.path.normpath(h) != os.path.normpath(home)
+                   for h in {HOME, os.path.realpath(HOME)}):
+            _refuse(home, "with podman on macOS it must be inside your home directory.")
 # Home-relative paths stored per arch (<path>_<arch> on the host) and mounted over <path>.
 PER_ARCH_PATHS = (".local/bin", ".local/lib", ".local/include", ".local/share/uv", ".cache")
 STAMP = f"{HOME}/.local/lib/agent-box.stamp"
