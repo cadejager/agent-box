@@ -1,9 +1,9 @@
-"""Core constants, the Bind type, env tables, and host-side path checks."""
+"""Core constants, env tables, and host-side helpers."""
 import hashlib
 import os
 import re
 import sys
-from dataclasses import dataclass
+import stat
 
 HOME = os.environ.get("HOME")
 if not HOME:
@@ -47,20 +47,40 @@ def ensure_agent_box():
     return AGENT_BOX
 
 
-@dataclass
-class Bind:
-    """A host->sandbox mount: rw unless `ro`."""
-    src: str
-    dst: str
-    ro: bool = False
+HIDDEN_DIR = f"{AGENT_BOX}/hidden-dir"     # mounted ro over a hidden dir
+HIDDEN_FILE = f"{AGENT_BOX}/hidden-file"   # mounted ro over a hidden file
+
+
+def ensure_placeholders():
+    """Create the hide placeholders if missing and force them to mode 0000:
+    under bwrap a hidden path then denies every access; podman's container root
+    bypasses the mode and sees them empty (and read-only)."""
+    try:
+        os.mkdir(HIDDEN_DIR, 0)
+    except FileExistsError:
+        pass
+    try:
+        os.close(os.open(HIDDEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0))
+    except FileExistsError:
+        pass
+    for path, want_dir in ((HIDDEN_DIR, True), (HIDDEN_FILE, False)):
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+        if stat.S_ISDIR(st.st_mode) != want_dir or not (want_dir or stat.S_ISREG(st.st_mode)):
+            raise SystemExit(f"Error: {path} is not a {'directory' if want_dir else 'file'}.")
+        if st.st_uid != os.getuid():
+            raise SystemExit(f"Error: {path} is owned by another user.")
+        os.chmod(path, 0)
 
 
 def skill_mount(skills_dir):
-    """The bundled skill, read-only at <HOME>/<skills_dir>/<SKILL_NAME>."""
-    return Bind(SKILL_SRC, f"{HOME}/{skills_dir}/{SKILL_NAME}", True)
+    """The bundled skill, read-only at <HOME>/<skills_dir>/<SKILL_NAME>, on top of
+    every other layer so it always makes it in."""
+    from agtbox.mounts import SKILL, Mount
+    return Mount(f"{HOME}/{skills_dir}/{SKILL_NAME}", "ro", SKILL_SRC, SKILL, "skill")
 
 
-# Tools find everything at their native default paths inside the home.
 AGENT_ENV = [
     f"HOME={HOME}",
     f"PATH={HOME}/.local/bin:/usr/bin:/bin",
@@ -102,28 +122,3 @@ def resolve_env(extra_forward, extra_literal):
             pairs.append((name, os.environ[name]))
     pairs += [_kv(e) for e in [*ENV_LITERAL_GENERIC, *extra_literal]]
     return pairs
-
-
-def normalize_paths(app_dir, volumes, ro_volumes):
-    """Resolve app_dir and every extra volume to an absolute path."""
-    app_dir = os.path.realpath(app_dir)
-    # dict.fromkeys dedups while preserving order: a repeated -w/-r (same path twice)
-    # is a duplicate mount destination that podman rejects with an opaque error.
-    volumes = list(dict.fromkeys(os.path.realpath(v) for v in volumes))
-    ro_volumes = list(dict.fromkeys(os.path.realpath(v) for v in ro_volumes))
-    # A bind source must exist or the engine fails with an opaque error -- check
-    # up front and fail with a clear message instead.
-    for p in [app_dir, *volumes, *ro_volumes]:
-        if not os.path.exists(p):
-            print(f"Error: path does not exist: {p}", file=sys.stderr)
-            sys.exit(1)
-    # A path given as BOTH -w (rw) and -r (ro) would be a duplicate bind target and
-    # bwrap would reject it. Read-write wins -- drop it from ro_volumes and warn.
-    kept = []
-    for ro in ro_volumes:
-        if ro in volumes:
-            print(f"Warning: {ro} given as both -w (rw) and -r (ro); binding read-write.", file=sys.stderr)
-        else:
-            kept.append(ro)
-    ro_volumes = kept
-    return app_dir, volumes, ro_volumes

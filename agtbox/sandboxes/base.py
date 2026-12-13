@@ -79,15 +79,19 @@ class Sandbox(ABC):
     @abstractmethod
     def fmt_env(self, pairs): ...
     @abstractmethod
-    def fmt_bind(self, src, dst, ro): ...
+    def mount_entries(self):
+        """The sandbox layer: this sandbox's own system mounts (agtbox.mounts.Mount)."""
+    @abstractmethod
+    def fmt_mount(self, m):
+        """argv for one planned Mount."""
     @abstractmethod
     def build_run_argv(self, ctx, cmd=None, tty=None): ...
     @abstractmethod
     def install_machine(self): ...
     @abstractmethod
     def install(self, ctx, script, pairs):
-        """Run the install script with the home, its /tmp dir and the per-arch
-        binds mounted -- no project, skill or user mounts."""
+        """Run the install script with ctx.install_mounts -- no project, skill
+        or user mounts."""
 
     def command(self, ctx):
         return [ctx.harness.bin, *ctx.harness.default_args, *ctx.extra_args]
@@ -98,23 +102,11 @@ class Sandbox(ABC):
     def rebuild(self):
         pass
 
-    def arch_args(self, ctx):
-        """The per-arch siblings, rw over their native paths. They sit inside the
-        home, so they must follow its mount."""
+    def mount_args(self, mounts):
+        """Render a planned (already sorted) mount list, in order."""
         args = []
-        for b in ctx.arch_binds:
-            args += self.fmt_bind(b.src, b.dst, b.ro)
-        return args
-
-    def bind_args(self, ctx):
-        """What follows the project: the skill, then -w, then -r."""
-        args = []
-        if ctx.skill is not None:
-            args += self.fmt_bind(ctx.skill.src, ctx.skill.dst, ctx.skill.ro)
-        for m in ctx.volumes:
-            args += self.fmt_bind(m, m, False)
-        for m in ctx.ro_volumes:
-            args += self.fmt_bind(m, m, True)
+        for m in mounts:
+            args += self.fmt_mount(m)
         return args
 
     def env_args(self, ctx):

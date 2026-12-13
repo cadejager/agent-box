@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 from agtbox import core
+from agtbox.mounts import SANDBOX, Mount
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -75,43 +76,46 @@ class Bwrap(Sandbox):
             out += ["--setenv", k, v]
         return out
 
-    def fmt_bind(self, src, dst, ro):
-        return ["--ro-bind" if ro else "--bind", src, dst]
+    def mount_entries(self):
+        """System mounts every Linux needs; machine-specific ones (/opt, /uenv,
+        ...) go in the host config. The resolv.conf and CA-store entries fix
+        symlinks into /run and /var (see CLAUDE.md)."""
+        def ro(path, src=None, optional=False):
+            return Mount(path, "ro", src or path, SANDBOX, self.name, optional)
+        out = [ro("/usr"), ro("/etc")]
+        resolv = os.path.realpath("/etc/resolv.conf")
+        if resolv != "/etc/resolv.conf":
+            out.append(ro(resolv, optional=True))
+        out += [ro("/etc/passwd", f"{core.AGENT_BOX}/passwd"),
+                ro("/etc/group", f"{core.AGENT_BOX}/group"),
+                ro("/var/lib/ca-certificates", optional=True)]
+        out += [ro(p, optional=True) for p in ("/bin", "/sbin", "/lib", "/lib64")]
+        out += [Mount("/dev", "dev", None, SANDBOX, self.name),
+                Mount("/proc", "proc", None, SANDBOX, self.name)]
+        return out
+
+    def fmt_mount(self, m):
+        if m.kind == "dev":
+            return ["--dev", m.dst]
+        if m.kind == "proc":
+            return ["--proc", m.dst]
+        if m.kind == "rw":
+            return ["--bind", m.src, m.dst]
+        return ["--ro-bind-try" if m.optional else "--ro-bind", m.src, m.dst]
 
     def prepare(self, ctx):
         ensure_identity_files()
 
-    def base_args(self, env_pairs, home):
-        resolv = os.path.realpath("/etc/resolv.conf")
-        bw = [
-            "--clearenv",
-            "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
-            "--ro-bind-try", resolv, resolv,
-            "--ro-bind-try", "/udsl", "/udsl",
-            "--ro-bind", f"{core.AGENT_BOX}/passwd", "/etc/passwd",
-            "--ro-bind", f"{core.AGENT_BOX}/group", "/etc/group",
-            "--ro-bind-try", "/var/lib/ca-certificates", "/var/lib/ca-certificates",
-            "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin",
-            "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
-            "--ro-bind-try", "/opt", "/opt", "--ro-bind-try", "/cpe", "/cpe",
-            "--ro-bind-try", "/uenv", "/uenv",
-            "--dev", "/dev", "--proc", "/proc",
-            # The home's own /tmp dir, then the home itself at $HOME.
-            "--bind", home.tmp_dir, "/tmp",
-            "--bind", home.root, core.HOME,
-            "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-        ]
+    def base_args(self, env_pairs, mounts):
+        bw = ["--clearenv", *self.mount_args(mounts),
+              "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
         bw += self.fmt_env(env_pairs)
         return bw
 
     def build_run_argv(self, ctx, cmd=None, tty=None):
         # tty is accepted for interface parity: bwrap never allocates a terminal.
-        # Order matters (a later bind shadows an earlier one): home, per-arch
-        # siblings inside it, then project, skill, -w, -r.
-        bw = self.base_args(ctx.env, ctx.home)
-        bw += self.arch_args(ctx)
-        bw += ["--bind", ctx.app_dir, ctx.app_dir, "--chdir", ctx.app_dir]
-        bw += self.bind_args(ctx)
+        # ctx.mounts is planned parent-before-child (bwrap mounts in argv order).
+        bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.app_dir]
         return ["bwrap", *bw, "--", *(cmd or self.command(ctx))]
 
     def install_machine(self):
@@ -119,11 +123,11 @@ class Bwrap(Sandbox):
 
     def install(self, ctx, script, pairs):
         # Run the install in a nested bwrap with the SAME locked-down base as a real
-        # run, over a minimal env, with only the home, its /tmp and the per-arch
-        # binds (node is staged in /tmp, so /tmp must be the host dir). `pairs` is
+        # run, over a minimal env, with only the built-in and sandbox mounts
+        # (node is staged in /tmp, so /tmp must be the host dir). `pairs` is
         # the fully resolved install env from ensure_tools, so no env assembly here.
         # Generate the identity files ourselves so install never depends on
         # prepare() first -- base_args binds AGENT_BOX/passwd, which must exist.
         ensure_identity_files()
-        bw = self.base_args(list(pairs), ctx.home) + self.arch_args(ctx)
+        bw = self.base_args(list(pairs), ctx.install_mounts)
         subprocess.run(["bwrap", *bw, "--", "/usr/bin/bash", "-c", script], check=True)

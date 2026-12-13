@@ -109,9 +109,15 @@ class Home:
             return base, [os.path.basename(os.path.dirname(self.tmp_dir)), self.id]
         return self.tmp_base, rel.split("/")
 
-    def arch_binds(self, paths):
-        return [core.Bind(f"{self.root}/{p}_{self.arch}", f"{self.sandbox_home}/{p}")
-                for p in paths]
+    def mount_entries(self, paths):
+        """The built-in layer: the home's /tmp dir, the home at $HOME, and the
+        per-arch siblings over their native paths."""
+        from agtbox.mounts import BUILTIN, Mount
+        out = [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"),
+               Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]
+        out += [Mount(f"{self.sandbox_home}/{p}", "rw", f"{self.root}/{p}_{self.arch}",
+                      BUILTIN, "built-in") for p in paths]
+        return out
 
     def host_path(self, sandbox_path, paths):
         prefix = self.sandbox_home.rstrip("/") + "/"

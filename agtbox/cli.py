@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import core
+from agtbox import core, mounts
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
@@ -64,18 +64,34 @@ def main(argv=None):
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     harness = harnesses[ns.harness]()
 
-    app_dir, volumes, ro_volumes = core.normalize_paths(ns.app_dir, ns.volumes, ns.ro_volumes)
+    app_dir = os.path.realpath(ns.app_dir)
     home_root = os.path.realpath(ns.home)
     core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
     home = Home(home_root)
     paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
     home.prepare(paths, harness.skills_dir)
 
+    # Temporary (replaced by the config layers): built-in, sandbox, project, flags, skill.
+    builtin = home.mount_entries(paths) + sandbox.mount_entries()
+    entries = builtin + [mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a")]
+    entries += [mounts.Mount(os.path.realpath(v), "rw", os.path.realpath(v), mounts.USER, "-w")
+                for v in ns.volumes]
+    entries += [mounts.Mount(os.path.realpath(v), "ro", os.path.realpath(v), mounts.USER, "-r")
+                for v in ns.ro_volumes]
+    if harness.skills_dir:
+        entries.append(core.skill_mount(harness.skills_dir))
+    own = [home_root, home.tmp_dir, core.AGENT_BOX]
+    p = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+    for w in p.warnings:
+        print(f"Agent Box: warning: {w}", file=sys.stderr)
+    for d in p.create:
+        os.makedirs(d, exist_ok=True)
+
     env = core.resolve_env(harness.env_forward, harness.env_literal)
-    skill = core.skill_mount(harness.skills_dir) if harness.skills_dir else None
-    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home,
-                     arch_binds=home.arch_binds(paths), skill=skill,
-                     volumes=volumes, ro_volumes=ro_volumes, extra_args=extra)
+    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=p.mounts,
+                     install_mounts=mounts.plan(builtin, own, core.HIDDEN_DIR,
+                                                core.HIDDEN_FILE).mounts,
+                     extra_args=extra)
 
     if ns.rebuild:
         sandbox.rebuild()

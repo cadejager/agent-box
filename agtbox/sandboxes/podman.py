@@ -20,8 +20,15 @@ class Podman(Sandbox):
             out += ["-e", f"{k}={v}"]
         return out
 
-    def fmt_bind(self, src, dst, ro):
-        return ["-v", f"{src}:{dst}:ro" if ro else f"{src}:{dst}"]
+    def mount_entries(self):
+        return []  # the image is the rootfs: no system mounts
+
+    def fmt_mount(self, m):
+        if m.kind == "rw":
+            return ["-v", f"{m.src}:{m.dst}"]
+        if m.kind == "ro":
+            return ["-v", f"{m.src}:{m.dst}:ro"]
+        raise ValueError(f"podman can't render a {m.kind} mount ({m.dst})")
 
     def prepare(self, ctx):
         self.build_image()
@@ -90,11 +97,7 @@ class Podman(Sandbox):
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
         pd += self.env_args(ctx)
-        # Same order as bwrap: home, per-arch siblings, project, skill, -w, -r.
-        pd += self._home_mounts(ctx.home)
-        pd += self.arch_args(ctx)
-        pd += ["-v", f"{ctx.app_dir}:{ctx.app_dir}", "-w", ctx.app_dir]
-        pd += self.bind_args(ctx)
+        pd += self.mount_args(ctx.mounts) + ["-w", ctx.app_dir]
         return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
 
     def capture_argv(self, ctx, cmd):
@@ -123,10 +126,6 @@ class Podman(Sandbox):
         except OSError:
             pass
 
-    def _home_mounts(self, home):
-        # The home at $HOME and its /tmp dir, shared by run and install so they can't drift.
-        return ["-v", f"{home.root}:{core.HOME}", "-v", f"{home.tmp_dir}:/tmp"]
-
     def install_machine(self):
         # Arch comes from the IMAGE, not the host: a macOS host differs from the
         # Linux container that actually runs the toolchain.
@@ -135,8 +134,8 @@ class Podman(Sandbox):
 
     def install(self, ctx, script, pairs):
         # `pairs` is the fully-resolved install env from ensure_tools (same for every
-        # sandbox), so there is no env assembly here. Home + per-arch binds only.
+        # sandbox), so there is no env assembly here. Built-in mounts only.
         pd = ["run", "--rm", "--security-opt", "label=disable",
-              *self._home_mounts(ctx.home), *self.arch_args(ctx)]
+              *self.mount_args(ctx.install_mounts)]
         pd += self.fmt_env(pairs)
         subprocess.run(["podman", *pd, "--", core.IMAGE, "/usr/bin/bash", "-c", script], check=True)

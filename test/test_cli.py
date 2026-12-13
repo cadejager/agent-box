@@ -52,6 +52,9 @@ class SkeletonChmod(unittest.TestCase):
             def prepare(self, ctx):
                 pass
 
+            def mount_entries(self):
+                return []
+
             def capture(self, ctx, cmd):
                 os.chmod(box, 0o755)  # cp -a copied /etc/skel's mode, then died
                 raise KeyboardInterrupt

@@ -1,4 +1,4 @@
-import importlib.util, io, os, shutil, tempfile, unittest
+import importlib.util, io, os, shutil, stat, tempfile, unittest
 from unittest import mock
 from pathlib import Path
 import agtbox.core as _canon_core
@@ -66,17 +66,9 @@ class Constants(unittest.TestCase):
 
     def test_old_dirs_and_bind_helpers_are_gone(self):
         for gone in ("AGENT_TOOLS", "AGENT_CONFIG", "AGENT_STATE", "AGENT_CACHE",
-                     "SHARED_BINDS", "claude_binds", "skill_bind", "ensure_sources"):
+                     "SHARED_BINDS", "claude_binds", "skill_bind", "ensure_sources",
+                     "Bind", "normalize_paths"):
             self.assertFalse(hasattr(_canon_core, gone), gone)
-
-
-class BindType(unittest.TestCase):
-    def test_defaults_to_read_write(self):
-        from agtbox.core import Bind
-        b = Bind("/src", "/dst")
-        self.assertEqual((b.src, b.dst, b.ro), ("/src", "/dst", False))
-        self.assertTrue(Bind("/s", "/d", True).ro)
-        self.assertFalse(hasattr(b, "kind"))
 
 
 class Helpers(unittest.TestCase):
@@ -112,24 +104,34 @@ class ResolveEnv(unittest.TestCase):
         self.assertEqual(pairs["ANTHROPIC_API_KEY"], "sek")
 
 
-class NormalizePaths(_HomeCase):
-    def setUp(self):
+class EnsurePlaceholders(_HomeCase):
+    def test_created_0000_and_rechmodded(self):
+        c = fresh_core(self._home())
+        c.ensure_agent_box()
+        c.ensure_placeholders()
+        for p, isdir in ((c.HIDDEN_DIR, True), (c.HIDDEN_FILE, False)):
+            st = os.lstat(p)
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0)
+            self.assertEqual(stat.S_ISDIR(st.st_mode), isdir)
+        os.chmod(c.HIDDEN_DIR, 0o755)
+        os.chmod(c.HIDDEN_FILE, 0o644)
+        c.ensure_placeholders()
+        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_DIR).st_mode), 0)
+        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_FILE).st_mode), 0)
+        os.chmod(c.HIDDEN_DIR, 0o700)  # so cleanup can remove it
+
+    def test_symlink_or_wrong_type_refused(self):
         quiet_stderr(self)
-
-    def test_normalize_rw_wins_over_ro_with_warning(self):
         c = fresh_core(self._home())
-        d = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        app, _, ro = c.normalize_paths(str(d), [str(d)], [str(d)])
-        self.assertEqual(ro, [])   # ro dropped because also rw
-
-    def test_normalize_dedups_repeated_volumes(self):
-        c = fresh_core(self._home())
-        d = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        _, vols, ro = c.normalize_paths(str(d), [str(d), str(d)], [str(d), str(d)])
-        self.assertEqual(vols, [os.path.realpath(str(d))])   # repeated -w collapsed to one
-        self.assertEqual(ro, [])                             # ...and ro-that-is-also-rw dropped
+        c.ensure_agent_box()
+        os.symlink("/tmp", c.HIDDEN_DIR)
+        with self.assertRaises(SystemExit):
+            c.ensure_placeholders()
+        os.unlink(c.HIDDEN_DIR)
+        os.unlink(c.HIDDEN_FILE)
+        os.mkdir(c.HIDDEN_FILE)
+        with self.assertRaises(SystemExit):
+            c.ensure_placeholders()
 
 
 class EnsureAgentBox(unittest.TestCase):
@@ -166,7 +168,8 @@ class SkillMount(_HomeCase):
     def test_skill_mount_shape_and_source_exists(self):
         b = _canon_core.skill_mount(".claude/skills")
         self.assertEqual(b.dst, f"{_canon_core.HOME}/.claude/skills/agent-box")
-        self.assertTrue(b.ro)
+        from agtbox.mounts import SKILL
+        self.assertEqual((b.kind, b.layer), ("ro", SKILL))
         self.assertEqual(b.src, _canon_core.SKILL_SRC)
         self.assertTrue(os.path.isfile(os.path.join(b.src, "SKILL.md")))
 

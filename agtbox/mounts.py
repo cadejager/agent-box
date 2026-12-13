@@ -168,14 +168,13 @@ def _nothing_inside_hides(entries):
     _fail(errors)
 
 
-def _missing_sources(entries, own_roots, create, warnings):
+def _missing_sources(entries, own_roots, warnings):
     kept, errors = [], []
     for e in entries:
         if e.src is None or os.path.exists(e.src):
             kept.append(e)
         elif _under(e.src, own_roots):
-            create.append(e.src)
-            kept.append(e)
+            kept.append(e)  # Agent Box's own: Home.prepare & co. create it
         elif e.optional:
             pass
         elif e.kind == "rw":
@@ -195,8 +194,10 @@ def _missing_mountpoints(entries, own_roots, create):
         mp = os.path.normpath(os.path.join(parent.src, os.path.relpath(e.dst, parent.dst)))
         if os.path.lexists(mp):
             continue
-        if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
-            create.append(mp)
+        if _under(mp, own_roots):
+            continue  # inside Agent Box's rw dirs: the sandbox creates it, as before
+        if e.layer in (BUILTIN, SKILL):
+            create.append(mp)  # always mounted, even inside a host tree
         else:
             errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
                           f"({_who(parent)}); create it or mount something narrower")
@@ -207,6 +208,11 @@ def _sort_key(m):
     return [p for p in os.path.normpath(m.dst).split("/") if p]
 
 
+def sort_mounts(entries):
+    """Stable sort by path components: a parent precedes its descendants."""
+    return sorted(entries, key=_sort_key)
+
+
 def plan(entries, own_roots, hidden_dir, hidden_file):
     """Rules 1-6 of the design (blocks are checked separately, by check_blocks)."""
     warnings, create = [], []
@@ -214,9 +220,9 @@ def plan(entries, own_roots, hidden_dir, hidden_file):
     entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
     entries = _highest_per_path(entries)
     _nothing_inside_hides(entries)
-    entries = _missing_sources(entries, own_roots, create, warnings)
+    entries = _missing_sources(entries, own_roots, warnings)
     _missing_mountpoints(entries, own_roots, create)
-    return Plan(mounts=sorted(entries, key=_sort_key), create=create, warnings=warnings)
+    return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings)
 
 
 def _tilde(path, home_dir):

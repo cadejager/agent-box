@@ -189,10 +189,9 @@ class Planner(unittest.TestCase):
         p = self.plan([M(f"{T}/nope", "ro", layer=SANDBOX, optional=True)])
         self.assertEqual((p.mounts, p.warnings), ([], []))
 
-    def test_missing_source_under_own_root_goes_to_create(self):
-        p = self.plan([M("/sbx/x", "rw", src=f"{self.OWN}/new", layer=BUILTIN)])
-        self.assertEqual(p.create, [f"{self.OWN}/new"])
-        self.assertEqual(len(p.mounts), 1)
+    def test_missing_source_under_own_root_is_kept_not_created(self):
+        p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX)])
+        self.assertEqual((p.create, p.warnings, len(p.mounts)), ([], [], 1))
 
     def test_builtin_mountpoint_in_host_tree_goes_to_create(self):
         T = self.T
@@ -208,11 +207,11 @@ class Planner(unittest.TestCase):
                        M(f"{T}/src/new", "ro", src=f"{T}/cfg", layer=PROJECT, origin="p.json")])
         self.assertIn("create it or mount something narrower", str(cm.exception.code))
 
-    def test_mountpoint_under_own_root_goes_to_create(self):
+    def test_mountpoint_under_own_root_is_left_to_the_sandbox(self):
         T = self.T
         p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
                        M("/sbx/home/p", "rw", src=f"{T}/src/proj", layer=PROJECT_DIR)])
-        self.assertEqual(p.create, [f"{self.OWN}/p"])
+        self.assertEqual((p.create, len(p.mounts)), ([], 2))
 
 
 class Tree(unittest.TestCase):

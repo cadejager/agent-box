@@ -167,8 +167,9 @@ class BwrapArgv(LauncherTest):
             self.assertArg(argv, d)
         self.assertArg(argv, "--ro-bind")
         self.assertArg(argv, "--ro-bind-try")
-        for d in ("/sbin", "/opt", "/cpe", "/uenv"):
-            self.assertArg(argv, d)
+        self.assertArg(argv, "/sbin")
+        for gone in ("/opt", "/cpe", "/uenv", "/udsl"):   # machine-specific: host config now
+            self.assertNoArg(argv, gone)
         # the Agent Box home at $HOME and its own /tmp dir: no tmpfs anywhere
         self.assertBind(argv, "--bind", self.root, self.home)
         self.assertNoArg(argv, "--tmpfs")
@@ -209,25 +210,23 @@ class BwrapArgv(LauncherTest):
         self.assertNoArg(argv, "GIT_CONFIG_GLOBAL")
 
     def test_mount_order(self):
-        # Until mounts are sorted by path: home, then per-arch, then project,
-        # skill, -w, -r -- a later bind shadows an earlier one.
+        # Mounts are sorted by path: a parent always before anything inside it.
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-w", str(self.rw),
                                     "-r", str(self.ro), "claude")
         self.assertEqual(rc, 0, err)
         home = self.assertBind(argv, "--bind", self.root, self.home)
         arch = [self.assertBind(argv, "--bind", f"{self.root}/{p}_{ARCH}", f"{self.home}/{p}")
                 for p in core.PER_ARCH_PATHS]
-        project = self.assertBind(argv, "--bind", self.app, self.app)
         skill = self.assertBind(argv, "--ro-bind", core.SKILL_SRC,
                                 f"{self.home}/.claude/skills/agent-box")
-        rw = self.assertBind(argv, "--bind", self.rw, self.rw)
-        ro = self.assertBind(argv, "--ro-bind", self.ro, self.ro)
-        self.assertLess(argv.index("/tmp"), home)
+        tmp = self.assertBind(argv, "--bind", self.tmpdir, "/tmp")
+        for p in (self.app, self.rw):
+            self.assertBind(argv, "--bind", p, p)
+        self.assertBind(argv, "--ro-bind", self.ro, self.ro)
         self.assertLess(home, min(arch))
-        self.assertLess(max(arch), project)
-        self.assertLess(project, skill)
-        self.assertLess(skill, rw)
-        self.assertLess(rw, ro)
+        self.assertLess(home, skill)
+        # the project, -w and -r live under /tmp here: /tmp first
+        self.assertLess(tmp, argv.index(str(self.app)))
 
     def test_resolv_conf_bound_for_dns(self):
         # /etc/resolv.conf is often a symlink into /run (systemd-resolved, SLES
@@ -237,7 +236,11 @@ class BwrapArgv(LauncherTest):
         # the /run target where it's a symlink.
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(rc, 0, err)
-        self.assertArg(argv, os.path.realpath("/etc/resolv.conf"))
+        resolv = os.path.realpath("/etc/resolv.conf")
+        if resolv != "/etc/resolv.conf" and os.path.exists(resolv):
+            self.assertBind(argv, "--ro-bind-try", resolv, resolv)
+        else:  # a plain file: already inside the /etc bind
+            self.assertNoArg(argv, "/etc/resolv.conf")
 
     def test_ca_store_bound_for_tls(self):
         # On SLES/openSUSE the CA bundle lives in /var/lib/ca-certificates and the
@@ -245,7 +248,10 @@ class BwrapArgv(LauncherTest):
         # without this bind HTTPS fails "unable to get local issuer certificate".
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(rc, 0, err)
-        self.assertArg(argv, "/var/lib/ca-certificates")
+        if os.path.exists("/var/lib/ca-certificates"):
+            self.assertArg(argv, "/var/lib/ca-certificates")
+        else:  # optional: absent on this host, so planned out (bwrap's -try would skip it)
+            self.assertNoArg(argv, "/var/lib/ca-certificates")
 
     def test_synthetic_identity_bound(self):
         # To support LDAP-backed users, we generate synthetic passwd/group files
@@ -297,13 +303,12 @@ class PodmanArgv(LauncherTest):
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "-w", str(self.rw),
                                     "-r", str(self.ro), "claude")
         self.assertEqual(rc, 0, err)
-        order = [f"{self.root}:{self.home}",
-                 *(f"{self.root}/{p}_{ARCH}:{self.home}/{p}" for p in core.PER_ARCH_PATHS),
-                 f"{self.app}:{self.app}",
-                 f"{core.SKILL_SRC}:{self.home}/.claude/skills/agent-box:ro",
-                 f"{self.rw}:{self.rw}", f"{self.ro}:{self.ro}:ro"]
-        idx = [argv.index(m) for m in order]
-        self.assertEqual(idx, sorted(idx))
+        home = argv.index(f"{self.root}:{self.home}")
+        for m in [*(f"{self.root}/{p}_{ARCH}:{self.home}/{p}" for p in core.PER_ARCH_PATHS),
+                  f"{core.SKILL_SRC}:{self.home}/.claude/skills/agent-box:ro"]:
+            self.assertLess(home, argv.index(m))
+        for m in (f"{self.app}:{self.app}", f"{self.rw}:{self.rw}", f"{self.ro}:{self.ro}:ro"):
+            self.assertIn(m, argv)
 
 
 class Tools(LauncherTest):
@@ -567,13 +572,12 @@ class Volumes(LauncherTest):
         self.assertArg(argv, f"{self.rw}:{self.rw}")
         self.assertArg(argv, f"{self.ro}:{self.ro}:ro")
 
-    def test_same_path_v_and_r_rw_wins_with_warning(self):
+    def test_same_path_v_and_r_is_an_error(self):
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app),
                                     "-w", str(self.ro), "-r", str(self.ro), "claude")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("given as both -w (rw) and -r (ro)", err)
-        self.assertArg(argv, f"{self.ro}:{self.ro}")        # bound rw
-        self.assertNoArg(argv, f"{self.ro}:{self.ro}:ro")   # not also ro
+        self.assertEqual(rc, 1)
+        self.assertIn("given twice in the user layer", err)
+        self.assertEqual(argv, [])
 
 
 class EngineSelect(LauncherTest):
@@ -631,7 +635,7 @@ class ErrorCases(LauncherTest):
         rc, _, err = self.launch("-s", "bwrap", "-a", str(self.app),
                                  "-w", str(self.tmp / "does-not-exist"), "claude")
         self.assertEqual(rc, 1)
-        self.assertIn("path does not exist", err)
+        self.assertIn("does not exist", err)
 
     def test_home_unset_clean_error(self):
         rc, _, err = self.launch("-s", "bwrap", "claude", drop_home=True)

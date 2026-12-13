@@ -20,11 +20,15 @@ class HomeCase(unittest.TestCase):
         self.root = str(self.tmp / "home")
         self.h = Home(root=self.root, arch="aarch64", sandbox_home="/home/u")
 
-    def test_arch_binds(self):
-        b = self.h.arch_binds([".local/bin", ".pi/agent/npm"])
-        self.assertEqual([(x.src, x.dst, x.ro) for x in b], [
-            (f"{self.root}/.local/bin_aarch64", "/home/u/.local/bin", False),
-            (f"{self.root}/.pi/agent/npm_aarch64", "/home/u/.pi/agent/npm", False)])
+    def test_mount_entries(self):
+        from agtbox.mounts import BUILTIN
+        b = self.h.mount_entries([".local/bin", ".pi/agent/npm"])
+        self.assertEqual([(x.src, x.dst, x.kind) for x in b], [
+            (self.h.tmp_dir, "/tmp", "rw"),
+            (self.root, "/home/u", "rw"),
+            (f"{self.root}/.local/bin_aarch64", "/home/u/.local/bin", "rw"),
+            (f"{self.root}/.pi/agent/npm_aarch64", "/home/u/.pi/agent/npm", "rw")])
+        self.assertEqual({x.layer for x in b}, {BUILTIN})
 
     def test_host_path_maps_per_arch_and_plain(self):
         r, h = self.root, self.h
