@@ -155,25 +155,30 @@ def agt_env(harness, do_core):
 
 def install_env(harness, do_core):
     """Resolve the install env once, here (not in the sandbox). The same for every
-    sandbox: AGENT_ENV (the npm/pip/uv routing into the mounted toolchain) + the
-    generic proxy/locale forwards WHEN set on the host -- so the install's downloads
-    work behind a proxy on either sandbox -- plus the AGT_* inputs. `resolve_env([],
-    [])` is exactly that: no harness-specific API/config vars, which the install never
-    needs (it downloads node + npm packages, it doesn't run the harness). An unset
-    forward is omitted, so this is a no-op on a machine with no proxy exported."""
+    sandbox: AGENT_ENV (HOME/PATH, so npm/pip/uv use their native paths in the
+    home) + the generic proxy/locale forwards WHEN set on the host -- so the
+    install's downloads work behind a proxy on either sandbox -- plus the AGT_*
+    inputs. `resolve_env([], [])` is exactly that: no harness-specific API/config
+    vars, which the install never needs (it downloads node + npm packages, it
+    doesn't run the harness). An unset forward is omitted, so this is a no-op on a
+    machine with no proxy exported."""
     return list(core.resolve_env([], [])) + agt_env(harness, do_core)
 
 
-def ensure_tools(harness, sandbox, force):
-    """Install on first use (or -u). Core toolchain gated by .stamp; the launched
-    harness's packages gated by its bin presence (lexists -- presence only). The
-    sandbox supplies the run arch and runs the install; this fn owns the env."""
-    stamp = os.path.exists(f"{core.AGENT_TOOLS}/.stamp")
-    bin_present = os.path.lexists(harness.bin)
+def ensure_tools(ctx, sandbox, force):
+    """Install on first use (or -u). Core toolchain gated by the stamp; the
+    launched harness's packages gated by its bin presence (lexists -- presence
+    only). Both are checked at their host paths: the per-arch siblings in the
+    home, so another arch's install never counts as ours. The sandbox supplies
+    the run arch and runs the install; this fn owns the env."""
+    home, harness = ctx.home, ctx.harness
+    paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
+    stamp = os.path.exists(home.host_path(core.STAMP, paths))
+    bin_present = os.path.lexists(home.host_path(harness.bin, paths))
     if not (force or not stamp or not bin_present):
         return
-    print(f"Agent Box: setting up the toolchain in {core.AGENT_TOOLS} (one-time)...", file=sys.stderr)
+    print(f"Agent Box: setting up the toolchain in {home.root} (one-time)...", file=sys.stderr)
     do_core = force or not stamp
     machine = sandbox.install_machine()
     pairs = install_env(harness, do_core)
-    sandbox.install(install_script(machine), pairs)
+    sandbox.install(ctx, install_script(machine), pairs)

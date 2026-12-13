@@ -85,7 +85,9 @@ class Sandbox(ABC):
     @abstractmethod
     def install_machine(self): ...
     @abstractmethod
-    def install(self, script, pairs): ...
+    def install(self, ctx, script, pairs):
+        """Run the install script with the home, its /tmp dir and the per-arch
+        binds mounted -- no project, skill or user mounts."""
 
     def command(self, ctx):
         return [ctx.harness.bin, *ctx.harness.default_args, *ctx.extra_args]
@@ -96,12 +98,19 @@ class Sandbox(ABC):
     def rebuild(self):
         pass
 
-    def bind_args(self, ctx):
+    def arch_args(self, ctx):
+        """The per-arch siblings, rw over their native paths. They sit inside the
+        home, so they must follow its mount."""
         args = []
-        for b in ctx.binds:
-            if b.kind == "seed":
-                continue
-            args += self.fmt_bind(b.src, b.dst, b.kind == "ro")
+        for b in ctx.arch_binds:
+            args += self.fmt_bind(b.src, b.dst, b.ro)
+        return args
+
+    def bind_args(self, ctx):
+        """What follows the project: the skill, then -w, then -r."""
+        args = []
+        if ctx.skill is not None:
+            args += self.fmt_bind(ctx.skill.src, ctx.skill.dst, ctx.skill.ro)
         for m in ctx.volumes:
             args += self.fmt_bind(m, m, False)
         for m in ctx.ro_volumes:

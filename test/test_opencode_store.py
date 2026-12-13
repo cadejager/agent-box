@@ -65,40 +65,48 @@ class MasterFile(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
-        patch = mock.patch.object(core, "AGENT_TOOLS", str(self.home / "agent-box" / "x86_64"))
+        patch = mock.patch.object(core, "AGENT_BOX", str(self.home / ".agent-box"))
         patch.start()
         self.addCleanup(patch.stop)
-        self.dir = self.home / "agent-box" / "opencode"
+        self.hid = "h_abc"
+        self.dir = self.home / ".agent-box" / "opencode" / self.hid
 
-    def test_paths_are_outside_the_arch_toolchain(self):
-        self.assertEqual(store.master_dir(), self.dir)
-        self.assertEqual(store.master_path(), self.dir / "credentials.json")
-        self.assertEqual(store.master_lock_path(), self.dir / "credentials.lock")
+    def test_paths_are_per_home_in_the_host_only_dir(self):
+        self.assertEqual(store.master_dir("h_abc"), Path(core.AGENT_BOX) / "opencode" / "h_abc")
+        self.assertEqual(store.master_dir(self.hid), self.dir)
+        self.assertEqual(store.master_path(self.hid), self.dir / "credentials.json")
+        self.assertEqual(store.master_lock_path(self.hid), self.dir / "credentials.lock")
+
+    def test_two_homes_do_not_share_a_master(self):
+        self.assertNotEqual(store.master_path("a_1"), store.master_path("b_2"))
+        store.write_master("a_1", [cred("a")])
+        self.assertIsNone(store.read_master("b_2"))
+        self.assertEqual(store.read_master("a_1"), [cred("a")])
 
     def test_absent_master_reads_as_none(self):
-        self.assertIsNone(store.read_master())
+        self.assertIsNone(store.read_master(self.hid))
 
     def test_corrupt_master_raises(self):
         self.dir.mkdir(parents=True)
-        store.master_path().write_text("garbage")
+        store.master_path(self.hid).write_text("garbage")
         with self.assertRaises(ValueError):
-            store.read_master()
+            store.read_master(self.hid)
 
     def test_write_round_trips_with_private_modes(self):
         self.dir.mkdir(parents=True, mode=0o755)
         self.dir.chmod(0o755)
-        store.write_master([cred("a", active=True)])
-        self.assertEqual(store.read_master(), [cred("a", active=True)])
+        store.write_master(self.hid, [cred("a", active=True)])
+        self.assertEqual(store.read_master(self.hid), [cred("a", active=True)])
         self.assertEqual(self.dir.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(store.master_path().stat().st_mode & 0o777, 0o600)
+        self.assertEqual(store.master_path(self.hid).stat().st_mode & 0o777, 0o600)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["credentials.json"])
 
     def test_failed_write_keeps_previous_master_and_no_temp_file(self):
-        store.write_master([cred("a")])
+        store.write_master(self.hid, [cred("a")])
         with mock.patch("agtbox.opencode_store.os.replace", side_effect=OSError("disk full")), \
              self.assertRaisesRegex(OSError, "disk full"):
-            store.write_master([cred("b")])
-        self.assertEqual(store.read_master(), [cred("a")])
+            store.write_master(self.hid, [cred("b")])
+        self.assertEqual(store.read_master(self.hid), [cred("a")])
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["credentials.json"])
 
 

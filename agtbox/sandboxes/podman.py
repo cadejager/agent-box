@@ -90,7 +90,9 @@ class Podman(Sandbox):
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
         pd += self.env_args(ctx)
-        pd += self._toolchain_mounts()
+        # Same order as bwrap: home, per-arch siblings, project, skill, -w, -r.
+        pd += self._home_mounts(ctx.home)
+        pd += self.arch_args(ctx)
         pd += ["-v", f"{ctx.app_dir}:{ctx.app_dir}", "-w", ctx.app_dir]
         pd += self.bind_args(ctx)
         return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
@@ -121,10 +123,9 @@ class Podman(Sandbox):
         except OSError:
             pass
 
-    def _toolchain_mounts(self):
-        # The rw toolchain + cache binds, shared by run and install so they can't drift.
-        return ["-v", f"{core.AGENT_TOOLS}:{core.AGENT_TOOLS}",
-                "-v", f"{core.AGENT_CACHE}:{core.AGENT_CACHE}"]
+    def _home_mounts(self, home):
+        # The home at $HOME and its /tmp dir, shared by run and install so they can't drift.
+        return ["-v", f"{home.root}:{core.HOME}", "-v", f"{home.tmp_dir}:/tmp"]
 
     def install_machine(self):
         # Arch comes from the IMAGE, not the host: a macOS host differs from the
@@ -132,9 +133,10 @@ class Podman(Sandbox):
         return subprocess.run(["podman", "run", "--rm", core.IMAGE, "uname", "-m"],
                               check=True, capture_output=True, text=True).stdout.strip()
 
-    def install(self, script, pairs):
+    def install(self, ctx, script, pairs):
         # `pairs` is the fully-resolved install env from ensure_tools (same for every
-        # sandbox), so there is no env assembly here.
-        pd = ["run", "--rm", "--security-opt", "label=disable", *self._toolchain_mounts()]
+        # sandbox), so there is no env assembly here. Home + per-arch binds only.
+        pd = ["run", "--rm", "--security-opt", "label=disable",
+              *self._home_mounts(ctx.home), *self.arch_args(ctx)]
         pd += self.fmt_env(pairs)
         subprocess.run(["podman", *pd, "--", core.IMAGE, "/usr/bin/bash", "-c", script], check=True)

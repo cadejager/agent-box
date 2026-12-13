@@ -38,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agtbox import core  # noqa: E402
+from agtbox.home import Home  # noqa: E402
 from agtbox.context import RunContext  # noqa: E402
 from agtbox.sandboxes.podman import Podman  # noqa: E402
 
@@ -147,7 +148,9 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="agtbox-podman-timeout-", dir=core.HOME))
     tag = uuid.uuid4().hex[:8]
     names = {key: f"agtbox-timeout-{key}-{tag}" for key in "ABCD"}
-    ctx = RunContext(harness=None, binds=[], env=[("HOME", core.HOME)], app_dir=str(work))
+    home = Home(str(work / "home"))   # a throwaway Agent Box home for these runs
+    home.prepare(())
+    ctx = RunContext(harness=None, env=[("HOME", core.HOME)], app_dir=str(work), home=home)
     Podman().prepare(ctx)  # builds the image if missing, like a normal launch
 
     scenarios = {
@@ -177,6 +180,7 @@ def main():
             subprocess.run(["podman", "rm", "-f", name],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(home.tmp_dir, ignore_errors=True)
 
     print()
     if "E" in results:

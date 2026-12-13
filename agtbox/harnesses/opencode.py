@@ -4,7 +4,6 @@ import shlex
 import sys
 from pathlib import Path
 
-from agtbox import core
 from agtbox.harnesses.base import Harness
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
 from agtbox.opencode_store import (ensure_master_dir, master_lock_path,
@@ -67,20 +66,13 @@ class Opencode(Harness):
     default_args = ("--standalone",)
     setup_args = ("service", "set", "disabled", "true")
 
-    @property
-    def binds(self):
-        return [
-            core.Bind(f"{core.AGENT_CONFIG}/opencode", f"{core.HOME}/.config/opencode"),
-            core.Bind(f"{core.AGENT_TOOLS}/opencode", f"{core.HOME}/.local/share/opencode"),
-            core.Bind(f"{core.AGENT_STATE}/opencode", f"{core.HOME}/.local/state/opencode"),
-            core.Bind(f"{core.AGENT_CACHE}/{core.ARCH}/opencode", f"{core.HOME}/.cache/opencode"),
-            *core.claude_binds(),  # for claude-agent tools
-            core.skill_bind(f"{core.HOME}/.agents/skills"),
-        ]
+    skills_dir = ".agents/skills"
 
     def run(self, sandbox, ctx):
-        # Inspect the data mount, not the project: that is where the database lives.
-        data = Path(core.AGENT_TOOLS) / self.name
+        # Inspect the data dir, not the project: that is where the database lives.
+        # Create it first: detection on a missing path would fail (a fresh home).
+        data = Path(ctx.home.root) / ".local/share/opencode"
+        data.mkdir(parents=True, exist_ok=True)
         if not uses_network_path(data):
             return super().run(sandbox, ctx)
 
@@ -117,7 +109,7 @@ class Opencode(Harness):
     def _seed(self, sandbox, ctx, db, guard):
         """Give a brand-new project database the master credentials."""
         try:
-            credentials = read_master()
+            credentials = read_master(ctx.home.id)
         except (OSError, ValueError) as err:
             warn(f"cannot read OpenCode master credentials ({err}); starting "
                  "without them.")
@@ -162,9 +154,10 @@ class Opencode(Harness):
         if not exported:
             return
         try:
-            ensure_master_dir()
-            with launch_lock(master_lock_path(), ctx.app_dir):
-                write_master(merge_credentials(read_master() or [], exported))
+            home_id = ctx.home.id
+            ensure_master_dir(home_id)
+            with launch_lock(master_lock_path(home_id), ctx.app_dir):
+                write_master(home_id, merge_credentials(read_master(home_id) or [], exported))
         except LockHeld as err:
             warn("OpenCode master credentials are locked by another launch; this "
                  "session's credential changes were not saved to them.\n"

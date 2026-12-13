@@ -10,7 +10,7 @@ from agtbox.harnesses.base import Harness
 class Discovery(unittest.TestCase):
     def test_finds_all_harnesses_sorted(self):
         harnesses = discovery.discover_harnesses()
-        self.assertEqual(list(harnesses), ["bash", "claude", "codex", "omos", "opencode", "pi"])
+        self.assertEqual(list(harnesses), ["bash", "claude", "codex", "opencode", "pi"])
 
     def test_finds_all_sandboxes_sorted(self):
         self.assertEqual(list(discovery.discover_sandboxes()), ["bwrap", "podman"])

@@ -1,4 +1,6 @@
+import io
 import unittest
+from unittest import mock
 from agtbox import cli
 
 
@@ -12,9 +14,16 @@ class Parser(unittest.TestCase):
         self.assertTrue(ns.update)
         self.assertEqual(ns.harness, "claude")
 
+    def test_home_flag(self):
+        from agtbox import core
+        p = cli.build_parser(["bwrap"], ["claude"])
+        self.assertEqual(p.parse_args(["claude"]).home, core.DEFAULT_HOME)
+        self.assertEqual(p.parse_args(["-H", "/x", "claude"]).home, "/x")
+        self.assertEqual(p.parse_args(["--home", "/y", "claude"]).home, "/y")
+
     def test_bad_sandbox_exits_2(self):
         p = cli.build_parser(["bwrap"], ["claude"])
-        with self.assertRaises(SystemExit) as cm:
+        with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
             p.parse_args(["-s", "nope", "claude"])
         self.assertEqual(cm.exception.code, 2)
 

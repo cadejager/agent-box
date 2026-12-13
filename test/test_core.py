@@ -4,6 +4,13 @@ from pathlib import Path
 import agtbox.core as _canon_core
 
 
+def quiet_stderr(test):
+    """Swallow the expected error/warning text so the suite's output stays clean."""
+    patch = mock.patch("sys.stderr", io.StringIO())
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 def fresh_core(home):
     """Load a SEPARATE copy of agtbox.core under a throwaway module name with HOME
     pointed at `home`. Must NOT reload the canonical agtbox.core: harnesses/sandboxes
@@ -49,21 +56,27 @@ class Constants(unittest.TestCase):
         self.assertRegex(pid, r"^my_proj_[0-9a-f]{12}$")
         self.assertEqual(_canon_core.path_id(str(d), "-")[:-13], "my_proj")
 
-    def test_arch_namespaced_paths(self):
+    def test_home_layout_constants(self):
         home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         c = fresh_core(home)
-        arch = os.uname().machine
-        self.assertEqual(c.AGENT_TOOLS, f"{home}/.local/share/agent-box/{arch}")
-        self.assertEqual(c.AGENT_CONFIG, f"{home}/.config/agent-box")
-        self.assertEqual(c.AGENT_STATE, f"{home}/.local/state/agent-box")
-        self.assertEqual(c.AGENT_CACHE, f"{home}/.cache/agent-box")
+        self.assertEqual(c.AGENT_BOX, f"{home}/.agent-box")
+        self.assertEqual(c.DEFAULT_HOME, f"{home}/.agent-box/home")
+        self.assertEqual(c.STAMP, f"{home}/.local/lib/agent-box.stamp")
+
+    def test_old_dirs_and_bind_helpers_are_gone(self):
+        for gone in ("AGENT_TOOLS", "AGENT_CONFIG", "AGENT_STATE", "AGENT_CACHE",
+                     "SHARED_BINDS", "claude_binds", "skill_bind", "ensure_sources"):
+            self.assertFalse(hasattr(_canon_core, gone), gone)
 
 
 class BindType(unittest.TestCase):
-    def test_defaults_to_dir(self):
+    def test_defaults_to_read_write(self):
         from agtbox.core import Bind
         b = Bind("/src", "/dst")
-        self.assertEqual((b.src, b.dst, b.kind), ("/src", "/dst", "dir"))
+        self.assertEqual((b.src, b.dst, b.ro), ("/src", "/dst", False))
+        self.assertTrue(Bind("/s", "/d", True).ro)
+        self.assertFalse(hasattr(b, "kind"))
 
 
 class Helpers(unittest.TestCase):
@@ -76,6 +89,7 @@ class Helpers(unittest.TestCase):
 
     def test_arch_names_unsupported_exits(self):
         from agtbox import core
+        quiet_stderr(self)
         with self.assertRaises(SystemExit):
             core.arch_names("riscv64")
 
@@ -98,46 +112,9 @@ class ResolveEnv(unittest.TestCase):
         self.assertEqual(pairs["ANTHROPIC_API_KEY"], "sek")
 
 
-class EnsureSources(_HomeCase):
-    def test_creates_dirs_seeds_json_and_git_and_chmods_ssh(self):
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        binds = [
-            c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-            c.Bind(f"{cfg}/git/config", f"{home}/.config/git/config", "seed"),
-            *c.SHARED_BINDS,
-        ]
-        c.ensure_sources(binds)
-        self.assertEqual((cfg / "claude.json").read_text(), "{}")
-        self.assertTrue((cfg / "git/config").is_file())
-        self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
-
-    def test_existing_file_bind_not_clobbered(self):
-        # A file bind is seeded '{}' only when ABSENT -- an existing one (e.g. a real
-        # claude.json holding the user's login) must be left untouched, or every
-        # launch would wipe their session.
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        cfg.mkdir(parents=True)
-        (cfg / "claude.json").write_text('{"real":"login-state"}')
-        # SHARED_BINDS included so ensure_sources runs its full path (it always gets
-        # the shared binds); the point is the existing claude.json survives.
-        c.ensure_sources([c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-                          *c.SHARED_BINDS])
-        self.assertEqual((cfg / "claude.json").read_text(), '{"real":"login-state"}')
-
-    def test_empty_file_bind_is_reseeded(self):
-        # A 0-byte claude.json is not valid JSON and holds nothing worth keeping.
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        cfg.mkdir(parents=True)
-        (cfg / "claude.json").touch()
-        c.ensure_sources([c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-                          *c.SHARED_BINDS])
-        self.assertEqual((cfg / "claude.json").read_text(), "{}")
+class NormalizePaths(_HomeCase):
+    def setUp(self):
+        quiet_stderr(self)
 
     def test_normalize_rw_wins_over_ro_with_warning(self):
         c = fresh_core(self._home())
@@ -160,19 +137,19 @@ if __name__ == "__main__":
 
 
 class AgentEnv(unittest.TestCase):
-    def test_pip_prefix_absent_and_uv_python_dirs_present(self):
-        keys = [e.partition("=")[0] for e in _canon_core.AGENT_ENV]
-        self.assertNotIn("PIP_PREFIX", keys)   # it overrides venvs
-        self.assertIn("PYTHONUSERBASE", keys)
-        env = dict(e.partition("=")[::2] for e in _canon_core.AGENT_ENV)
-        self.assertEqual(env["UV_PYTHON_INSTALL_DIR"], f"{_canon_core.AGENT_TOOLS}/uv/python")
-        self.assertEqual(env["UV_PYTHON_BIN_DIR"], f"{_canon_core.AGENT_TOOLS}/bin")
+    def test_short_base_env(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        c = fresh_core(home)
+        self.assertEqual(c.AGENT_ENV, [f"HOME={home}", f"PATH={home}/.local/bin:/usr/bin:/bin",
+                                       "PIP_BREAK_SYSTEM_PACKAGES=1"])
 
 
-class SkillBind(_HomeCase):
-    def test_skill_bind_shape_and_source_exists(self):
-        b = _canon_core.skill_bind("/h/.claude/skills")
-        self.assertEqual((b.dst, b.kind), ("/h/.claude/skills/agent-box", "ro"))
+class SkillMount(_HomeCase):
+    def test_skill_mount_shape_and_source_exists(self):
+        b = _canon_core.skill_mount(".claude/skills")
+        self.assertEqual(b.dst, f"{_canon_core.HOME}/.claude/skills/agent-box")
+        self.assertTrue(b.ro)
         self.assertEqual(b.src, _canon_core.SKILL_SRC)
         self.assertTrue(os.path.isfile(os.path.join(b.src, "SKILL.md")))
 
@@ -184,26 +161,10 @@ class SkillBind(_HomeCase):
         # an unquoted ": " inside a plain YAML scalar is a parse error
         self.assertNotIn(": ", desc[len("description:"):].replace('"', ""))
 
-    def test_ensure_sources_ro_existing_is_left_alone_missing_exits(self):
-        home = self._home()
-        c = fresh_core(home)
-        src = home / "skill"
-        src.mkdir()
-        c.ensure_sources([c.Bind(str(src), "/x", "ro"), *c.SHARED_BINDS])
-        self.assertEqual(list(src.iterdir()), [])          # not seeded or modified
-        with self.assertRaises(SystemExit):
-            c.ensure_sources([c.Bind(str(home / "nope"), "/y", "ro"), *c.SHARED_BINDS])
-        self.assertFalse((home / "nope").exists())          # and not created
-
-    def test_ensure_sources_creates_arch_cache_dir(self):
-        home = self._home()
-        c = fresh_core(home)
-        c.ensure_sources([c.Bind(f"{c.AGENT_CACHE}/{c.ARCH}/opencode", "/x"), *c.SHARED_BINDS])
-        self.assertTrue((Path(c.AGENT_CACHE) / c.ARCH / "opencode").is_dir())
-
 
 class PathChecks(_HomeCase):
     def setUp(self):
+        quiet_stderr(self)
         self.home = self._home()
         self.c = fresh_core(self.home)
 

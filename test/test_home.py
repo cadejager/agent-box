@@ -22,9 +22,9 @@ class HomeCase(unittest.TestCase):
 
     def test_arch_binds(self):
         b = self.h.arch_binds([".local/bin", ".pi/agent/npm"])
-        self.assertEqual([(x.src, x.dst, x.kind) for x in b], [
-            (f"{self.root}/.local/bin_aarch64", "/home/u/.local/bin", "dir"),
-            (f"{self.root}/.pi/agent/npm_aarch64", "/home/u/.pi/agent/npm", "dir")])
+        self.assertEqual([(x.src, x.dst, x.ro) for x in b], [
+            (f"{self.root}/.local/bin_aarch64", "/home/u/.local/bin", False),
+            (f"{self.root}/.pi/agent/npm_aarch64", "/home/u/.pi/agent/npm", False)])
 
     def test_host_path_maps_per_arch_and_plain(self):
         r, h = self.root, self.h
@@ -64,6 +64,13 @@ class HomeCase(unittest.TestCase):
         with mock.patch.object(sys, "platform", "darwin"), \
                 mock.patch.dict(os.environ, {"TMPDIR": "/var/folders/x/T/"}):
             self.assertEqual(h.tmp_dir, f"/var/folders/x/T/agent-box/{h.id}")
+
+    def test_darwin_without_tmpdir_falls_back_to_tmp(self):
+        env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+        with mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self.h.tmp_base, "/tmp")
+            self.assertEqual(self.h.tmp_dir, f"/tmp/agent-box/{self.h.id}")
 
     def test_prepare_rejects_foreign_tmp_user_dir(self):
         base = self.tmp / "tmp"

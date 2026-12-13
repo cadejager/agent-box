@@ -5,6 +5,7 @@ import sys
 from agtbox import core
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
+from agtbox.home import SKEL_CMD, Home
 from agtbox.install import ensure_tools
 
 
@@ -19,6 +20,9 @@ def build_parser(sandbox_names, harness_names):
                    help="extra dir, bound read-write at the same path (repeatable)")
     p.add_argument("-r", dest="ro_volumes", action="append", default=[], metavar="VOL",
                    help="extra dir, bound read-only at the same path (repeatable)")
+    p.add_argument("-H", "--home", dest="home", default=core.DEFAULT_HOME, metavar="PATH",
+                   help="the Agent Box home dir, mounted as $HOME inside "
+                        "(default: %(default)s)")
     p.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
                    help="sandbox (default: auto -- highest priority available)")
     p.add_argument("-b", dest="rebuild", action="store_true",
@@ -61,14 +65,28 @@ def main(argv=None):
     harness = harnesses[ns.harness]()
 
     app_dir, volumes, ro_volumes = core.normalize_paths(ns.app_dir, ns.volumes, ns.ro_volumes)
-    binds = [*core.SHARED_BINDS, *harness.binds]
+    # Refuse before anything is created or run: mounting the real home (e.g. a
+    # launch from ~) would cover the Agent Box home and expose ~/.agent-box.
+    core.check_mount_paths([app_dir, *volumes, *ro_volumes])
+    home_root = os.path.realpath(ns.home)
+    core.check_home_path(home_root, sandbox.name)
+    home = Home(home_root)
+    paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
+    is_new = home.prepare(paths, harness.skills_dir)
+
     env = core.resolve_env(harness.env_forward, harness.env_literal)
-    core.ensure_sources(binds)
-    ctx = RunContext(harness=harness, binds=binds, env=env, app_dir=app_dir,
+    skill = core.skill_mount(harness.skills_dir) if harness.skills_dir else None
+    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home,
+                     arch_binds=home.arch_binds(paths), skill=skill,
                      volumes=volumes, ro_volumes=ro_volumes, extra_args=extra)
 
     if ns.rebuild:
         sandbox.rebuild()
     sandbox.prepare(ctx)
-    ensure_tools(harness, sandbox, force=ns.update)
+    if is_new:
+        code, _ = sandbox.capture(ctx, SKEL_CMD)
+        if code != 0:
+            print("Agent Box: warning: couldn't copy /etc/skel into the new home.",
+                  file=sys.stderr)
+    ensure_tools(ctx, sandbox, force=ns.update)
     harness.run(sandbox, ctx)

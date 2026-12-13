@@ -14,14 +14,15 @@ class Harness(ABC):
     setup_args = ()
     env_forward = ()
     env_literal = ()
+    # Home-relative dir the bundled skill is mounted into ("" = none).
+    skills_dir = ""
+    # Home-relative paths holding CPU-specific files, stored per arch beside the
+    # global core.PER_ARCH_PATHS.
+    per_arch_paths = ()
 
     @property
     def bin(self):
-        return f"{core.AGENT_TOOLS}/bin/{self.name}"
-
-    @property
-    def binds(self):
-        return []
+        return f"{core.HOME}/.local/bin/{self.name}"
 
     def run(self, sandbox, ctx):
         """Run setup and the harness. Plugins may wrap this lifetime in a lock."""

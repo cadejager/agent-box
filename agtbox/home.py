@@ -50,7 +50,9 @@ class Home:
     @property
     def tmp_base(self):
         """The shared system temp dir; not ours, so never validated or created."""
-        return os.environ["TMPDIR"].rstrip("/") if sys.platform == "darwin" else "/tmp"
+        if sys.platform == "darwin":
+            return os.environ.get("TMPDIR", "").rstrip("/") or "/tmp"
+        return "/tmp"
 
     @property
     def tmp_dir(self):

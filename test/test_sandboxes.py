@@ -1,3 +1,4 @@
+import io
 import os
 import select
 import shutil
@@ -15,7 +16,26 @@ from unittest.mock import mock_open
 import agtbox.core
 import agtbox.sandboxes.base as sandbox_base
 from agtbox.context import RunContext
+from agtbox.core import Bind
+from agtbox.home import Home
 from agtbox.sandboxes.base import Sandbox
+
+
+def unit_home():
+    return Home(root="/box", arch="aarch64", sandbox_home="/h")
+
+
+def unit_ctx(harness, **kw):
+    """A RunContext on a fake home /box mounted at /h, with the global arch binds
+    and the harness's skill mount."""
+    home = unit_home()
+    paths = agtbox.core.PER_ARCH_PATHS + (harness.per_arch_paths if harness else ())
+    skill = (Bind(agtbox.core.SKILL_SRC, f"/h/{harness.skills_dir}/agent-box", True)
+             if harness is not None and harness.skills_dir else None)
+    kw.setdefault("env", [("HOME", "/h")])
+    kw.setdefault("app_dir", "/app")
+    return RunContext(harness=harness, home=home, arch_binds=home.arch_binds(paths),
+                      skill=skill, **kw)
 
 
 class FakeSandbox(Sandbox):
@@ -33,44 +53,43 @@ class FakeSandbox(Sandbox):
         return ["fake", *self.bind_args(ctx), *(cmd or self.command(ctx))]
     def install_machine(self):
         return "x86_64"
-    def install(self, script, pairs):
+    def install(self, ctx, script, pairs):
         pass
 
 
 class BindArgs(unittest.TestCase):
-    def test_seed_binds_skipped_volumes_emitted(self):
-        from agtbox.core import Bind
-        ctx = RunContext(harness=None,
-                         binds=[Bind("/a", "/A"), Bind("/s", "/S", "seed")],
-                         env=[], app_dir="/app", volumes=["/rw"],
-                         ro_volumes=["/ro"], extra_args=[])
+    def test_skill_then_rw_then_ro(self):
+        from agtbox.harnesses.claude import Claude
+        ctx = unit_ctx(Claude(), volumes=["/rw"], ro_volumes=["/ro"])
         out = FakeSandbox().bind_args(ctx)
-        self.assertIn("B:/a>/A", out)
-        self.assertNotIn("B:/s>/S", out)          # seed never bound
-        self.assertIn("B:/rw>/rw", out)
-        self.assertIn("B:/ro>/ro:ro", out)
+        self.assertEqual(out, [f"B:{agtbox.core.SKILL_SRC}>/h/.claude/skills/agent-box:ro",
+                               "B:/rw>/rw", "B:/ro>/ro:ro"])
 
-    def test_ro_bind_is_read_only(self):
-        from agtbox.core import Bind
-        ctx = RunContext(harness=None, binds=[Bind("/skill", "/h/.agents/skills/x", "ro")],
-                         env=[], app_dir="/app", extra_args=[])
-        self.assertIn("B:/skill>/h/.agents/skills/x:ro", FakeSandbox().bind_args(ctx))
+    def test_no_skill_for_bash(self):
+        from agtbox.harnesses.bash import Bash
+        self.assertEqual(FakeSandbox().bind_args(unit_ctx(Bash())), [])
+
+    def test_arch_args_are_read_write_per_arch_siblings(self):
+        from agtbox.harnesses.pi import Pi
+        out = FakeSandbox().arch_args(unit_ctx(Pi()))
+        self.assertIn("B:/box/.local/bin_aarch64>/h/.local/bin", out)
+        self.assertIn("B:/box/.cache_aarch64>/h/.cache", out)
+        self.assertIn("B:/box/.pi/agent/npm_aarch64>/h/.pi/agent/npm", out)
+        self.assertEqual(len(out), len(agtbox.core.PER_ARCH_PATHS) + 4)
 
 
 class RunSetup(unittest.TestCase):
     def _ctx(self, harness):
-        from agtbox.core import Bind
-        return RunContext(harness=harness, binds=[Bind("/cfg/oc", "/h/.config/opencode")],
-                          env=[], app_dir="/app", extra_args=["--continue"])
+        return unit_ctx(harness, env=[], extra_args=["--continue"])
 
-    def test_runs_setup_command_with_config_binds(self):
+    def test_runs_setup_command_with_the_run_mounts(self):
         from agtbox.harnesses.opencode import Opencode
         ctx = self._ctx(Opencode())
         with mock.patch("agtbox.sandboxes.base.subprocess.run",
                         return_value=types.SimpleNamespace(returncode=0)) as run:
             FakeSandbox().run_setup(ctx)
         argv = run.call_args.args[0]
-        self.assertIn("B:/cfg/oc>/h/.config/opencode", argv)
+        self.assertIn(f"B:{agtbox.core.SKILL_SRC}>/h/.agents/skills/agent-box:ro", argv)
         self.assertEqual(argv[-5:], [ctx.harness.bin, "service", "set", "disabled", "true"])
         self.assertNotIn("--standalone", argv)
         self.assertNotIn("--continue", argv)
@@ -373,13 +392,9 @@ print(code, out.strip(), flush=True)
 class BwrapArgv(unittest.TestCase):
     def _ctx(self):
         from agtbox.harnesses.claude import Claude
-        from agtbox.context import RunContext
-        from agtbox.core import Bind
-        return RunContext(harness=Claude(),
-                          binds=[Bind("/cfg/claude", "/h/.claude")],
-                          env=[("HOME", "/h"), ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")],
-                          app_dir="/app", volumes=[], ro_volumes=["/ro"],
-                          extra_args=["--resume"])
+        return unit_ctx(Claude(),
+                        env=[("HOME", "/h"), ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")],
+                        volumes=["/rw"], ro_volumes=["/ro"], extra_args=["--resume"])
 
     def test_tty_argument_is_accepted_and_ignored(self):
         from agtbox.sandboxes.bwrap import Bwrap
@@ -393,6 +408,7 @@ class BwrapArgv(unittest.TestCase):
                   "--die-with-parent", "--unshare-pid"):
             self.assertIn(w, argv)
         self.assertNotIn("--unshare-net", argv)       # network shared
+        self.assertNotIn("--tmpfs", argv)             # the home and /tmp are host dirs
         self.assertIn("/app", argv)
         self.assertIn("--chdir", argv)
         self.assertEqual(argv[-1], "--resume")        # extra args last
@@ -405,34 +421,58 @@ class BwrapArgv(unittest.TestCase):
         self.assertEqual(argv[-3:], ["--", ctx.harness.bin, "--resume"])   # claude: no defaults
         self.assertEqual(Bwrap().build_run_argv(ctx, ["X"])[-2:], ["--", "X"])
 
+    @staticmethod
+    def _triple(argv, *words):
+        for i in range(len(argv) - len(words) + 1):
+            if argv[i:i + len(words)] == list(words):
+                return i
+        raise AssertionError(f"{words} not in {argv}")
+
     def test_bind_ordering_invariants(self):
         # bwrap mounts stack: a later bind shadows an earlier one. The whole
         # locked-down model rests on this order, so pin it (membership alone would
         # let an alphabetize/reorder pass CI while breaking isolation).
         from agtbox.sandboxes.bwrap import Bwrap
-        argv = Bwrap().build_run_argv(self._ctx())
-        i_etc = argv.index("/etc")                            # --ro-bind /etc /etc
-        i_passwd = argv.index(f"{agtbox.core.AGENT_STATE}/passwd")
-        i_home = argv.index(agtbox.core.HOME)                 # --tmpfs $HOME
-        i_tools = argv.index(agtbox.core.AGENT_TOOLS)         # --bind toolchain
+        ctx = self._ctx()
+        argv = Bwrap().build_run_argv(ctx)
+        t = lambda *w: self._triple(argv, *w)  # noqa: E731
+        i_etc = t("--ro-bind", "/etc", "/etc")
+        i_passwd = t("--ro-bind", f"{agtbox.core.AGENT_BOX}/passwd", "/etc/passwd")
+        i_tmp = t("--bind", ctx.home.tmp_dir, "/tmp")
+        i_home = t("--bind", "/box", agtbox.core.HOME)
+        i_arch = [t("--bind", f"/box/{p}_aarch64", f"/h/{p}") for p in agtbox.core.PER_ARCH_PATHS]
+        i_project = t("--bind", "/app", "/app")
+        i_skill = t("--ro-bind", agtbox.core.SKILL_SRC, "/h/.claude/skills/agent-box")
+        i_rw = t("--bind", "/rw", "/rw")
+        i_ro = t("--ro-bind", "/ro", "/ro")
         # passwd/group overlays must be bound AFTER the general /etc bind to overlay it
         self.assertLess(i_etc, i_passwd)
-        # the rw toolchain bind (under $HOME) must come AFTER the $HOME tmpfs, else the
-        # tmpfs shadows it and every run reinstalls
-        self.assertLess(i_home, i_tools)
+        # home, then per-arch (inside the home), then project, skill, -w, -r
+        self.assertLess(i_tmp, i_home)
+        self.assertLess(i_home, min(i_arch))
+        self.assertLess(max(i_arch), i_project)
+        self.assertLess(i_project, i_skill)
+        self.assertLess(i_skill, i_rw)
+        self.assertLess(i_rw, i_ro)
 
-    def test_install_runs_bwrap_with_given_pairs(self):
-        from unittest import mock
-
+    def test_install_mounts_home_and_arch_binds_only(self):
         from agtbox.sandboxes.bwrap import Bwrap
+        ctx = self._ctx()
         captured = {}
         with mock.patch("agtbox.sandboxes.bwrap.subprocess.run",
-                        side_effect=lambda argv, **kw: captured.update(argv=argv)):
-            Bwrap().install("SCRIPT", [("HTTPS_PROXY", "http://p"), ("AGT_NPM_PKGS", "x")])
+                        side_effect=lambda argv, **kw: captured.update(argv=argv)), \
+             mock.patch("agtbox.sandboxes.bwrap.ensure_identity_files"):
+            Bwrap().install(ctx, "SCRIPT", [("HTTPS_PROXY", "http://p"), ("AGT_NPM_PKGS", "x")])
         argv = captured["argv"]
         self.assertEqual(argv[0], "bwrap")
         self.assertIn("HTTPS_PROXY", argv)            # forwarded proxy reaches install
         self.assertEqual(argv[-3:], ["/usr/bin/bash", "-c", "SCRIPT"])
+        self._triple(argv, "--bind", "/box", agtbox.core.HOME)
+        self._triple(argv, "--bind", ctx.home.tmp_dir, "/tmp")
+        for p in agtbox.core.PER_ARCH_PATHS:
+            self._triple(argv, "--bind", f"/box/{p}_aarch64", f"/h/{p}")
+        for gone in ("/app", "/rw", "/ro", agtbox.core.SKILL_SRC, "--tmpfs"):
+            self.assertNotIn(gone, argv)
 
 
 class PodmanArgv(unittest.TestCase):
@@ -448,11 +488,8 @@ class PodmanArgv(unittest.TestCase):
 
     def _ctx(self):
         from agtbox.harnesses.opencode import Opencode
-        from agtbox.context import RunContext
-        from agtbox.core import Bind
-        return RunContext(harness=Opencode(), binds=[Bind("/cfg/oc", "/h/.config/opencode")],
-                          env=[("HOME", "/h")], app_dir="/app", volumes=[],
-                          ro_volumes=["/ro"], extra_args=["--session", "Y"])
+        return unit_ctx(Opencode(), volumes=["/rw"], ro_volumes=["/ro"],
+                        extra_args=["--session", "Y"])
 
     def test_run_argv(self):
         from unittest import mock
@@ -465,11 +502,46 @@ class PodmanArgv(unittest.TestCase):
             self.assertIn(w, argv)
         self.assertIn("-e", argv)
         self.assertIn("HOME=/h", argv)
-        self.assertIn("/cfg/oc:/h/.config/opencode", argv)
+        self.assertIn(f"/box:{agtbox.core.HOME}", argv)
+        self.assertIn(f"{unit_home().tmp_dir}:/tmp", argv)
+        self.assertIn("/box/.local/bin_aarch64:/h/.local/bin", argv)
         self.assertIn("/ro:/ro:ro", argv)
         self.assertIn("agent-box", argv)
         self.assertEqual(argv[-2:], ["--session", "Y"])
         self.assertNotIn("--clearenv", argv)
+
+    def test_mount_order(self):
+        from agtbox.sandboxes.podman import Podman
+        with mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False):
+            argv = Podman().build_run_argv(self._ctx())
+        order = [f"/box:{agtbox.core.HOME}", f"{unit_home().tmp_dir}:/tmp",
+                 *(f"/box/{p}_aarch64:/h/{p}" for p in agtbox.core.PER_ARCH_PATHS),
+                 "/app:/app", f"{agtbox.core.SKILL_SRC}:/h/.agents/skills/agent-box:ro",
+                 "/rw:/rw", "/ro:/ro:ro"]
+        idx = [argv.index(m) for m in order]
+        self.assertEqual(idx, sorted(idx))
+
+    def test_home_mounts(self):
+        from agtbox.sandboxes.podman import Podman
+        home = unit_home()
+        self.assertEqual(Podman()._home_mounts(home),
+                         ["-v", f"/box:{agtbox.core.HOME}", "-v", f"{home.tmp_dir}:/tmp"])
+
+    def test_install_mounts_home_and_arch_binds_only(self):
+        from agtbox.sandboxes.podman import Podman
+        ctx = self._ctx()
+        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+            Podman().install(ctx, "SCRIPT", [("AGT_NPM_PKGS", "x")])
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[-4:], ["agent-box", "/usr/bin/bash", "-c", "SCRIPT"])
+        self.assertIn(f"/box:{agtbox.core.HOME}", argv)
+        self.assertIn(f"{ctx.home.tmp_dir}:/tmp", argv)
+        for p in agtbox.core.PER_ARCH_PATHS:
+            self.assertIn(f"/box/{p}_aarch64:/h/{p}", argv)
+        self.assertIn("AGT_NPM_PKGS=x", argv)
+        for word in argv:
+            for gone in ("/app", "/rw", "/ro", "skills/agent-box"):
+                self.assertNotIn(gone, word)
 
     def test_default_args_precede_user_args(self):
         from unittest import mock
@@ -610,6 +682,9 @@ class BuildImage(unittest.TestCase):
         podman.PROJ_DIR = str(self.tmp)                 # refresh_certs writes here, not the repo
         self.addCleanup(os.environ.pop, "AGENT_CERTS_DIR", None)
         os.environ["AGENT_CERTS_DIR"] = str(self.tmp / "nocerts")
+        quiet = mock.patch("sys.stderr", io.StringIO())   # the one-time build notice
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def _calls(self, fn, image_present):
         from agtbox.sandboxes import podman
@@ -643,7 +718,7 @@ class BuildImage(unittest.TestCase):
 
 class IdentityFiles(unittest.TestCase):
     """bwrap.ensure_identity_files synthesizes passwd/group for LDAP-backed users.
-    Reads core.HOME/core.AGENT_STATE and the bwrap module's os/grp -- patch those."""
+    Reads core.HOME/core.AGENT_BOX and the bwrap module's os/grp -- patch those."""
 
     def _home(self):
         tmp = Path(tempfile.mkdtemp())
@@ -678,7 +753,7 @@ class IdentityFiles(unittest.TestCase):
             return handle
 
         with mock.patch.object(agtbox.core, "HOME", str(home)), \
-             mock.patch.object(agtbox.core, "AGENT_STATE", f"{home}/.local/state/agent-box"), \
+             mock.patch.object(agtbox.core, "AGENT_BOX", f"{home}/.agent-box"), \
              mock.patch.object(bwrap.os, "getuid", return_value=26158), \
              mock.patch.object(bwrap.os, "getgid", return_value=os.getgid()), \
              mock.patch.object(bwrap.os, "getgroups", return_value=[os.getgid(), extra_gid]), \
@@ -687,13 +762,14 @@ class IdentityFiles(unittest.TestCase):
              mock.patch("builtins.open", side_effect=fake_open):
             bwrap.ensure_identity_files()
 
-        passwd_out = written[f"{home}/.local/state/agent-box/passwd"]
-        group_out = written[f"{home}/.local/state/agent-box/group"]
+        passwd_out = written[f"{home}/.agent-box/passwd"]
+        group_out = written[f"{home}/.agent-box/group"]
         self.assertIn("root:x:0:0::/root:/bin/bash", passwd_out)
         self.assertIn("dejager:x:26158:", passwd_out)
         self.assertEqual(passwd_out.count("dejager:x:26158:"), 1)
         self.assertIn("primary:x:", group_out)
         self.assertIn("extra:x:", group_out)
+        self.assertEqual(os.stat(f"{home}/.agent-box").st_mode & 0o777, 0o700)
 
     def test_do_not_duplicate_existing_name_entries(self):
         from agtbox.sandboxes import bwrap
@@ -718,7 +794,7 @@ class IdentityFiles(unittest.TestCase):
             return handle
 
         with mock.patch.object(agtbox.core, "HOME", str(home)), \
-             mock.patch.object(agtbox.core, "AGENT_STATE", f"{home}/.local/state/agent-box"), \
+             mock.patch.object(agtbox.core, "AGENT_BOX", f"{home}/.agent-box"), \
              mock.patch.object(bwrap.os, "getuid", return_value=26158), \
              mock.patch.object(bwrap.os, "getgid", return_value=26158), \
              mock.patch.object(bwrap.os, "getgroups", return_value=[26158]), \
@@ -727,8 +803,8 @@ class IdentityFiles(unittest.TestCase):
              mock.patch("builtins.open", side_effect=fake_open):
             bwrap.ensure_identity_files()
 
-        passwd_out = written[f"{home}/.local/state/agent-box/passwd"]
-        group_out = written[f"{home}/.local/state/agent-box/group"]
+        passwd_out = written[f"{home}/.agent-box/passwd"]
+        group_out = written[f"{home}/.agent-box/group"]
         self.assertEqual(passwd_out.count("dejager:x:26158:26158::/users/dejager:/bin/bash"), 1)
         self.assertEqual(group_out.count("primary:x:26158:"), 1)
 

@@ -1,13 +1,12 @@
 """OpenCode per-project storage: project IDs and the master credential file.
 
-The master lives beside the per-arch toolchain dirs (one login serves every
-arch) and outside every sandbox bind (agents cannot read or change it).
+The master is per home (a separate home doesn't inherit another's logins) and
+lives in the host-only ~/.agent-box, outside every sandbox mount (agents cannot
+read or change it).
 """
 import copy
-import hashlib
 import json
 import os
-import re
 import tempfile
 from pathlib import Path
 
@@ -19,22 +18,22 @@ def project_id(app_dir):
     return core.path_id(app_dir, "-")
 
 
-def master_dir():
-    return Path(core.AGENT_TOOLS).parent / "opencode"
+def master_dir(home_id):
+    return Path(core.AGENT_BOX) / "opencode" / home_id
 
 
-def master_path():
-    return master_dir() / "credentials.json"
+def master_path(home_id):
+    return master_dir(home_id) / "credentials.json"
 
 
-def master_lock_path():
-    return master_dir() / "credentials.lock"
+def master_lock_path(home_id):
+    return master_dir(home_id) / "credentials.lock"
 
 
-def ensure_master_dir():
+def ensure_master_dir(home_id):
     """Create the master dir and make it private even if it already existed
     (mkdir honours umask and leaves an existing dir's mode alone)."""
-    path = master_dir()
+    path = master_dir(home_id)
     path.mkdir(parents=True, exist_ok=True)
     path.chmod(0o700)
     return path
@@ -52,18 +51,18 @@ def parse_credentials(text):
     return data
 
 
-def read_master():
+def read_master(home_id):
     """The master credentials, or None when there is no master yet."""
     try:
-        text = master_path().read_text()
+        text = master_path(home_id).read_text()
     except FileNotFoundError:
         return None
     return parse_credentials(text)
 
 
-def write_master(credentials):
+def write_master(home_id, credentials):
     """Replace the master atomically: a private temp file, fsync, then rename."""
-    directory = ensure_master_dir()
+    directory = ensure_master_dir(home_id)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".credentials-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as out:
@@ -71,7 +70,7 @@ def write_master(credentials):
             out.write("\n")
             out.flush()
             os.fsync(out.fileno())
-        os.replace(tmp, master_path())
+        os.replace(tmp, master_path(home_id))
     except BaseException:
         try:
             os.unlink(tmp)
