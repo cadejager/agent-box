@@ -190,6 +190,10 @@ entry in raw and resolved form (`/var/run` → `/run`; macOS `/tmp`, `/var`,
 - `$HOME` — exact only (so `$HOME`, `/home`, `/` are refused;
   `$HOME/<any dir or file>` is allowed unless another entry bans it).
   Compared against both `core.HOME` and its `realpath`.
+- `~/.agent-box` — exact only, like `$HOME` (Chris, 2026-12-12, after the
+  home dir landed): it and its ancestors are refused, paths *inside* it
+  (another home, `opencode/<home-id>/`) are allowed. Compared in raw and
+  resolved form like `$HOME`.
 - *subtree*: `/run`, `/var/run` (container-runtime and D-Bus sockets, systemd,
   munge, `/run/user/<uid>` session bus / ssh-agent / gpg-agent).
 - *subtree*: `/proc`.
@@ -210,8 +214,25 @@ entry in raw and resolved form (`/var/run` → `/run`; macOS `/tmp`, `/var`,
 
 Considered and left out by Chris: banning the Agent Box checkout; `/tmp`
 sockets, `/dev`, a generic socket/device check, a read-write-only ban list,
-a warning tier for cloud credentials. (Agent Box's own host-only files are
-re-checked after item 1, when they have their own dir.)
+a warning tier for cloud credentials.
+
+**Carried over from the home-dir PR (Chris, 2026-12-12).** That PR shipped with
+*no* mount checks at all, deliberately, so they land here in one place. Because
+the home is mounted at `$HOME`, until this item lands a launch from `~` (the
+default `-a` is the cwd), `-a ~`, `-w ~` or `-r ~` mounts the real home over the
+Agent Box home and exposes `~/.agent-box`, `~/.ssh`, everything. So this item
+must also cover:
+- **`--home`/`-H`**: the same `$HOME` and `~/.agent-box` exact/ancestor checks
+  (homes may live inside `~/.agent-box`), and, with podman on macOS, refuse a
+  home outside `$HOME` (the VM can't reach it; a clear error instead of
+  podman's).
+- Check the request in both its given and `realpath` form (a symlink to `$HOME`
+  must not slip through), compare by path components (`~/homex` is not inside
+  `~/home`), and refuse before anything is created or any sandbox runs (exit 1,
+  `Error: refusing to mount <path>: …`). Tests: a launch from `$HOME` with no
+  `-a` under both sandboxes; `-H $HOME`; `-r ~/.agent-box`; a symlinked `$HOME`.
+  The removed implementation is in the home-dir PR's history (`core._check_one`,
+  `check_mount_paths`, `check_home_path`, commit 4cc8bb1) if useful.
 
 Shape in code: one table of `(path, subtree)` entries, `~` expanded at
 runtime, checked by the planner.

@@ -267,6 +267,12 @@ ask the user to mount it (`-r`/`-w`).
 
 ### Minimal path checks in this PR
 
+**Superseded (Chris, 2026-12-12):** these checks were implemented, then moved
+out of this PR into item 2's ban list (see the "Carried over from the home-dir
+PR" note in `2026-12-12-mount-ordering-hide-design.md`), so all mount blocking
+lands in one place. This PR enforces none of them; until item 2 lands, a launch
+from `~` mounts the real home over the Agent Box home. The original text:
+
 Item 2 brings the full ban list. One part can't wait, because the home makes
 it reachable by default: launching from `~` (default cwd), `-a ~`, `-w ~` or
 `-r ~` would mount the real home over the Agent Box home and expose

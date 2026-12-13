@@ -47,44 +47,6 @@ def ensure_agent_box():
     return AGENT_BOX
 
 
-def _is_ancestor_or_equal(path, target):
-    """True when `path` equals `target` or is a parent of it, by path components."""
-    a = os.path.normpath(path).split(os.sep)
-    b = os.path.normpath(target).split(os.sep)
-    a = [x for x in a if x]
-    b = [x for x in b if x]
-    return b[:len(a)] == a
-
-
-def _refuse(path, reason):
-    print(f"Error: refusing to mount {path}: {reason}", file=sys.stderr)
-    sys.exit(1)
-
-
-def _check_one(path):
-    """Refuse a path that is, or contains, the real home or ~/.agent-box."""
-    forms = {path, os.path.realpath(path)}
-    for targets, what in (({HOME, os.path.realpath(HOME)}, "your home directory"),
-                          ({AGENT_BOX, os.path.realpath(AGENT_BOX)}, "Agent Box's ~/.agent-box")):
-        if any(_is_ancestor_or_equal(f, t) for f in forms for t in targets):
-            _refuse(path, f"it is or contains {what}.")
-
-
-def check_mount_paths(paths):
-    """Exit 1 if any path is, or contains, the real home or ~/.agent-box."""
-    for p in paths:
-        _check_one(p)
-
-
-def check_home_path(home, sandbox_name):
-    """The same for an Agent Box home; on macOS+podman it must also sit inside $HOME."""
-    _check_one(home)
-    if sys.platform == "darwin" and sandbox_name == "podman":
-        if not any(_is_ancestor_or_equal(h, home) and os.path.normpath(h) != os.path.normpath(home)
-                   for h in {HOME, os.path.realpath(HOME)}):
-            _refuse(home, "with podman on macOS it must be inside your home directory.")
-
-
 @dataclass
 class Bind:
     """A host->sandbox mount: rw unless `ro`."""

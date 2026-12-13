@@ -65,11 +65,7 @@ def main(argv=None):
     harness = harnesses[ns.harness]()
 
     app_dir, volumes, ro_volumes = core.normalize_paths(ns.app_dir, ns.volumes, ns.ro_volumes)
-    # Refuse before anything is created or run: mounting the real home (e.g. a
-    # launch from ~) would cover the Agent Box home and expose ~/.agent-box.
-    core.check_mount_paths([app_dir, *volumes, *ro_volumes])
     home_root = os.path.realpath(ns.home)
-    core.check_home_path(home_root, sandbox.name)
     core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
     home = Home(home_root)
     paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)

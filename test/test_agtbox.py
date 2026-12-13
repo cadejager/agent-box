@@ -540,38 +540,6 @@ class HomeFlag(LauncherTest):
         self.assertBind(r.argv, "--bind", os.path.realpath(box), self.home)
 
 
-class Refusals(LauncherTest):
-    """Mounting the real home (or an ancestor) would put it over the Agent Box
-    home and expose ~/.agent-box; refuse before any sandbox runs."""
-
-    def assertRefused(self, r):
-        self.assertEqual(r.rc, 1, r.err)
-        self.assertIn("refusing to mount", r.err)
-        self.assertEqual((r.argv, r.inst), ([], []))
-        self.assertNotIn("Traceback", r.err)
-
-    def test_project_is_home(self):
-        self.assertRefused(self.launch_capture("-s", "bwrap", "-a", str(self.home), "claude"))
-
-    def test_launch_from_home_without_a(self):
-        for engine in ("bwrap", "podman"):
-            with self.subTest(engine=engine):
-                self.assertRefused(self.launch_capture("-s", engine, "claude",
-                                                       cwd=str(self.home)))
-
-    def test_volume_is_home_ancestor(self):
-        self.assertRefused(self.launch_capture("-s", "bwrap", "-a", str(self.app),
-                                               "-w", str(self.tmp), "claude"))
-
-    def test_ro_volume_is_agent_box_dir(self):
-        self.assertRefused(self.launch_capture("-s", "bwrap", "-a", str(self.app),
-                                               "-r", str(self.home / ".agent-box"), "claude"))
-
-    def test_home_flag_is_real_home(self):
-        self.assertRefused(self.launch_capture("-s", "bwrap", "-H", str(self.home),
-                                               "-a", str(self.app), "claude"))
-
-
 class Passthrough(LauncherTest):
     def test_dash_leading_harness_arg_passes_through(self):
         # everything after `--` reaches the harness verbatim, incl. `-`-leading args

@@ -23,11 +23,11 @@ its section) in the same PR that lands it.
 layers built-in < sandbox < project < user, same-path-in-one-layer = error,
 `-x` incl. symlink = error, hide mechanics, no mounts inside a hide, the ban
 list, no new host files, config-mount interaction, `--print-mounts` tree) and
-what to re-derive with Chris. **Its design must be re-checked against the home layout** (the home mounted at `$HOME`, per-arch sibling mounts, `~/.agent-box/` host-only files, the per-home `/tmp` dir; see `docs/superpowers/specs/2026-12-12-agent-box-home-design.md`). The notes below are the original findings.
+what to re-derive with Chris. **Its design must be re-checked against the home layout** (the home mounted at `$HOME`, per-arch sibling mounts, `~/.agent-box/` host-only files, the per-home `/tmp` dir; see `docs/superpowers/specs/2026-12-12-agent-box-home-design.md`). **It also owns all mount blocking:** the home-dir PR shipped with no mount checks (Chris's call), so until this lands a launch from `~` mounts the real home over the Agent Box home and exposes `~/.agent-box`, `~/.ssh` and the rest — see the design's "Carried over from the home-dir PR" note. The notes below are the original findings.
 
 **Why:** let a nested mount reliably override its parent (rw inside ro, ro
 inside rw), and add a mount kind that hides a path's contents entirely
-(e.g. mount `~/src` but hide `~/src/client-x`; mounting `~` itself is now banned). Item 3 depends on this.
+(e.g. mount `~/src` but hide `~/src/client-x`; mounting `~` itself gets banned here). Item 3 depends on this.
 
 **Found:**
 - **Today's bug:** `Sandbox.bind_args` (`agtbox/sandboxes/base.py`) emits the
@@ -126,7 +126,7 @@ requests and require approval; store approved hashes in host-only
 **Open:** directory name (`.agentbox/` vs `.agtbox/`); file layout inside it;
 whether project config may only *narrow* the sandbox without the trust step.
 
-**Exclusion when mounting `~`:** (Now moot for `~` itself — item 1 bans mounting `~`; still applies to big subtrees like `~/.config`.) hiding is a deny-list — anything forgotten
+**Exclusion when mounting `~`:** (Moot for `~` itself once item 1 bans mounting `~`; still applies to big subtrees like `~/.config`.) hiding is a deny-list — anything forgotten
 (`.gnupg`, `.netrc`, `.aws`, `.config/gh`, `.docker/config.json`, browser
 profiles, shell history) stays visible. Default stays "mount only what's
 needed". If home-mounting becomes a supported pattern, ship a default hide list
