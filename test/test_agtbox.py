@@ -76,23 +76,25 @@ class LauncherTest(unittest.TestCase):
         stat_stub.write_text("#!/bin/sh\nprintf 'ext2/ext3\\n'\n")
         stat_stub.chmod(0o755)
         # Pre-seed the toolchain so ensure_tools() skips the networked install. It
-        # lives in the default home's per-arch siblings (<path>_<arch>).
-        self.root = self.home / ".agent-box/home"
-        self.bindir = self.root / f".local/bin_{ARCH}"
+        # lives in the default home's arch subdir (<base>/<arch>).
+        self.base = self.home / ".agent-box/home"
+        self.root = self.base / ARCH
+        self.bindir = self.root / ".local/bin"
         self.bindir.mkdir(parents=True)
         for b in ("claude", "opencode", "codex", "pi", "uv", "node"):
             self._exe(self.bindir / b)
-        self.stamp = self.root / f".local/lib_{ARCH}/agent-box.stamp"
+        self.stamp = self.root / ".local/lib/agent-box.stamp"
         self.stamp.parent.mkdir(parents=True)
         self.stamp.write_text("seeded\n")
-        # As Home.prepare creates it: a group/world-writable root is refused.
+        # As Home.prepare creates them: a group/world-writable base or root is refused.
+        self.base.chmod(0o700)
         self.root.chmod(0o700)
-        self.tmpdir = self.home_tmp(self.root)
+        self.tmpdir = self.home_tmp(self.base)
 
-    def home_tmp(self, root):
-        """The real /tmp/<user>/agent-box/<home-id> for `root`; unique per test
-        home, so remove just that dir afterwards."""
-        tmpdir = Home(str(root)).tmp_dir
+    def home_tmp(self, base):
+        """The real /tmp/<user>/agent-box/<home-id> for the configured home `base`;
+        unique per test home, so remove just that dir afterwards."""
+        tmpdir = Home(str(base)).tmp_dir
         self.addCleanup(shutil.rmtree, tmpdir, ignore_errors=True)
         return tmpdir
 
@@ -180,9 +182,8 @@ class BwrapArgv(LauncherTest):
         for flag in ("--dev", "--proc", "--die-with-parent",
                      "--unshare-pid", "--unshare-ipc", "--unshare-uts"):
             self.assertArg(argv, flag)
-        # the per-arch siblings, mounted rw over their native paths
-        for p in core.PER_ARCH_PATHS:
-            self.assertBind(argv, "--bind", f"{self.root}/{p}_{ARCH}", f"{self.home}/{p}")
+        # only the arch home itself: no per-arch sibling binds
+        self.assertFalse([a for a in argv if f"_{ARCH}" in a])
         # env allowlist via --setenv: the short base, no routing vars
         self.assertArg(argv, "--setenv")
         self.assertArg(argv, "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")
@@ -216,15 +217,12 @@ class BwrapArgv(LauncherTest):
                                     "-r", str(self.ro), "claude")
         self.assertEqual(rc, 0, err)
         home = self.assertBind(argv, "--bind", self.root, self.home)
-        arch = [self.assertBind(argv, "--bind", f"{self.root}/{p}_{ARCH}", f"{self.home}/{p}")
-                for p in core.PER_ARCH_PATHS]
         skill = self.assertBind(argv, "--ro-bind", core.SKILL_SRC,
                                 f"{self.home}/.claude/skills/agent-box")
         tmp = self.assertBind(argv, "--bind", self.tmpdir, "/tmp")
         for p in (self.app, self.rw):
             self.assertBind(argv, "--bind", p, p)
         self.assertBind(argv, "--ro-bind", self.ro, self.ro)
-        self.assertLess(home, min(arch))
         self.assertLess(home, skill)
         # the project, -w and -r live under /tmp here: /tmp first
         self.assertLess(tmp, argv.index(str(self.app)))
@@ -281,11 +279,10 @@ class PodmanArgv(LauncherTest):
         # env as -e K=V
         self.assertArg(argv, f"HOME={self.home}")
         self.assertArg(argv, f"PATH={self.home}/.local/bin:/usr/bin:/bin")
-        # the home at $HOME, its /tmp dir, the per-arch siblings
+        # the arch home at $HOME and its /tmp dir, no per-arch siblings
         self.assertArg(argv, f"{self.root}:{self.home}")
         self.assertArg(argv, f"{self.tmpdir}:/tmp")
-        for p in core.PER_ARCH_PATHS:
-            self.assertArg(argv, f"{self.root}/{p}_{ARCH}:{self.home}/{p}")
+        self.assertFalse([a for a in argv if f"_{ARCH}" in a])
         self.assertArg(argv, f"{core.SKILL_SRC}:{self.home}/.agents/skills/agent-box:ro")
         self.assertFalse([a for a in argv if ".config/agent-box" in a])
         # same-path binds (-v src:dst), :ro for -r
@@ -305,8 +302,7 @@ class PodmanArgv(LauncherTest):
                                     "-r", str(self.ro), "claude")
         self.assertEqual(rc, 0, err)
         home = argv.index(f"{self.root}:{self.home}")
-        for m in [*(f"{self.root}/{p}_{ARCH}:{self.home}/{p}" for p in core.PER_ARCH_PATHS),
-                  f"{core.SKILL_SRC}:{self.home}/.claude/skills/agent-box:ro"]:
+        for m in [f"{core.SKILL_SRC}:{self.home}/.claude/skills/agent-box:ro"]:
             self.assertLess(home, argv.index(m))
         for m in (f"{self.app}:{self.app}", f"{self.rw}:{self.rw}", f"{self.ro}:{self.ro}:ro"):
             self.assertIn(m, argv)
@@ -400,30 +396,15 @@ class Tools(LauncherTest):
 
 
 class Pi(LauncherTest):
-    """pi's native-code dirs (fd/rg, installed packages, the -e cache) are its
-    per-arch paths: stored as <path>_<arch> siblings in the home."""
+    """pi's native-code dirs need no binds of their own: the whole home is per arch."""
 
-    PI_PATHS = (".pi/agent/npm", ".pi/agent/git", ".pi/agent/bin", ".pi/agent/tmp")
-
-    def test_bwrap_per_arch_binds(self):
-        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "pi")
-        self.assertEqual(rc, 0, err)
-        project = argv.index("--chdir")
-        for p in self.PI_PATHS:
-            with self.subTest(path=p):
-                i = self.assertBind(argv, "--bind", f"{self.root}/{p}_{ARCH}", f"{self.home}/{p}")
-                self.assertLess(i, project)
-                self.assertTrue((self.root / f"{p}_{ARCH}").is_dir())
-                self.assertTrue((self.root / p).is_dir())
-        self.assertBind(argv, "--ro-bind", core.SKILL_SRC,
-                        f"{self.home}/.agents/skills/agent-box")
-
-    def test_podman_per_arch_binds(self):
-        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "pi")
-        self.assertEqual(rc, 0, err)
-        for p in self.PI_PATHS:
-            self.assertArg(argv, f"{self.root}/{p}_{ARCH}:{self.home}/{p}")
-        self.assertArg(argv, self.sbin("pi"))
+    def test_no_per_arch_binds(self):
+        for engine in ("bwrap", "podman"):
+            with self.subTest(engine=engine):
+                rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "pi")
+                self.assertEqual(rc, 0, err)
+                self.assertFalse([a for a in argv if ".pi/agent" in a])
+                self.assertArg(argv, self.sbin("pi"))
 
     def test_other_harnesses_do_not_get_pi_paths(self):
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
@@ -493,14 +474,14 @@ class HomeFlag(LauncherTest):
                 r = self.launch_capture("-s", engine, flag, str(box), "-a", str(self.app),
                                         "claude")
                 self.assertEqual(r.rc, 0, r.err)
-                self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
-                self.assertEqual(stat.S_IMODE((box / ".ssh").stat().st_mode), 0o700)
+                for d in (box, box / ARCH, box / ARCH / ".ssh"):
+                    self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700, d)
                 self.assertEqual(r.err.count("SKEL"), 1)
                 self.assertTrue(r.inst, "a fresh home has no toolchain yet")
                 if engine == "bwrap":
-                    self.assertBind(r.argv, "--bind", box, self.home)
+                    self.assertBind(r.argv, "--bind", box / ARCH, self.home)
                 else:
-                    self.assertArg(r.argv, f"{box}:{self.home}")
+                    self.assertArg(r.argv, f"{box / ARCH}:{self.home}")
                     self.assertArg(r.argv, f"{tmpdir}:/tmp")
                 self.assertFalse([a for a in r.argv if str(self.root) in a])
                 again = self.launch_capture("-s", engine, flag, str(box), "-a", str(self.app),
@@ -512,13 +493,13 @@ class HomeFlag(LauncherTest):
             with self.subTest(skel_fail=fail):
                 box = self.tmp / f"chmod-{fail}"
                 self.home_tmp(box)
-                env = {"SKEL_CHMOD": str(box)}
+                env = {"SKEL_CHMOD": str(box / ARCH)}
                 if fail:
                     env["SKEL_FAIL"] = "1"
                 r = self.launch_capture("-s", "bwrap", "-H", str(box), "-a", str(self.app),
                                         "bash", env_add=env)
                 self.assertEqual(r.rc, 0, r.err)
-                self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE((box / ARCH).stat().st_mode), 0o700)
 
     def test_existing_home_gets_skeleton_every_launch(self):
         # cp -an never overwrites, so re-running it is how a home whose first
@@ -543,7 +524,7 @@ class HomeFlag(LauncherTest):
         r = self.launch_capture("-s", "bwrap", "-H", "rel/box", "-a", str(self.app), "bash",
                                 cwd=str(self.tmp))
         self.assertEqual(r.rc, 0, r.err)
-        self.assertBind(r.argv, "--bind", os.path.realpath(box), self.home)
+        self.assertBind(r.argv, "--bind", f"{os.path.realpath(box)}/{ARCH}", self.home)
 
 
 class Passthrough(LauncherTest):
@@ -673,14 +654,13 @@ class ConfigLayers(LauncherTest):
         self.assertIn(str(pfile), err)
         self.assertEqual(argv, [])
 
-    def test_home_from_host_config_moves_per_arch_binds(self):
+    def test_home_from_host_config_gets_arch_subdir(self):
         other = self.tmp / "other"
         self.home_tmp(other)
         self.write_host({"home": str(other)})
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(r.rc, 0, r.err)
-        self.assertBind(r.argv, "--bind", other, self.home)
-        self.assertBind(r.argv, "--bind", f"{other}/.local/bin_{ARCH}", f"{self.home}/.local/bin")
+        self.assertBind(r.argv, "--bind", other / ARCH, self.home)
 
     def test_skill_mounted_inside_ro_dot_claude(self):
         dot = self.home / ".claude"
@@ -699,6 +679,12 @@ class ConfigLayers(LauncherTest):
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
         self.assertFalse((self.ab / "config").exists())
         self.assertFalse((self.ab / "hidden-dir").exists())
+
+    def test_print_mounts_shows_the_arch_home(self):
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"~/.agent-box/home/{ARCH} ", p.stdout)   # tree shows $HOME as ~
+        self.assertNotIn(f"_{ARCH}", p.stdout)
 
 class EngineSelect(LauncherTest):
     def test_default_prefers_bwrap(self):
@@ -803,9 +789,9 @@ class InstallTrigger(LauncherTest):
         self.assertFalse(r.inst, "a present CLI must not reinstall just for lacking +x")
 
     def test_another_arches_stamp_is_not_ours(self):
-        # Two arches share one home: each has its own stamp in .local/lib_<arch>.
+        # Two arches share one base: each has its own home, stamp included.
         other = "riscv64" if ARCH != "riscv64" else "x86_64"
-        dst = self.root / f".local/lib_{other}/agent-box.stamp"
+        dst = self.base / other / ".local/lib/agent-box.stamp"
         dst.parent.mkdir(parents=True)
         self.stamp.rename(dst)
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
@@ -845,14 +831,10 @@ class InstallEnv(LauncherTest):
                 if sb == "bwrap":
                     self.assertBind(r.inst, "--bind", self.root, self.home)
                     self.assertBind(r.inst, "--bind", self.tmpdir, "/tmp")
-                    for p in core.PER_ARCH_PATHS:
-                        self.assertBind(r.inst, "--bind", f"{self.root}/{p}_{ARCH}",
-                                        f"{self.home}/{p}")
                 else:
                     self.assertIn(f"{self.root}:{self.home}", r.inst)
                     self.assertIn(f"{self.tmpdir}:/tmp", r.inst)
-                    for p in core.PER_ARCH_PATHS:
-                        self.assertIn(f"{self.root}/{p}_{ARCH}:{self.home}/{p}", r.inst)
+                self.assertFalse([a for a in r.inst if f"_{ARCH}" in a])
                 for word in r.inst:
                     self.assertNotIn(str(self.app), word)
                     self.assertNotIn(str(self.rw), word)

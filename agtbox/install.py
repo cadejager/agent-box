@@ -168,13 +168,12 @@ def install_env(harness, do_core):
 def ensure_tools(ctx, sandbox, force):
     """Install on first use (or -u). Core toolchain gated by the stamp; the
     launched harness's packages gated by its bin presence (lexists -- presence
-    only). Both are checked at their host paths: the per-arch siblings in the
-    home, so another arch's install never counts as ours. The sandbox supplies
+    only). Both are checked at their host paths in this arch's home, so another
+    arch's install never counts as ours. The sandbox supplies
     the run arch and runs the install; this fn owns the env."""
     home, harness = ctx.home, ctx.harness
-    paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
-    stamp = os.path.exists(home.host_path(core.STAMP, paths))
-    bin_present = os.path.lexists(home.host_path(harness.bin, paths))
+    stamp = os.path.exists(home.host_path(core.STAMP))
+    bin_present = os.path.lexists(home.host_path(harness.bin))
     if not (force or not stamp or not bin_present):
         return
     print(f"Agent Box: setting up the toolchain in {home.root} (one-time)...", file=sys.stderr)

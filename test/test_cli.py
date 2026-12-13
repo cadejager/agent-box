@@ -42,6 +42,7 @@ class SkeletonChmod(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         box, app = tmp / "box", tmp / "app"
+        root = box / cli.core.ARCH        # the real home: the base's arch subdir
         app.mkdir()
         self.addCleanup(shutil.rmtree, Home(str(box)).tmp_dir, ignore_errors=True)
 
@@ -59,7 +60,7 @@ class SkeletonChmod(unittest.TestCase):
                 return []
 
             def capture(self, ctx, cmd):
-                os.chmod(box, 0o755)  # cp -a copied /etc/skel's mode, then died
+                os.chmod(root, 0o755)  # cp -a copied /etc/skel's mode, then died
                 raise KeyboardInterrupt
 
         agent_box = tmp / ".agent-box"
@@ -73,7 +74,7 @@ class SkeletonChmod(unittest.TestCase):
                 cli.main(["-H", str(box), "-a", str(app), "bash"])
         finally:
             os.umask(old)
-        self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
         # Host-only, created private whichever sandbox runs (not just bwrap's).
         self.assertEqual(stat.S_IMODE(agent_box.stat().st_mode), 0o700)
 

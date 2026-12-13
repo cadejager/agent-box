@@ -16,9 +16,6 @@ class Harness(ABC):
     env_literal = ()
     # Home-relative dir the bundled skill is mounted into ("" = none).
     skills_dir = ""
-    # Home-relative paths holding CPU-specific files, stored per arch beside the
-    # global core.PER_ARCH_PATHS.
-    per_arch_paths = ()
 
     @property
     def bin(self):

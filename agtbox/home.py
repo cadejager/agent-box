@@ -79,13 +79,20 @@ def ensure_home_dir(root, rel, mode=0o777):
 
 @dataclass
 class Home:
-    root: str
+    """`base` is the configured home; the real home (mounted at $HOME) is its
+    `<arch>` subdirectory, so each CPU arch gets a complete home of its own."""
+    base: str
     arch: str = core.ARCH
     sandbox_home: str = core.HOME
 
     @property
+    def root(self):
+        return f"{self.base}/{self.arch}"
+
+    @property
     def id(self):
-        return core.path_id(self.root, "_")
+        """From the base: /tmp is host-local, so it only ever sees one arch."""
+        return core.path_id(self.base, "_")
 
     @property
     def tmp_base(self):
@@ -109,38 +116,28 @@ class Home:
             return base, [os.path.basename(os.path.dirname(self.tmp_dir)), self.id]
         return self.tmp_base, rel.split("/")
 
-    def mount_entries(self, paths):
-        """The built-in layer: the home's /tmp dir, the home at $HOME, and the
-        per-arch siblings over their native paths."""
+    def mount_entries(self):
+        """The built-in layer: the home's /tmp dir and the home at $HOME."""
         from agtbox.mounts import BUILTIN, Mount
-        out = [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"),
-               Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]
-        out += [Mount(f"{self.sandbox_home}/{p}", "rw", f"{self.root}/{p}_{self.arch}",
-                      BUILTIN, "built-in") for p in paths]
-        return out
+        return [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"),
+                Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]
 
-    def host_path(self, sandbox_path, paths):
+    def host_path(self, sandbox_path):
         prefix = self.sandbox_home.rstrip("/") + "/"
         if not sandbox_path.startswith(prefix):
             return sandbox_path
-        rel = sandbox_path[len(prefix):]
-        for p in sorted(paths, key=len, reverse=True):
-            if rel == p or rel.startswith(p + "/"):
-                return f"{self.root}/{p}_{self.arch}{rel[len(p):]}"
-        return f"{self.root}/{rel}"
+        return f"{self.root}/{sandbox_path[len(prefix):]}"
 
-    def prepare(self, paths, skills_dir=""):
+    def prepare(self, skills_dir=""):
         """Create the home layout."""
-        new = not os.path.exists(self.root)
-        os.makedirs(self.root, mode=0o700, exist_ok=True)
+        new = not os.path.exists(self.base)
+        os.makedirs(self.base, mode=0o700, exist_ok=True)
         if new:
-            os.chmod(self.root, 0o700)
-        # Others could plant symlinks in a root they can write; the inner dirs are
-        # ours alone once the root is (their umask modes don't matter).
-        check_private_dir(self.root, os.lstat(self.root))
-        for p in paths:
-            ensure_home_dir(self.root, f"{p}_{self.arch}")
-            ensure_home_dir(self.root, p)
+            os.chmod(self.base, 0o700)
+        # Whoever can write the base or the arch dir could plant symlinks or swap
+        # the arch dir; the inner dirs are ours alone once both levels are.
+        check_private_dir(self.base, os.lstat(self.base))
+        ensure_private_tree(self.base, [self.arch])
         ensure_home_dir(self.root, ".ssh", mode=0o700)
         if skills_dir:
             ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")

@@ -10,56 +10,65 @@ from unittest import mock
 from agtbox import core
 from agtbox.home import SKEL_CMD, Home, ensure_home_dir, ensure_private_tree, username
 
-P = core.PER_ARCH_PATHS
+from agtbox.mounts import BUILTIN
 
 
 class HomeCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.root = str(self.tmp / "home")
-        self.h = Home(root=self.root, arch="aarch64", sandbox_home="/home/u")
+        self.base = str(self.tmp / "home")
+        self.root = f"{self.base}/aarch64"
+        self.h = Home(base=self.base, arch="aarch64", sandbox_home="/home/u")
+
+    def test_root_is_arch_subdir(self):
+        self.assertEqual(self.h.root, f"{self.base}/aarch64")
 
     def test_mount_entries(self):
-        from agtbox.mounts import BUILTIN
-        b = self.h.mount_entries([".local/bin", ".pi/agent/npm"])
+        b = self.h.mount_entries()
         self.assertEqual([(x.src, x.dst, x.kind) for x in b], [
-            (self.h.tmp_dir, "/tmp", "rw"),
-            (self.root, "/home/u", "rw"),
-            (f"{self.root}/.local/bin_aarch64", "/home/u/.local/bin", "rw"),
-            (f"{self.root}/.pi/agent/npm_aarch64", "/home/u/.pi/agent/npm", "rw")])
+            (self.h.tmp_dir, "/tmp", "rw"), (self.root, "/home/u", "rw")])
         self.assertEqual({x.layer for x in b}, {BUILTIN})
 
-    def test_host_path_maps_per_arch_and_plain(self):
-        r, h = self.root, self.h
-        self.assertEqual(h.host_path("/home/u/.local/bin/claude", P), f"{r}/.local/bin_aarch64/claude")
-        self.assertEqual(h.host_path("/home/u/.cache/x", P), f"{r}/.cache_aarch64/x")
-        self.assertEqual(h.host_path("/home/u/.local/share/uv/python", P),
-                         f"{r}/.local/share/uv_aarch64/python")
-        self.assertEqual(h.host_path("/home/u/.local/share/opencode/x.db", P),
-                         f"{r}/.local/share/opencode/x.db")
-        self.assertEqual(h.host_path("/home/u/.local/binary", P), f"{r}/.local/binary")
-        self.assertEqual(h.host_path("/usr/bin/bash", P), "/usr/bin/bash")
+    def test_host_path(self):
+        self.assertEqual(self.h.host_path("/home/u/.local/bin/claude"),
+                         f"{self.root}/.local/bin/claude")
+        self.assertEqual(self.h.host_path("/usr/bin/bash"), "/usr/bin/bash")
 
-    def test_stamp_differs_by_arch(self):
-        x = Home(self.root, "x86_64", "/home/u")
-        s = "/home/u/.local/lib/agent-box.stamp"
-        self.assertNotEqual(self.h.host_path(s, P), x.host_path(s, P))
+    def test_two_arches_one_base(self):
+        x = Home(self.base, "x86_64", "/home/u")
+        self.assertNotEqual(self.h.root, x.root)
+        self.assertEqual(self.h.id, x.id)          # /tmp + OpenCode keyed on the base
+        self.assertEqual(self.h.tmp_dir, x.tmp_dir)
+        self.assertNotIn(x.root, [m.src for m in self.h.mount_entries()])
 
     def test_id(self):
+        self.assertEqual(self.h.id, core.path_id(self.base, "_"))
         self.assertRegex(self.h.id, r"^home_[0-9a-f]{12}$")
 
     def test_prepare_creates_layout(self):
         with mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock) as td:
             td.return_value = str(self.tmp / "t" / "agent-box" / "id")
-            self.h.prepare(P + (".pi/agent/npm",), ".claude/skills")
-            self.assertEqual(stat.S_IMODE(os.stat(self.root).st_mode), 0o700)
-            self.assertEqual(stat.S_IMODE(os.stat(f"{self.root}/.ssh").st_mode), 0o700)
-            for p in (".local/bin_aarch64", ".local/bin", ".cache_aarch64", ".cache",
-                      ".pi/agent/npm_aarch64", ".claude/skills/agent-box"):
-                self.assertTrue(os.path.isdir(f"{self.root}/{p}"), p)
+            self.h.prepare(".claude/skills")
+            for d in (self.base, self.root, f"{self.root}/.ssh"):
+                self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700, d)
+            self.assertTrue(os.path.isdir(f"{self.root}/.claude/skills/agent-box"))
+            self.assertEqual([p for p, _, _ in os.walk(self.base) if p.endswith("_aarch64")], [])
             self.assertTrue(os.path.isdir(td.return_value))
-            self.h.prepare(P)  # idempotent
+            self.h.prepare()  # idempotent
+
+    def test_prepare_old_layout_base(self):
+        os.makedirs(f"{self.base}/.local/bin_aarch64", mode=0o700)
+        os.chmod(self.base, 0o700)
+        Path(f"{self.base}/.local/bin_aarch64/claude").write_text("old")
+        os.makedirs(f"{self.base}/.claude")
+        Path(f"{self.base}/.claude/settings.json").write_text("{}")
+        with mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock) as td:
+            td.return_value = str(self.tmp / "t" / "agent-box" / "id")
+            self.h.prepare()
+        self.assertTrue(os.path.isdir(self.root))
+        self.assertEqual(Path(f"{self.base}/.local/bin_aarch64/claude").read_text(), "old")
+        self.assertEqual(Path(f"{self.base}/.claude/settings.json").read_text(), "{}")
 
     def test_tmp_dir_linux_and_darwin(self):
         h = self.h
@@ -88,7 +97,7 @@ class HomeCase(unittest.TestCase):
                 mock.patch("agtbox.home.username", return_value="u"):
             tb.return_value = str(base)
             with self.assertRaises(SystemExit) as cm:
-                self.h.prepare(P)
+                self.h.prepare()
         self.assertIn(str(base / "u"), str(cm.exception))
 
 
@@ -98,12 +107,14 @@ class HomeSymlinks(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.root = self.tmp / "home"
+        self.base = self.tmp / "home"
+        self.base.mkdir(mode=0o700)
+        self.root = self.base / "aarch64"
         self.root.mkdir(mode=0o700)
         self.outside = self.tmp / "outside"
         self.outside.mkdir()
         (self.outside / "marker").write_text("x")
-        self.h = Home(root=str(self.root), arch="aarch64", sandbox_home="/home/u")
+        self.h = Home(base=str(self.base), arch="aarch64", sandbox_home="/home/u")
         td = mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock,
                                return_value=str(self.tmp / "t" / "agent-box" / "id"))
         td.start()
@@ -111,27 +122,24 @@ class HomeSymlinks(unittest.TestCase):
 
     def refused(self, planted, skills_dir=""):
         with self.assertRaises(SystemExit) as cm:
-            self.h.prepare(P, skills_dir)
+            self.h.prepare(skills_dir)
         self.assertIn(str(planted), str(cm.exception))
         self.assertTrue(str(cm.exception).startswith("Error:"))
         self.assertEqual(sorted(os.listdir(self.outside)), ["marker"])
 
-    def test_symlink_at_per_arch_source(self):
-        (self.root / ".local").mkdir()
-        link = self.root / ".local/bin_aarch64"
-        link.symlink_to(self.outside)
-        self.refused(link)
+    def test_arch_dir_symlink_refused(self):
+        self.root.rmdir()
+        self.root.symlink_to(self.outside)
+        self.refused(self.root)
 
-    def test_symlink_at_destination(self):
-        (self.root / ".local").mkdir()
-        link = self.root / ".local/bin"
-        link.symlink_to(self.outside)
-        self.refused(link)
+    def test_arch_dir_file_refused(self):
+        self.root.rmdir()
+        self.root.write_text("x")
+        self.refused(self.root)
 
-    def test_symlinked_intermediate_dir(self):
-        link = self.root / ".local"
-        link.symlink_to(self.outside)
-        self.refused(link)
+    def test_world_writable_base_refused(self):
+        os.chmod(self.base, 0o777)
+        self.refused(self.base)
 
     def test_symlink_at_ssh(self):
         link = self.root / ".ssh"
@@ -142,10 +150,6 @@ class HomeSymlinks(unittest.TestCase):
         link = self.root / ".claude"
         link.symlink_to(self.outside)
         self.refused(link, ".claude/skills")
-
-    def test_file_in_the_way_is_refused(self):
-        (self.root / ".cache").write_text("x")
-        self.refused(self.root / ".cache")
 
     def test_world_writable_root_refused(self):
         os.chmod(self.root, 0o777)
@@ -166,8 +170,8 @@ class HomeSymlinks(unittest.TestCase):
             self.refused(self.root)
 
     def test_existing_normal_home_is_fine(self):
-        self.h.prepare(P, ".claude/skills")
-        self.h.prepare(P, ".claude/skills")
+        self.h.prepare(".claude/skills")
+        self.h.prepare(".claude/skills")
         self.assertTrue(os.path.isdir(self.root / ".claude/skills/agent-box"))
 
 

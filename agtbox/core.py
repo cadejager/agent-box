@@ -28,8 +28,6 @@ ARCH = normalize_arch(os.uname().machine)
 AGENT_BOX = f"{HOME}/.agent-box"
 DEFAULT_HOME = f"{AGENT_BOX}/home"
 # Host-only Agent Box files: never mounted into a sandbox.
-# Home-relative paths stored per arch (<path>_<arch> on the host) and mounted over <path>.
-PER_ARCH_PATHS = (".local/bin", ".local/lib", ".local/include", ".local/share/uv", ".cache")
 STAMP = f"{HOME}/.local/lib/agent-box.stamp"
 IMAGE = "agent-box"
 # Skill shipped with the launcher, mounted read-only into the launched harness's

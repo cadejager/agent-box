@@ -149,7 +149,7 @@ def main():
     tag = uuid.uuid4().hex[:8]
     names = {key: f"agtbox-timeout-{key}-{tag}" for key in "ABCD"}
     home = Home(str(work / "home"))   # a throwaway Agent Box home for these runs
-    home.prepare(())
+    home.prepare()
     ctx = RunContext(harness=None, env=[("HOME", core.HOME)], app_dir=str(work), home=home)
     Podman().prepare(ctx)  # builds the image if missing, like a normal launch
 

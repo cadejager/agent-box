@@ -90,7 +90,7 @@ class SharedStorage(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("AGTBOX_OPENCODE_NETFS", None)
-        self.box = Home(root=str(self.home / ".agent-box/home"), arch="x86_64",
+        self.box = Home(base=str(self.home / ".agent-box/home"), arch="x86_64",
                         sandbox_home=str(self.home))
         self.hid = self.box.id
         self.data = Path(self.box.root) / ".local/share/opencode"
@@ -214,7 +214,7 @@ class SharedStorage(unittest.TestCase):
             self.assertTrue(path.is_relative_to(Path(core.AGENT_BOX) / "opencode" / self.hid))
 
     def test_master_is_per_home(self):
-        other = Home(root=str(self.home / "other-home"), arch="x86_64",
+        other = Home(base=str(self.home / "other-home"), arch="x86_64",
                      sandbox_home=str(self.home))
         store.write_master(other.id, [CRED])
         sandbox = self.sandbox()
@@ -708,7 +708,7 @@ with mock.patch.multiple(core, HOME=str(home), AGENT_BOX=str(home / ".agent-box"
     from agtbox.harnesses.opencode import Opencode
     from agtbox.context import RunContext
     from agtbox.home import Home
-    box = Home(root=str(home / "box"), arch="x86_64", sandbox_home=str(home))
+    box = Home(base=str(home / "box"), arch="x86_64", sandbox_home=str(home))
     from agtbox.sandboxes.bwrap import Bwrap
     harness_worker = '''
 import signal, sys, time
@@ -741,7 +741,7 @@ sys.exit(1)
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             (home / "project").mkdir()
-            (home / "box").mkdir()  # Home.prepare creates the root before any harness runs
+            (home / "box/x86_64").mkdir(parents=True)  # Home.prepare creates the root first
             env = {**os.environ, "AGTBOX_OPENCODE_NETFS": "1"}
             with subprocess.Popen([sys.executable, "-c", script, str(home)],
                                   cwd=Path(__file__).resolve().parents[1], env=env,

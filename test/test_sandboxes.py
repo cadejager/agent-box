@@ -22,16 +22,15 @@ from agtbox.sandboxes.base import Sandbox
 
 
 def unit_home():
-    return Home(root="/box", arch="aarch64", sandbox_home="/h")
+    return Home(base="/box", arch="aarch64", sandbox_home="/h")
 
 
 def unit_ctx(harness, sandbox_entries=(), volumes=(), ro_volumes=(), **kw):
-    """A RunContext on a fake home /box mounted at /h: the built-in mounts, the
+    """A RunContext on a fake home /box/aarch64 mounted at /h: the built-in mounts, the
     given sandbox entries, the project /app, the harness's skill, -w and -r,
     sorted as the planner would (no host checks)."""
     home = unit_home()
-    paths = agtbox.core.PER_ARCH_PATHS + (harness.per_arch_paths if harness else ())
-    builtin = home.mount_entries(paths) + list(sandbox_entries)
+    builtin = home.mount_entries() + list(sandbox_entries)
     run = builtin + [Mount("/app", "rw", "/app", PROJECT_DIR, "-a")]
     if harness is not None and harness.skills_dir:
         run.append(Mount(f"/h/{harness.skills_dir}/agent-box", "ro", agtbox.core.SKILL_SRC, SKILL))
@@ -470,8 +469,7 @@ class BwrapArgv(unittest.TestCase):
         i_etc = t("--ro-bind", "/etc", "/etc")
         i_passwd = t("--ro-bind", f"{agtbox.core.AGENT_BOX}/passwd", "/etc/passwd")
         i_tmp = t("--bind", ctx.home.tmp_dir, "/tmp")
-        i_home = t("--bind", "/box", "/h")
-        i_arch = [t("--bind", f"/box/{p}_aarch64", f"/h/{p}") for p in agtbox.core.PER_ARCH_PATHS]
+        i_home = t("--bind", "/box/aarch64", "/h")
         t("--bind", "/app", "/app")
         i_skill = t("--ro-bind", agtbox.core.SKILL_SRC, "/h/.claude/skills/agent-box")
         t("--bind", "/rw", "/rw")
@@ -479,7 +477,6 @@ class BwrapArgv(unittest.TestCase):
         self.assertGreater(i_tmp, 0)
         # a parent before anything mounted inside it
         self.assertLess(i_etc, i_passwd)
-        self.assertLess(i_home, min(i_arch))
         self.assertLess(i_home, i_skill)
 
     def test_install_mounts_home_and_arch_binds_only(self):
@@ -494,10 +491,9 @@ class BwrapArgv(unittest.TestCase):
         self.assertEqual(argv[0], "bwrap")
         self.assertIn("HTTPS_PROXY", argv)            # forwarded proxy reaches install
         self.assertEqual(argv[-3:], ["/usr/bin/bash", "-c", "SCRIPT"])
-        self._triple(argv, "--bind", "/box", "/h")
+        self._triple(argv, "--bind", "/box/aarch64", "/h")
         self._triple(argv, "--bind", ctx.home.tmp_dir, "/tmp")
-        for p in agtbox.core.PER_ARCH_PATHS:
-            self._triple(argv, "--bind", f"/box/{p}_aarch64", f"/h/{p}")
+        self.assertFalse([w for w in argv if "_aarch64" in w])
         for gone in ("/app", "/rw", "/ro", agtbox.core.SKILL_SRC, "--tmpfs"):
             self.assertNotIn(gone, argv)
 
@@ -529,9 +525,9 @@ class PodmanArgv(unittest.TestCase):
             self.assertIn(w, argv)
         self.assertIn("-e", argv)
         self.assertIn("HOME=/h", argv)
-        self.assertIn("/box:/h", argv)
+        self.assertIn("/box/aarch64:/h", argv)
         self.assertIn(f"{unit_home().tmp_dir}:/tmp", argv)
-        self.assertIn("/box/.local/bin_aarch64:/h/.local/bin", argv)
+        self.assertFalse([w for w in argv if "_aarch64" in w])
         self.assertIn("/ro:/ro:ro", argv)
         self.assertIn("agent-box", argv)
         self.assertEqual(argv[-2:], ["--session", "Y"])
@@ -541,9 +537,8 @@ class PodmanArgv(unittest.TestCase):
         from agtbox.sandboxes.podman import Podman
         with mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False):
             argv = Podman().build_run_argv(self._ctx())
-        home = argv.index("/box:/h")
-        inside = [f"/box/{p}_aarch64:/h/{p}" for p in agtbox.core.PER_ARCH_PATHS]
-        inside.append(f"{agtbox.core.SKILL_SRC}:/h/.agents/skills/agent-box:ro")
+        home = argv.index("/box/aarch64:/h")
+        inside = [f"{agtbox.core.SKILL_SRC}:/h/.agents/skills/agent-box:ro"]
         for m in inside:
             self.assertLess(home, argv.index(m))
         for m in ("/app:/app", "/rw:/rw", "/ro:/ro:ro", f"{unit_home().tmp_dir}:/tmp"):
@@ -556,10 +551,9 @@ class PodmanArgv(unittest.TestCase):
             Podman().install(ctx, "SCRIPT", [("AGT_NPM_PKGS", "x")])
         argv = run.call_args.args[0]
         self.assertEqual(argv[-4:], ["agent-box", "/usr/bin/bash", "-c", "SCRIPT"])
-        self.assertIn("/box:/h", argv)
+        self.assertIn("/box/aarch64:/h", argv)
         self.assertIn(f"{ctx.home.tmp_dir}:/tmp", argv)
-        for p in agtbox.core.PER_ARCH_PATHS:
-            self.assertIn(f"/box/{p}_aarch64:/h/{p}", argv)
+        self.assertFalse([w for w in argv if "_aarch64" in w])
         self.assertIn("AGT_NPM_PKGS=x", argv)
         for word in argv:
             for gone in ("/app", "/rw", "/ro", "skills/agent-box"):

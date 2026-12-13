@@ -53,12 +53,12 @@ def resolve_sandbox(name, sandboxes):
     sys.exit(1)
 
 
-def layer_entries(files, home, paths, sandbox, harness, app_dir, ns):
+def layer_entries(files, home, sandbox, harness, app_dir, ns):
     """Every layer's mounts, lowest first: built-in, sandbox, host, project dir,
     project config, the command line, the skill."""
     builtin, host, project = files
     real = os.path.realpath
-    entries = home.mount_entries(paths)
+    entries = home.mount_entries()
     entries += sandbox.mount_entries()
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
         entries += [mounts.Mount(real(v), "rw", real(v), layer, f.path) for v in f.rw]
@@ -94,8 +94,7 @@ def main(argv=None):
     files = config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=False)
     home_root = config.resolve_home(files, ns.home)                       # pass 1
     home = Home(home_root)
-    paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
-    entries = layer_entries(files, home, paths, sandbox, harness, app_dir, ns)  # pass 2
+    entries = layer_entries(files, home, sandbox, harness, app_dir, ns)  # pass 2
 
     home_origin = "-H" if ns.home else next(f.path for f in reversed(files) if f.home)
     requests = [(app_dir, "-a"), (home_root, home_origin)]
@@ -120,7 +119,7 @@ def main(argv=None):
     core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
     config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
     core.ensure_placeholders()
-    home.prepare(paths, harness.skills_dir)
+    home.prepare(harness.skills_dir)
     for d in plan.create:
         os.makedirs(d, exist_ok=True)
 
