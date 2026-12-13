@@ -46,7 +46,9 @@ Flags come **before** the harness name. To pass arguments to the harness, put th
 | `-a DIR` | Project directory, bound at the same path inside (default: current dir) |
 | `-w VOL` | Extra dir, bound **read-write** at the same path (repeatable) |
 | `-r VOL` | Extra dir, bound **read-only** at the same path (repeatable) |
-| `-H PATH`, `--home PATH` | The Agent Box home dir, mounted as `$HOME` (default: `~/.agent-box/home`; created if missing) |
+| `-x PATH` | **Hide** a path's contents inside the sandbox (repeatable); see [Mounts](#mounts-config-files-hides-and-blocks) |
+| `-H PATH`, `--home PATH` | The Agent Box home dir, mounted as `$HOME` (default: from the config files, normally `~/.agent-box/home`; created if missing) |
+| `--print-mounts` | Print the planned mounts as a tree and exit (creates nothing) |
 | `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
 | `-b` | Rebuild the sandbox image (no-op for sandboxes without one) |
 | `-u` | Refresh the toolchain + the harness's packages, then run |
@@ -59,6 +61,8 @@ Flags come **before** the harness name. To pass arguments to the harness, put th
 ./bin/agtbox.py claude -- --model opus --effort high   # the harness's own flags, after --
 ./bin/agtbox.py -w ~/datasets opencode                 # bind an extra directory (read-write)
 ./bin/agtbox.py -r ~/reference-data opencode           # bind an extra directory read-only
+./bin/agtbox.py -r ~/src -x ~/src/client-x claude      # all of ~/src read-only, except one dir hidden
+./bin/agtbox.py --print-mounts claude                  # show what would be mounted, then exit
 ./bin/agtbox.py -H ~/work/clientx-home claude          # a separate home: its own logins, config and tools
 ./bin/agtbox.py -u claude                              # update toolchain + claude, then run
 ```
@@ -130,7 +134,7 @@ testing), or `0` to force the shared database.
 - **Package + shim.** The implementation lives in the `agtbox/` Python package (stdlib only). `bin/agtbox.py` is a thin shim — it adds the repo root to `sys.path` and calls `agtbox.cli.main()`. You can also run it as `python3 -m agtbox`.
 - **Harnesses and sandboxes are discovered at runtime.** `cli.main()` scans `agtbox/harnesses/` and `agtbox/sandboxes/` for subclasses of `Harness` and `Sandbox` — no hardcoded lists. The argparse `harness` choices and the `-s` sandbox choices are built from whatever is found. Fork the repo and drop a new file in either directory to add a plugin without touching any other code.
 - **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; on a network filesystem OpenCode's launcher stays alive instead: it takes the per-project lock, seeds a new project's database with the master credentials, forwards signals and waits for the sandbox to exit, then saves the session's credentials back to the master before releasing the lock. Harness plugins supply their binds and environment, using the same tables for both sandboxes.
-- **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only**; `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `-w` dirs. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (OpenCode master credentials, bwrap identity files) stay outside.
+- **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only** (machine-specific dirs like `/opt` or `/uenv` come from your host config); `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `-w` dirs. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (OpenCode master credentials, bwrap identity files) stay outside.
 - **Container sandbox (podman).** When bwrap isn't available, the same dirs are bind-mounted (`-v`, with `:ro` for `-r`) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs live in the home, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `-b` rebuilds it.
 - **Toolchain at native paths.** node, `uv`/`uvx`, `gh`/`glab`, the harness CLIs and anything an agent installs globally (`npm -g`, `uv tool`, `uv python install 3.12` — which also puts `python3.12` on the PATH — and `pip install --user`) live in the home at their tools' default paths (`~/.local/bin`, `~/.local/lib`, `~/.local/share/uv`, …), with `PATH` starting at `~/.local/bin`. Installs persist across runs and are shared between harnesses, so they stick around and the CLIs can auto-update. Plain `pip install` targets the system Python, which is read-only in bwrap, so use `uv`, a venv, or `pip install --user`. Project dependencies still belong in the project (a `.venv`, `node_modules`, …).
 - **A bundled skill.** `skills/agent-box/SKILL.md` tells the agent what its sandbox provides (`uv`/`uvx`/`npm`/`npx`/`gh`/`glab`, how to get more software without asking, what persists). It's mounted read-only as a single `agent-box` directory inside the **launched** harness's skills dir (`~/.claude/skills` for Claude, `~/.agents/skills` for Codex, opencode, and pi), so your own skills are untouched; put them in the same dir in the home. Don't name your own skill `agent-box`: that name is the bundled mount point. An empty `agent-box` folder may be left in the skills dir of other harnesses (they ignore it).
@@ -146,6 +150,9 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   home/                              the default home (mounted at $HOME)
   opencode/<home-id>/                OpenCode master credentials, per home
   passwd, group                      bwrap identity overlays
+  config.json                        host config (skeleton created on first launch)
+  config/<dir>_<hash>.json           per-project config, one per project dir
+  hidden-dir, hidden-file            mode-0000 placeholders mounted over hidden paths
 
 <home>/                              any home, default or --home; mode 0700
   .bashrc, .profile, …               from /etc/skel (missing files only)
@@ -171,7 +178,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 
 - **Per-arch paths.** Directories that hold CPU-specific files (native binaries, addons) are stored as `<path>_<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`) and mounted over `<path>`, so one home on a filesystem shared by machines of different CPU architectures (e.g. an HPC cluster) keeps one toolchain and cache per arch while config, logins and data are shared. The first run on each new arch does its own one-time install. Other arches' `_<arch>` dirs are visible but unused.
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
-- **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). **Not yet checked:** don't launch from `~` itself without `-a`, and don't pass `~`, `~/.agent-box` or a parent of either to `-a`/`-w`/`-r`/`--home` — that mounts your real home (keys and all) over the Agent Box home. The launcher will refuse these once the mount ban list lands (TODO item 1). A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
+- **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). Launching from `~` itself, or passing `~`, `~/.agent-box` or a parent of either to `-a`/`-w`/`-r`/`--home`, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
 - **Migrating by hand.** There's no migration code. From the previous layout (default home `~/.agent-box/home`):
 
 | Old | New |
@@ -197,6 +204,94 @@ Or skip moving `credentials.json`: logging in to OpenCode again (on a network fi
 
 - **`omos` is gone.** That (deprecated) harness was removed; use a separate `--home` for a different opencode setup.
 
+## Mounts: config files, hides and blocks
+
+Every mount comes from one of seven **layers**, lowest first:
+
+1. **built-in** — the home at `$HOME`, its per-arch dirs, the per-home `/tmp`, and the built-in hides
+2. **sandbox** — bwrap's system mounts (`/usr`, `/etc`, `/bin`, `/lib`, `/dev`, `/proc`, …); none under podman
+3. **host** — `~/.agent-box/config.json`
+4. **project dir** — the project (`-a`, default the current dir), read-write
+5. **project config** — `~/.agent-box/config/<dir>_<hash>.json`
+6. **command line** — `-w`, `-r`, `-x`
+7. **skill** — the bundled skill, always on top
+
+A higher layer replaces a lower one at the **same path** (`-r .` makes the project read-only; `-r ~/.config/gh` uncovers a built-in hide), and mounts are applied **parent before child** whatever order you type them in, so `-r ~/src -w ~/src/proj` and `-w ~/src/proj -r ~/src` both give a writable `proj` inside a read-only `src`. The same path twice in one layer (`-w X -r X`) is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning. `--print-mounts` shows the result as a tree.
+
+### Config files
+
+Three JSON files share one shape: the **built-in** `config.json` in this repo, the **host** file `~/.agent-box/config.json`, and one **project** file per project dir, `~/.agent-box/config/<dir>_<hash>.json` (`<dir>` = the project folder's name, `<hash>` = 12 hex of the SHA-256 of its real path). The host and project files are created on first launch as empty skeletons:
+
+```json
+{
+  "home": "",
+  "block": [],
+  "mounts": {
+    "rw": [],
+    "ro": [],
+    "hide": []
+  }
+}
+```
+
+- `home` — the Agent Box home (`""` = not set). The highest layer that sets it wins; `-H` beats every file.
+- `mounts.rw`, `mounts.ro`, `mounts.hide` — like `-w`, `-r`, `-x`; the lists add up across layers.
+- `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
+- Paths must be absolute or start with `~/` (or be `~`). Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file.
+
+A host file for an HPC system might be:
+
+```json
+{
+  "home": "",
+  "block": [],
+  "mounts": {
+    "rw": ["~/scratch"],
+    "ro": ["/uenv", "/cpe", "/opt"],
+    "hide": []
+  }
+}
+```
+
+`~/.agent-box/` is never mounted, so the agent can neither read nor change these files, and a cloned repo can't bring its own mounts.
+
+**Moving from before:** `/opt`, `/cpe`, `/uenv` and `/udsl` used to be bound by bwrap automatically. They now go in your host file's `mounts.ro` if you need them. Passing the same path to `-w` and `-r` used to warn and mount it read-write; it is now an error.
+
+### Hides
+
+A hide covers a host path's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide only acts when that host path would actually reach the sandbox: `-x ~/src/client-x` does something with `-r ~/src`, and nothing without it. A command-line `-x` warns when it has nothing to hide and refuses a path that goes through a symlink (hide the real path); hides from config files skip silently and follow symlinks.
+
+Nothing can be mounted **inside** a hide (it's an error, naming both paths). To uncover part of a hidden tree, mount the hidden path itself, which overrides the hide.
+
+Limits: only the contents are hidden, the name stays visible; a hardlink, or another mount that reaches the same file by a different path, bypasses it; the hidden path can't be renamed or removed inside the sandbox.
+
+The built-in hides are every well-known key and key dir:
+
+| Hidden | Why |
+|---|---|
+| `~/.ssh`, `~/.gnupg` | SSH and GPG keys |
+| `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud` | cloud and cluster credentials |
+| `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/glab-cli` | git and forge tokens |
+| `~/.docker/config.json`, `~/.docker/run`, `~/.colima`, `~/.lima`, `~/.config/containers`, `~/.local/share/containers` | container registry logins and runtime sockets |
+| `~/.local/share/keyrings`, `~/.local/share/kwalletd`, `~/Library/Keychains` | OS credential stores |
+| `~/.mozilla`, `~/.config/mozilla`, `~/snap/firefox`, `~/snap/chromium`, `~/.config/google-chrome`, `~/.config/chromium`, `~/Library/Application Support/{Firefox,Google/Chrome,Chromium}`, `~/Library/Safari`, `~/Library/Cookies` | browser profiles (cookies, saved passwords) |
+
+So `-r ~/.config` shows your config with `gh`, `gcloud`, `containers` and the browser profiles hidden. None of these is in the sandbox unless you mount a parent: the sandbox's `~/.ssh` is the Agent Box home's own.
+
+### Blocks
+
+Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, config mounts and `--home`), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Requests are checked both as given and with symlinks resolved, before anything is created.
+
+| Blocked | Why |
+|---|---|
+| `~` | your real home over the Agent Box home would expose everything (so `/home` and `/` are refused too) |
+| `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
+| `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
+| `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
+| `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
+| `/proc/*` | |
+| `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
+
 ## Pointing an agent at a local model
 
 Serve the model yourself (e.g. LM Studio), then (these env vars are forwarded into the sandbox when set):
@@ -210,7 +305,9 @@ Serve the model yourself (e.g. LM Studio), then (these env vars are forwarded in
 ```
 agtbox/
   cli.py                  # entry point: argparse, discover, resolve, run
-  core.py                 # constants, Bind type, env tables, path checks, shared helpers
+  core.py                 # constants, env tables, hide placeholders, shared helpers
+  config.py               # the JSON config layers (built-in, host, project)
+  mounts.py               # the mount planner: layers, blocks, hides, ordering, --print-mounts
   install.py              # ensure_tools + install_script
   releases.py             # the downloadable-tool table (node, uv, gh, glab)
   context.py              # RunContext dataclass
@@ -229,6 +326,7 @@ agtbox/
     podman.py             # podman sandbox
 bin/
   agtbox.py               # thin shim: sys.path + agtbox.cli.main()
+config.json               # the built-in config layer: default home, blocks, hides
 skills/
   agent-box/
     SKILL.md              # bundled skill, mounted read-only into each harness's skills dir
@@ -237,7 +335,9 @@ container/
 test/
   test_agtbox.py          # stub-sandbox integration tests
   test_cli.py             # argv split, argparse, sandbox resolution
-  test_core.py            # paths, Bind, arch_names, env tables
+  test_core.py            # paths, placeholders, arch_names, env tables
+  test_config.py          # config files: parsing, skeletons, layers
+  test_mounts.py          # blocks, the planner, the tree printer
   test_home.py            # the Agent Box home
   test_install.py         # install-script assembly + end-to-end skip path
   test_releases.py        # the downloadable-tool table
