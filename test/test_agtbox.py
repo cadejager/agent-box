@@ -627,6 +627,18 @@ class ConfigLayers(LauncherTest):
         self.assertIn("inside the hidden", err)
         self.assertEqual(argv, [])
 
+    def test_missing_ro_under_the_home_base_warns(self):
+        # Only the arch home is Agent Box's own: another arch's missing dir under
+        # the base is a plain missing -r, skipped with a warning.
+        box = self.tmp / "box"
+        self.home_tmp(box)
+        other = box / ("riscv64" if ARCH != "riscv64" else "x86_64")
+        rc, argv, err = self.launch("-s", "bwrap", "-H", str(box), "-a", str(self.app),
+                                    "-r", str(other), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("does not exist; skipping it", err)
+        self.assertNoArg(argv, str(other))
+
     def test_host_config_adds_ro_mount_and_missing_ro_warns(self):
         self.write_host({"mounts": {"ro": [str(self.ro), str(self.tmp / "missing")]}})
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")

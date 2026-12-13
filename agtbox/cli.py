@@ -106,7 +106,7 @@ def main(argv=None):
         sys.exit(f"Error: the home must be under $HOME with podman on macOS "
                  f"(the VM can't reach {home_root}).")
 
-    own = [home_root, home.tmp_dir, core.AGENT_BOX]
+    own = [home.root, home.tmp_dir, core.AGENT_BOX]
     plan = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)

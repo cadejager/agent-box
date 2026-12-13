@@ -173,14 +173,14 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 - **One home per arch.** The home you configure (`-H`, a config `home`, or the default `~/.agent-box/home`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Both the home you configure and its arch dir must be private to you (not a symlink, not owned by someone else, not group/world-writable).
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
 - **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). Launching from `~` itself, or passing `~`, `~/.agent-box` or a parent of either to `-a`/`-w`/`-r`/`--home`, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
-- **Migrating by hand.** There's no migration code. A home from before the per-arch layout keeps its files in `~/.agent-box/home` beside the new `<arch>/` dir; they are not used, and you can move what you want into `<arch>/` and delete the rest. From the layout before that (default home `~/.agent-box/home`):
+- **Migrating by hand.** There's no migration code. A home from before the per-arch layout keeps its files in `~/.agent-box/home` beside the new `<arch>/` dir; they are not used, and you can move what you want into `<arch>/` and delete the rest. From the layout before that (default home `~/.agent-box/home`; "New" is relative to `~/.agent-box/home/<arch>/`):
 
 | Old | New |
 |---|---|
 | `~/.config/agent-box/claude/` | `.claude/` |
 | `~/.config/agent-box/claude.json` | `.claude.json` |
 | `~/.config/agent-box/codex/` | `.codex/` |
-| `~/.config/agent-box/pi/` | `.pi/` (minus `agent/{npm,git,bin,tmp}`) |
+| `~/.config/agent-box/pi/` | `.pi/` (`agent/{npm,git,bin,tmp}` hold native code: only into the matching arch) |
 | `~/.config/agent-box/opencode/` | `.config/opencode/` |
 | `~/.local/state/agent-box/opencode/` | `.local/state/opencode/` |
 | `~/.local/share/agent-box/<arch>/opencode/` | `.local/share/opencode/` |
