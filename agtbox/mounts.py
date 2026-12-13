@@ -73,3 +73,147 @@ def check_blocks(requests, blocks):
                 break
     if errors:
         raise SystemExit("\n".join(f"Error: {e}" for e in errors))
+
+
+@dataclass
+class Plan:
+    mounts: list        # sorted, ready to render
+    create: list        # host dirs to create before launch
+    warnings: list      # message bodies; the caller prefixes and prints them
+
+
+def _fail(errors):
+    if errors:
+        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
+
+
+def _who(m):
+    return f"{m.origin or LAYER_NAMES[m.layer]}, {LAYER_NAMES[m.layer]} layer"
+
+
+def _under(path, roots):
+    return any(path == r or is_within(path, r) for r in roots)
+
+
+def _nearest(entries, dst):
+    """The entry at `dst`, else the closest entry strictly above it."""
+    best = None
+    for e in entries:
+        if (e.dst == dst or is_within(dst, e.dst)) and (best is None or len(e.dst) > len(best.dst)):
+            best = e
+    return best
+
+
+def _shows_host(e, path):
+    """`e` (at or above `path`) shows the host's own `path` there."""
+    if e is None or e.kind not in ("rw", "ro") or e.hidden:
+        return False
+    return os.path.normpath(os.path.join(e.src, os.path.relpath(path, e.dst))) == path
+
+
+def _same_layer_dupes(entries):
+    seen, errors = {}, []
+    for e in entries:
+        key = (e.layer, os.path.normpath(e.dst))
+        if key in seen:
+            errors.append(f"{e.dst} is given twice in the {LAYER_NAMES[e.layer]} layer "
+                          f"({seen[key].origin} and {e.origin})")
+        else:
+            seen[key] = e
+    _fail(errors)
+
+
+def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
+    binds = [e for e in entries if e.kind != "hide"]
+    out, errors = list(binds), []
+    for h in (e for e in entries if e.kind == "hide"):
+        cli = h.origin == "-x"
+        path = os.path.normpath(h.dst)
+        if os.path.lexists(path) and os.path.realpath(path) != path:
+            if cli:
+                errors.append(f"-x {path}: it goes through a symlink; hide the real path "
+                              f"{os.path.realpath(path)} instead")
+                continue
+            path = os.path.realpath(path)
+        if not os.path.lexists(path):
+            if cli:
+                warnings.append(f"-x {path} does not exist; nothing to hide")
+            continue
+        if not _shows_host(_nearest(binds, path), path):
+            if cli:
+                warnings.append(f"-x {path} isn't visible in the sandbox; nothing to hide")
+            continue
+        src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
+        out.append(Mount(dst=path, kind="ro", src=src, layer=h.layer, origin=h.origin, hidden=True))
+    _fail(errors)
+    return out
+
+
+def _highest_per_path(entries):
+    best = {}
+    for e in entries:
+        key = os.path.normpath(e.dst)
+        if key not in best or e.layer > best[key].layer:
+            best[key] = e
+    return [e for e in entries if best[os.path.normpath(e.dst)] is e]
+
+
+def _nothing_inside_hides(entries):
+    errors = []
+    for h in (e for e in entries if e.hidden):
+        for e in entries:
+            if is_within(e.dst, h.dst):
+                errors.append(f"{e.dst} ({_who(e)}) is inside the hidden {h.dst} ({_who(h)}); "
+                              f"mount {h.dst} itself to override the hide")
+    _fail(errors)
+
+
+def _missing_sources(entries, own_roots, create, warnings):
+    kept, errors = [], []
+    for e in entries:
+        if e.src is None or os.path.exists(e.src):
+            kept.append(e)
+        elif _under(e.src, own_roots):
+            create.append(e.src)
+            kept.append(e)
+        elif e.optional:
+            pass
+        elif e.kind == "rw":
+            errors.append(f"{e.src} ({_who(e)}) does not exist")
+        else:
+            warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
+    _fail(errors)
+    return kept
+
+
+def _missing_mountpoints(entries, own_roots, create):
+    errors = []
+    for e in entries:
+        parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
+        if parent is None or parent.kind not in ("rw", "ro"):
+            continue
+        mp = os.path.normpath(os.path.join(parent.src, os.path.relpath(e.dst, parent.dst)))
+        if os.path.lexists(mp):
+            continue
+        if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
+            create.append(mp)
+        else:
+            errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
+                          f"({_who(parent)}); create it or mount something narrower")
+    _fail(errors)
+
+
+def _sort_key(m):
+    return [p for p in os.path.normpath(m.dst).split("/") if p]
+
+
+def plan(entries, own_roots, hidden_dir, hidden_file):
+    """Rules 1-6 of the design (blocks are checked separately, by check_blocks)."""
+    warnings, create = [], []
+    _same_layer_dupes(entries)
+    entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
+    entries = _highest_per_path(entries)
+    _nothing_inside_hides(entries)
+    entries = _missing_sources(entries, own_roots, create, warnings)
+    _missing_mountpoints(entries, own_roots, create)
+    return Plan(mounts=sorted(entries, key=_sort_key), create=create, warnings=warnings)
