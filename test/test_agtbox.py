@@ -8,6 +8,7 @@ codes -- hermetic and offline, no real sandbox/build/network.
 
 Run: python3 -m unittest discover -s test   (or: python3 test/test_agtbox.py)
 """
+import json
 import os
 import shutil
 import stat
@@ -579,6 +580,123 @@ class Volumes(LauncherTest):
         self.assertIn("given twice in the user layer", err)
         self.assertEqual(argv, [])
 
+
+
+class ConfigLayers(LauncherTest):
+    """The JSON config layers, blocks, hides and --print-mounts."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = self.tmp / "src"
+        for d in ("proj", "client-x/a"):
+            (self.src / d).mkdir(parents=True)
+        self.ab = self.home / ".agent-box"
+
+    def write_host(self, data):
+        self.ab.mkdir(exist_ok=True)
+        (self.ab / "config.json").write_text(json.dumps(data))
+
+    def test_launch_from_home_is_refused_before_anything_is_created(self):
+        for sb in ("bwrap", "podman"):
+            with self.subTest(sandbox=sb):
+                rc, argv, err = self.launch("-s", sb, "claude", cwd=str(self.home))
+                self.assertEqual(rc, 1, err)
+                self.assertIn("refusing to mount", err)
+                self.assertEqual(argv, [])
+        self.assertFalse((self.ab / "config").exists())
+        self.assertFalse((self.ab / "config.json").exists())
+
+    def test_dash_H_on_home_is_refused(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-H", str(self.home), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("refusing to mount", err)
+
+    def test_host_config_block_refuses_a_flag(self):
+        self.write_host({"block": [str(self.ro)]})
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.ro), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertIn(str(self.ab / "config.json"), err)
+
+    def test_flag_order_does_not_matter(self):
+        a = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.src),
+                        "-w", str(self.src / "proj"), "claude")
+        b = self.launch("-s", "bwrap", "-a", str(self.app), "-w", str(self.src / "proj"),
+                        "-r", str(self.src), "claude")
+        self.assertEqual((a[0], b[0]), (0, 0), a[2] + b[2])
+        self.assertEqual(a[1], b[1])
+        self.assertLess(self.assertBind(a[1], "--ro-bind", self.src, self.src),
+                        self.assertBind(a[1], "--bind", self.src / "proj", self.src / "proj"))
+
+    def test_hide_under_ro_tree(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.src),
+                                    "-x", str(self.src / "client-x"), "claude")
+        self.assertEqual(rc, 0, err)
+        hide = self.assertBind(argv, "--ro-bind", self.ab / "hidden-dir", self.src / "client-x")
+        self.assertLess(self.assertBind(argv, "--ro-bind", self.src, self.src), hide)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.ab / "hidden-dir").st_mode), 0)
+        os.chmod(self.ab / "hidden-dir", 0o700)  # let cleanup remove it
+
+    def test_mount_inside_hide_errors(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.src),
+                                    "-x", str(self.src / "client-x"),
+                                    "-r", str(self.src / "client-x/a"), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("inside the hidden", err)
+        self.assertEqual(argv, [])
+
+    def test_host_config_adds_ro_mount_and_missing_ro_warns(self):
+        self.write_host({"mounts": {"ro": [str(self.ro), str(self.tmp / "missing")]}})
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--ro-bind", self.ro, self.ro)
+        self.assertIn("does not exist; skipping it", err)
+        self.assertNoArg(argv, str(self.tmp / "missing"))
+
+    def test_missing_rw_errors(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
+                                    "-w", str(self.tmp / "missing"), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(argv, [])
+
+    def test_project_config_skeleton_created_and_bad_json_errors(self):
+        from agtbox.config import SKELETON, project_path
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
+        self.assertEqual(rc, 0, err)
+        pfile = Path(project_path(os.path.realpath(self.app), str(self.ab)))
+        self.assertEqual(json.loads(pfile.read_text()), SKELETON)
+        self.assertEqual(json.loads((self.ab / "config.json").read_text()), SKELETON)
+        pfile.write_text("{")
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertIn(str(pfile), err)
+        self.assertEqual(argv, [])
+
+    def test_home_from_host_config_moves_per_arch_binds(self):
+        other = self.tmp / "other"
+        self.home_tmp(other)
+        self.write_host({"home": str(other)})
+        r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
+        self.assertEqual(r.rc, 0, r.err)
+        self.assertBind(r.argv, "--bind", other, self.home)
+        self.assertBind(r.argv, "--bind", f"{other}/.local/bin_{ARCH}", f"{self.home}/.local/bin")
+
+    def test_skill_mounted_inside_ro_dot_claude(self):
+        dot = self.home / ".claude"
+        dot.mkdir()
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(dot), "claude")
+        self.assertEqual(rc, 0, err)
+        skill = self.assertBind(argv, "--ro-bind", core.SKILL_SRC, dot / "skills/agent-box")
+        self.assertLess(self.assertBind(argv, "--ro-bind", dot, dot), skill)
+        self.assertTrue((dot / "skills/agent-box").is_dir())
+
+    def test_print_mounts_has_no_side_effects(self):
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("/tmp", p.stdout)
+        self.assertIn("project dir", p.stdout)
+        self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
+        self.assertFalse((self.ab / "config").exists())
+        self.assertFalse((self.ab / "hidden-dir").exists())
 
 class EngineSelect(LauncherTest):
     def test_default_prefers_bwrap(self):

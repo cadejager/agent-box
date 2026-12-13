@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import core, mounts
+from agtbox import config, core, mounts
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
@@ -20,15 +20,19 @@ def build_parser(sandbox_names, harness_names):
                    help="extra dir, bound read-write at the same path (repeatable)")
     p.add_argument("-r", dest="ro_volumes", action="append", default=[], metavar="VOL",
                    help="extra dir, bound read-only at the same path (repeatable)")
-    p.add_argument("-H", "--home", dest="home", default=core.DEFAULT_HOME, metavar="PATH",
+    p.add_argument("-x", dest="hides", action="append", default=[], metavar="PATH",
+                   help="hide a path's contents inside the sandbox (repeatable)")
+    p.add_argument("-H", "--home", dest="home", default=None, metavar="PATH",
                    help="the Agent Box home dir, mounted as $HOME inside "
-                        "(default: %(default)s)")
+                        "(default: from the config files, normally ~/.agent-box/home)")
     p.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
                    help="sandbox (default: auto -- highest priority available)")
     p.add_argument("-b", dest="rebuild", action="store_true",
                    help="rebuild the sandbox image (no-op for sandboxes without one)")
     p.add_argument("-u", "--update", dest="update", action="store_true",
                    help="refresh the toolchain + the harness's packages, then run")
+    p.add_argument("--print-mounts", dest="print_mounts", action="store_true",
+                   help="print the planned mounts as a tree and exit")
     p.add_argument("harness", choices=tuple(harness_names),
                    help="the harness to run (or `bash` for an audit shell)")
     return p
@@ -49,6 +53,27 @@ def resolve_sandbox(name, sandboxes):
     sys.exit(1)
 
 
+def layer_entries(files, home, paths, sandbox, harness, app_dir, ns):
+    """Every layer's mounts, lowest first: built-in, sandbox, host, project dir,
+    project config, the command line, the skill."""
+    builtin, host, project = files
+    real = os.path.realpath
+    entries = home.mount_entries(paths)
+    entries += sandbox.mount_entries()
+    for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
+        entries += [mounts.Mount(real(v), "rw", real(v), layer, f.path) for v in f.rw]
+        entries += [mounts.Mount(real(v), "ro", real(v), layer, f.path) for v in f.ro]
+        entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
+    entries.append(mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a"))
+    entries += [mounts.Mount(real(v), "rw", real(v), mounts.USER, "-w") for v in ns.volumes]
+    entries += [mounts.Mount(real(v), "ro", real(v), mounts.USER, "-r") for v in ns.ro_volumes]
+    entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
+                for v in ns.hides]
+    if harness.skills_dir:
+        entries.append(core.skill_mount(harness.skills_dir))
+    return entries
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:
@@ -65,33 +90,43 @@ def main(argv=None):
     harness = harnesses[ns.harness]()
 
     app_dir = os.path.realpath(ns.app_dir)
-    home_root = os.path.realpath(ns.home)
-    core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
+    # Read only: nothing is created until every check has passed.
+    files = config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=False)
+    home_root = config.resolve_home(files, ns.home)                       # pass 1
     home = Home(home_root)
     paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
-    home.prepare(paths, harness.skills_dir)
+    entries = layer_entries(files, home, paths, sandbox, harness, app_dir, ns)  # pass 2
 
-    # Temporary (replaced by the config layers): built-in, sandbox, project, flags, skill.
-    builtin = home.mount_entries(paths) + sandbox.mount_entries()
-    entries = builtin + [mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a")]
-    entries += [mounts.Mount(os.path.realpath(v), "rw", os.path.realpath(v), mounts.USER, "-w")
-                for v in ns.volumes]
-    entries += [mounts.Mount(os.path.realpath(v), "ro", os.path.realpath(v), mounts.USER, "-r")
-                for v in ns.ro_volumes]
-    if harness.skills_dir:
-        entries.append(core.skill_mount(harness.skills_dir))
+    home_origin = "-H" if ns.home else next(f.path for f in reversed(files) if f.home)
+    requests = [(app_dir, "-a"), (home_root, home_origin)]
+    requests += [(e.src, e.origin) for e in entries
+                 if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")]
+    mounts.check_blocks(requests, mounts.blocks_from(files))
+    if sandbox.name == "podman" and sys.platform == "darwin" and not (
+            mounts.is_within(home_root, os.path.realpath(core.HOME))):
+        sys.exit(f"Error: the home must be under $HOME with podman on macOS "
+                 f"(the VM can't reach {home_root}).")
+
     own = [home_root, home.tmp_dir, core.AGENT_BOX]
-    p = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
-    for w in p.warnings:
+    plan = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+    for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)
-    for d in p.create:
+    if ns.print_mounts:
+        mounts.print_tree(plan, core.HOME, sys.stdout)
+        return
+    install = mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
+                           and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+
+    core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
+    config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
+    core.ensure_placeholders()
+    home.prepare(paths, harness.skills_dir)
+    for d in plan.create:
         os.makedirs(d, exist_ok=True)
 
     env = core.resolve_env(harness.env_forward, harness.env_literal)
-    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=p.mounts,
-                     install_mounts=mounts.plan(builtin, own, core.HIDDEN_DIR,
-                                                core.HIDDEN_FILE).mounts,
-                     extra_args=extra)
+    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,
+                     install_mounts=install.mounts, extra_args=extra)
 
     if ns.rebuild:
         sandbox.rebuild()

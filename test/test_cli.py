@@ -19,11 +19,14 @@ class Parser(unittest.TestCase):
         self.assertEqual(ns.ro_volumes, ["/ro"])
         self.assertTrue(ns.update)
         self.assertEqual(ns.harness, "claude")
+        ns = p.parse_args(["-x", "/a", "-x", "/b", "--print-mounts", "claude"])
+        self.assertEqual(ns.hides, ["/a", "/b"])
+        self.assertTrue(ns.print_mounts)
 
     def test_home_flag(self):
         from agtbox import core
         p = cli.build_parser(["bwrap"], ["claude"])
-        self.assertEqual(p.parse_args(["claude"]).home, core.DEFAULT_HOME)
+        self.assertIsNone(p.parse_args(["claude"]).home)  # from the config layers
         self.assertEqual(p.parse_args(["-H", "/x", "claude"]).home, "/x")
         self.assertEqual(p.parse_args(["--home", "/y", "claude"]).home, "/y")
 
@@ -64,6 +67,8 @@ class SkeletonChmod(unittest.TestCase):
         try:
             with mock.patch.object(cli, "discover_sandboxes", return_value={"fake": Fake}), \
                     mock.patch.object(cli.core, "AGENT_BOX", str(agent_box)), \
+                    mock.patch.object(cli.core, "HIDDEN_DIR", str(agent_box / "hidden-dir")), \
+                    mock.patch.object(cli.core, "HIDDEN_FILE", str(agent_box / "hidden-file")), \
                     self.assertRaises(KeyboardInterrupt):
                 cli.main(["-H", str(box), "-a", str(app), "bash"])
         finally:
