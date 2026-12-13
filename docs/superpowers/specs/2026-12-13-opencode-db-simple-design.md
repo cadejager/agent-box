@@ -107,10 +107,10 @@ value replaces it).
   duplicate-launch message with the `rm --` line).
 - Under the lock: `run_setup`, then run the harness and wait for it (no exec, so the
   lock can be released), then release the lock and exit with the harness's status.
-  While waiting, the launcher gives SIGINT a Python no-op handler (the terminal's
-  Ctrl-C reaches OpenCode directly; not `SIG_IGN`, which children would inherit);
-  SIGTERM/SIGHUP raise `SystemExit` in the launcher so the
-  `finally` releases the lock. A crash or SIGKILL may leave the lock, as today.
+  While waiting (`Sandbox.wait`, today's behaviour without `SignalGuard`), the
+  launcher forwards SIGTERM/SIGHUP to the sandbox and gives SIGINT a Python no-op
+  handler (the terminal's Ctrl-C reaches OpenCode directly; not `SIG_IGN`, which
+  children would inherit); when OpenCode exits, the lock is released. A crash or SIGKILL may leave the lock, as today.
 
 ### Removed
 
