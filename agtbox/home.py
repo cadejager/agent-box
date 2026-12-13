@@ -14,6 +14,19 @@ def username():
     return pwd.getpwuid(os.getuid()).pw_name
 
 
+def check_private_dir(path, st):
+    """Refuse `path` (already lstat'ed as `st`) unless it is a real dir (not a
+    symlink) owned by us and not group/world-writable."""
+    if stat.S_ISLNK(st.st_mode):
+        raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+    if not stat.S_ISDIR(st.st_mode):
+        raise SystemExit(f"Error: {path} is not a directory.")
+    if st.st_uid != os.getuid():
+        raise SystemExit(f"Error: {path} is owned by another user.")
+    if st.st_mode & 0o022:
+        raise SystemExit(f"Error: {path} is group- or world-writable; refusing to use it.")
+
+
 def ensure_private_tree(base, levels):
     """Create/validate each level under `base` (not `base` itself): a real dir
     (not a symlink) owned by us, not group/world-writable. Returns the full path."""
@@ -26,14 +39,30 @@ def ensure_private_tree(base, levels):
             os.mkdir(path, 0o700)
             os.chmod(path, 0o700)  # defeat umask
             continue
+        check_private_dir(path, st)
+    return path
+
+
+def ensure_home_dir(root, rel, mode=0o777):
+    """Walk the home-relative `rel` from `root` one component at a time with lstat,
+    creating missing ones (`mode` on creation, umask applies). The home is
+    agent-writable, so refuse any component that is a symlink or not a directory:
+    following one would mount, or create, host paths outside the home."""
+    path = root
+    for part in [p for p in rel.split("/") if p]:
+        path = os.path.join(path, part)
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            try:
+                os.mkdir(path, mode)
+            except FileExistsError:
+                pass  # created concurrently: validated below like any other
+            st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
             raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
         if not stat.S_ISDIR(st.st_mode):
             raise SystemExit(f"Error: {path} is not a directory.")
-        if st.st_uid != os.getuid():
-            raise SystemExit(f"Error: {path} is owned by another user.")
-        if st.st_mode & 0o022:
-            raise SystemExit(f"Error: {path} is group- or world-writable; refusing to use it.")
     return path
 
 
@@ -89,11 +118,15 @@ class Home:
         os.makedirs(self.root, mode=0o700, exist_ok=True)
         if new:
             os.chmod(self.root, 0o700)
+        # Others could plant symlinks in a root they can write; the inner dirs are
+        # ours alone once the root is (their umask modes don't matter).
+        check_private_dir(self.root, os.lstat(self.root))
         for p in paths:
-            os.makedirs(f"{self.root}/{p}_{self.arch}", exist_ok=True)
-            os.makedirs(f"{self.root}/{p}", exist_ok=True)
-        os.makedirs(f"{self.root}/.ssh", mode=0o700, exist_ok=True)
+            ensure_home_dir(self.root, f"{p}_{self.arch}")
+            ensure_home_dir(self.root, p)
+        ensure_home_dir(self.root, ".ssh", mode=0o700)
         if skills_dir:
-            os.makedirs(f"{self.root}/{skills_dir}/{core.SKILL_NAME}", exist_ok=True)
+            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
         ensure_private_tree(*self._tmp_split())
         return new
+

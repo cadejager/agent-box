@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.home import Home, ensure_private_tree, username
+from agtbox.home import Home, ensure_home_dir, ensure_private_tree, username
 
 P = core.PER_ARCH_PATHS
 
@@ -82,6 +82,99 @@ class HomeCase(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 self.h.prepare(P)
         self.assertIn(str(base / "u"), str(cm.exception))
+
+
+class HomeSymlinks(unittest.TestCase):
+    """The home is agent-writable: prepare must never follow a planted symlink."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = self.tmp / "home"
+        self.root.mkdir(mode=0o700)
+        self.outside = self.tmp / "outside"
+        self.outside.mkdir()
+        (self.outside / "marker").write_text("x")
+        self.h = Home(root=str(self.root), arch="aarch64", sandbox_home="/home/u")
+        td = mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock,
+                               return_value=str(self.tmp / "t" / "agent-box" / "id"))
+        td.start()
+        self.addCleanup(td.stop)
+
+    def refused(self, planted, skills_dir=""):
+        with self.assertRaises(SystemExit) as cm:
+            self.h.prepare(P, skills_dir)
+        self.assertIn(str(planted), str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith("Error:"))
+        self.assertEqual(sorted(os.listdir(self.outside)), ["marker"])
+
+    def test_symlink_at_per_arch_source(self):
+        (self.root / ".local").mkdir()
+        link = self.root / ".local/bin_aarch64"
+        link.symlink_to(self.outside)
+        self.refused(link)
+
+    def test_symlink_at_destination(self):
+        (self.root / ".local").mkdir()
+        link = self.root / ".local/bin"
+        link.symlink_to(self.outside)
+        self.refused(link)
+
+    def test_symlinked_intermediate_dir(self):
+        link = self.root / ".local"
+        link.symlink_to(self.outside)
+        self.refused(link)
+
+    def test_symlink_at_ssh(self):
+        link = self.root / ".ssh"
+        link.symlink_to(self.outside)
+        self.refused(link)
+
+    def test_symlinked_dir_above_skill_mountpoint(self):
+        link = self.root / ".claude"
+        link.symlink_to(self.outside)
+        self.refused(link, ".claude/skills")
+
+    def test_file_in_the_way_is_refused(self):
+        (self.root / ".cache").write_text("x")
+        self.refused(self.root / ".cache")
+
+    def test_world_writable_root_refused(self):
+        os.chmod(self.root, 0o777)
+        self.refused(self.root)
+
+    def test_foreign_owned_root_refused(self):
+        real = os.lstat
+        uid = os.getuid()
+
+        def lstat(path, *a, **k):
+            st = real(path, *a, **k)
+            if os.fspath(path) == str(self.root):
+                return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                       uid + 1, *st[5:10]))
+            return st
+
+        with mock.patch("agtbox.home.os.lstat", side_effect=lstat):
+            self.refused(self.root)
+
+    def test_existing_normal_home_is_fine(self):
+        self.assertFalse(self.h.prepare(P, ".claude/skills"))
+        self.assertFalse(self.h.prepare(P, ".claude/skills"))
+        self.assertTrue(os.path.isdir(self.root / ".claude/skills/agent-box"))
+
+
+class EnsureHomeDir(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def test_creates_components_and_returns_path(self):
+        self.assertEqual(ensure_home_dir(str(self.root), "a/b/c"), str(self.root / "a/b/c"))
+        self.assertTrue((self.root / "a/b/c").is_dir())
+
+    def test_mode_applies_to_new_leaf(self):
+        ensure_home_dir(str(self.root), "s", mode=0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(self.root / "s").st_mode), 0o700)
 
 
 class PrivateTree(unittest.TestCase):

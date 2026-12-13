@@ -84,6 +84,8 @@ class LauncherTest(unittest.TestCase):
         self.stamp = self.root / f".local/lib_{ARCH}/agent-box.stamp"
         self.stamp.parent.mkdir(parents=True)
         self.stamp.write_text("seeded\n")
+        # As Home.prepare creates it: a group/world-writable root is refused.
+        self.root.chmod(0o700)
         self.tmpdir = self.home_tmp(self.root)
 
     def home_tmp(self, root):
