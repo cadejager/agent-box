@@ -10,6 +10,14 @@ from agtbox import cli
 from agtbox.home import Home
 
 
+class CtrlC(unittest.TestCase):
+    def test_ctrl_c_before_the_harness_exits_130_without_a_traceback(self):
+        with mock.patch.object(cli, "discover_sandboxes", side_effect=KeyboardInterrupt), \
+             self.assertRaises(SystemExit) as cm:
+            cli.main(["claude"])
+        self.assertEqual(cm.exception.code, 130)
+
+
 class Parser(unittest.TestCase):
     def test_dynamic_choices_and_new_flags(self):
         p = cli.build_parser(["bwrap", "podman"], ["bash", "claude"])
@@ -70,8 +78,9 @@ class SkeletonChmod(unittest.TestCase):
                     mock.patch.object(cli.core, "AGENT_BOX", str(agent_box)), \
                     mock.patch.object(cli.core, "HIDDEN_DIR", str(agent_box / "hidden-dir")), \
                     mock.patch.object(cli.core, "HIDDEN_FILE", str(agent_box / "hidden-file")), \
-                    self.assertRaises(KeyboardInterrupt):
+                    self.assertRaises(SystemExit) as cm:  # Ctrl-C -> exit 130
                 cli.main(["-H", str(box), "-a", str(app), "bash"])
+            self.assertEqual(cm.exception.code, 130)
         finally:
             os.umask(old)
         self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)

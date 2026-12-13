@@ -75,6 +75,15 @@ def layer_entries(files, home, sandbox, harness, app_dir, ns):
 
 
 def main(argv=None):
+    """Ctrl-C before the harness takes over (e.g. during the skeleton copy or an
+    install) ends the launch with the shell's status 130, not a traceback."""
+    try:
+        _main(argv)
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+
+
+def _main(argv):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:
         sep = argv.index("--")

@@ -235,6 +235,20 @@ class Layouts(unittest.TestCase):
         for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm"):
             self.assertEqual((self.data / name).read_text(), "existing contents")
 
+    def test_sigterm_or_hangup_during_setup_releases_lock(self):
+        _, db, lock = self.files()
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                before = signal.getsignal(signum)
+                sandbox = mock.Mock()
+                # What the kernel would do: run the launcher's current handler.
+                sandbox.run_setup.side_effect = lambda ctx: signal.getsignal(signum)(signum, None)
+                code, _ = self.launch(sandbox)
+                self.assertEqual(code, 128 + signum)
+                sandbox.wait.assert_not_called()
+                self.assertFalse(lock.exists())
+                self.assertEqual(signal.getsignal(signum), before)
+
     def outside(self):
         out = self.home / "outside"
         out.mkdir()

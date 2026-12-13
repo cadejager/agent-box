@@ -1,6 +1,7 @@
 import os
 import secrets
 import shlex
+import signal
 import sys
 from pathlib import Path
 
@@ -143,6 +144,13 @@ class Opencode(Harness):
         projects = Path(ensure_home_dir(ctx.home.root, f"{DATA_DIR}/projects"))
         pid = project_id(ctx.app_dir)
         lock = projects / f"{pid}.lock"
+        # Until Sandbox.wait takes over (it forwards these to the harness), a
+        # SIGTERM or terminal hangup ends the launch through the lock's cleanup
+        # instead of killing the launcher and leaving the lock behind.
+        def stop(signum, frame):
+            raise SystemExit(128 + signum)
+
+        previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)}
         try:
             with launch_lock(lock, ctx.app_dir):
                 replace_file(projects, f"{pid}.path", os.path.realpath(ctx.app_dir) + "\n")
@@ -155,4 +163,7 @@ class Opencode(Harness):
                 code = sandbox.wait(ctx)
         except LockHeld as err:
             raise lock_held_exit(err) from None
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
         raise SystemExit(code)

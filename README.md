@@ -80,8 +80,8 @@ and primary writable project mount, even when launched from a subdirectory.
 
 **Servers and API keys** go in `~/.config/opencode/opencode.json` in the home
 (on the host: `~/.agent-box/home/<arch>/.config/opencode/opencode.json`; one per
-arch). Agent Box writes a commented starter there on the first OpenCode launch
-and never touches it again. OpenCode reads it on every launch, in every project,
+arch). Agent Box writes a commented starter there whenever the file is missing
+(so on the first OpenCode launch) and never changes an existing one. OpenCode reads it on every launch, in every project,
 so a key you add there works everywhere at once. Several OpenAI-compatible
 servers (e.g. LiteLLM) side by side:
 
@@ -215,7 +215,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 | `~/.config/agent-box/{git,gh,glab,ssh}/` | `.config/git/`, `.config/gh/`, `.config/glab-cli/`, `.ssh/` |
 | toolchain, caches | not migrated — reinstalled on first run |
 
-OpenCode's old master credentials (`credentials.json`) are no longer used: log in again, or put API keys in `opencode.json` (above).
+OpenCode's old master credentials in `~/.agent-box/opencode/` are no longer used, but they still hold your keys and tokens: delete them with `rm -r ~/.agent-box/opencode`. Log in again, or put API keys in `opencode.json` (above).
 
 - **`omos` is gone.** That (deprecated) harness was removed; use a separate `--home` for a different opencode setup.
 

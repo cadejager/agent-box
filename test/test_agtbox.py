@@ -341,6 +341,17 @@ class Tools(LauncherTest):
                     else:
                         self.assertFalse(projects.exists())
 
+    def test_opencode_project_config_overrides_host(self):
+        from agtbox.config import project_path
+        self.set_opencode_db("shared")
+        project = Path(project_path(os.path.realpath(self.app), str(self.home / ".agent-box")))
+        project.parent.mkdir(mode=0o700, exist_ok=True)
+        project.write_text(json.dumps({"opencode_db": "per-project"}))
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "opencode")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(any("OPENCODE_DB" in arg for arg in argv))
+        self.assertIn("OpenCode launch lock:", err)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
     def test_opencode_unset_on_nfs_refuses_to_launch(self):
         (self.stub / "stat").write_text("#!/bin/sh\nprintf 'nfs\\n'\n")
