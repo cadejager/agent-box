@@ -1,6 +1,7 @@
 # TODO — roadmap
 
-Five pieces of work, agreed 2026-12-12, to be done **in this order**, each as its
+Four pieces of work (item 1 of the original five, the agents → harnesses
+rename, is done), agreed 2026-12-12, to be done **in this order**, each as its
 own design → plan → PR, likely by a different agent session on a different day.
 Each section records what was already decided or found, so a fresh session can
 start from here instead of re-deriving it. Anything marked **open** still needs a
@@ -13,34 +14,11 @@ its section) in the same PR that lands it.
 
 ---
 
-## 1. Rename "agents" → "harnesses"  *(smallest; do first)*
-
-**Why:** the tools we launch (Claude Code, opencode, codex, pi, bash) are
-*harnesses*; the "agent" is the model-driven thing running inside one. Naming
-them "agents" in the code was a mistake. Doing this first means every later
-item is written with the new names and nothing has to rebase across a
-repo-wide rename.
-
-**Scope (code refactor):** `agtbox/agents/` → `agtbox/harnesses/`, `Agent` base
-class → `Harness`, `discover_agents()`, `RunContext.agent`, the argparse
-positional, tests, `CLAUDE.md`/`README.md`/`agtbox/agents/README.md` wording.
-
-**Open:**
-- What stays "agent": the product name (Agent Box / `agtbox`), and the
-  on-disk paths `~/.config/agent-box/<name>` etc. My recommendation: keep both
-  — renaming the data dirs would break every existing install for no gain.
-- Env vars / identifiers with `AGENT_` in them (`AGENT_TOOLS`, `AGENT_CONFIG`,
-  …) name the *Agent Box* dirs, not the harness — probably leave them.
-- `skills/agent-box/SKILL.md` talks to the in-sandbox agent — "agent" is
-  correct there.
-
----
-
-## 2. Mount ordering + a "hide" mount
+## 1. Mount ordering + a "hide" mount
 
 **Why:** let a nested mount reliably override its parent (rw inside ro, ro
 inside rw), and add a mount kind that hides a path's contents entirely
-(e.g. mount `~` but hide `~/.ssh`). Item 4 depends on this.
+(e.g. mount `~` but hide `~/.ssh`). Item 3 depends on this.
 
 **Found:**
 - **Today's bug:** `Sandbox.bind_args` (`agtbox/sandboxes/base.py`) emits the
@@ -76,12 +54,12 @@ the order flags are typed. Matches podman's behaviour and the mental model.
 mounted tree is an error or a no-op; behaviour for a missing path.
 
 **Suggested addition:** a `--print-mounts` / dry-run flag that prints the
-final, sorted mount table and exits. Cheap, and it makes items 2–4 debuggable
+final, sorted mount table and exits. Cheap, and it makes items 1–3 debuggable
 and testable.
 
 ---
 
-## 3. Host config: minimal bwrap mounts + machine-specific extras outside the repo
+## 2. Host config: minimal bwrap mounts + machine-specific extras outside the repo
 
 **Why:** `Bwrap.base_args` (`agtbox/sandboxes/bwrap.py`) hard-codes mounts that
 only matter on particular machines. Reduce it to what any Linux needs and move
@@ -96,7 +74,7 @@ passwd/group. (Re-check each; the DNS and CA fixes are documented in
 **Constraints:**
 - Python floor is 3.9, stdlib only. `tomllib` is 3.11+. Format options:
   JSON (stdlib, no comments), INI via `configparser` (stdlib, comments, flat),
-  TOML only if we accept 3.11+ or a fallback. **Open — decide here; item 4
+  TOML only if we accept 3.11+ or a fallback. **Open — decide here; item 3
   reuses the same format.**
 - Location: `~/.config/agent-box/<file>` at the top level. Verified that only
   per-harness *subdirs* of `~/.config/agent-box` are mounted into the sandbox,
@@ -105,14 +83,14 @@ passwd/group. (Re-check each; the DNS and CA fixes are documented in
 - The same config should probably also hold extra `-w`/`-r`/hide entries and
   default flags, not only system mounts. **Open.**
 - Layering to decide (proposal): built-in defaults < host config < project
-  config (item 4) < CLI flags.
+  config (item 3) < CLI flags.
 
 ---
 
-## 4. Per-project config in `<project>/.agentbox/`
+## 3. Per-project config in `<project>/.agentbox/`
 
 **Why:** project-specific settings (extra mounts, hides, later network rules)
-next to the code, so they're easy to find and edit. Depends on 2 (hide) and 3
+next to the code, so they're easy to find and edit. Depends on 1 (hide) and 2
 (format, layering).
 
 **Decided so far:**
@@ -123,7 +101,7 @@ next to the code, so they're easy to find and edit. Depends on 2 (hide) and 3
   permission error). Bind the config read-only over itself. Cover it even when
   absent, or otherwise stop the agent from creating one.
 - **Secrets** (if any ever live here) go in a separate file that is always
-  hidden (item 2) and always gitignored; the readable config never holds
+  hidden (item 1) and always gitignored; the readable config never holds
   secrets. Keys only the launcher needs never enter the sandbox at all.
 - **Git leaks:** a committed file is readable via `git show HEAD:…` from `.git`
   even when covered. Hidden files must be untracked + gitignored.
@@ -145,7 +123,7 @@ of well-known credential paths that users can extend.
 
 ---
 
-## 5. Network layer  *(largest; last; expect to iterate)*
+## 4. Network layer  *(largest; last; expect to iterate)*
 
 **Goal:** allow and/or block by port and by hostname, including wildcard
 hostnames (`*.github.com`).
@@ -163,7 +141,7 @@ hostnames (`*.github.com`).
   harness honours proxy env vars.
 - Non-HTTP traffic: `git` over SSH (we bind `~/.ssh` so agents can push) needs
   its own path, e.g. an ssh `ProxyCommand` through the proxy, or port rules.
-- Telling the agent its rules (readable config, item 4) saves it probing.
+- Telling the agent its rules (readable config, item 3) saves it probing.
 - Must keep working behind corporate TLS-intercepting proxies and on HPC hosts
   (see the CA/proxy notes in `CLAUDE.md`), and on macOS podman.
 - Stdlib-only Python constrains writing our own proxy; an external one is a new
