@@ -73,7 +73,7 @@ def main(argv=None):
     core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
     home = Home(home_root)
     paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
-    is_new = home.prepare(paths, harness.skills_dir)
+    home.prepare(paths, harness.skills_dir)
 
     env = core.resolve_env(harness.env_forward, harness.env_literal)
     skill = core.skill_mount(harness.skills_dir) if harness.skills_dir else None
@@ -84,13 +84,15 @@ def main(argv=None):
     if ns.rebuild:
         sandbox.rebuild()
     sandbox.prepare(ctx)
-    if is_new:
+    if home.needs_skeleton():
         try:
             code, _ = sandbox.capture(ctx, SKEL_CMD)
         finally:
             os.chmod(home.root, 0o700)  # cp -a copied /etc/skel's own mode onto the root
-        if code != 0:
-            print("Agent Box: warning: couldn't copy /etc/skel into the new home.",
-                  file=sys.stderr)
+        if code == 0:
+            home.mark_skeleton_done()
+        else:
+            print("Agent Box: warning: couldn't copy /etc/skel into the home; "
+                  "will retry next launch.", file=sys.stderr)
     ensure_tools(ctx, sandbox, force=ns.update)
     harness.run(sandbox, ctx)

@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.home import Home, ensure_home_dir, ensure_private_tree, username
+from agtbox.home import (SKEL_CMD, SKEL_MARKER, Home, ensure_home_dir, ensure_private_tree,
+                         username)
 
 P = core.PER_ARCH_PATHS
 
@@ -253,6 +254,41 @@ class PrivateTree(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 ensure_private_tree(str(self.base), ["u"])
         self.assertIn(str(self.base / "u"), str(cm.exception))
+
+
+class Skeleton(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = self.tmp / "box"
+        self.root.mkdir(mode=0o700)
+        self.h = Home(str(self.root), "aarch64", "/home/u")
+
+    def test_copy_never_overwrites(self):
+        # A retry (marker lost) must not clobber a customised .bashrc.
+        self.assertIn("cp -an /etc/skel/.", SKEL_CMD[-1])
+
+    def test_marker_tracks_the_copy(self):
+        self.assertTrue(self.h.needs_skeleton())
+        self.h.mark_skeleton_done()
+        self.assertTrue((self.root / SKEL_MARKER).is_file())
+        self.assertFalse(self.h.needs_skeleton())
+
+    def test_marker_never_written_through_a_symlink(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.root / ".local").symlink_to(outside)
+        with self.assertRaises(SystemExit) as cm:
+            self.h.mark_skeleton_done()
+        self.assertIn(str(self.root / ".local"), str(cm.exception))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_symlinked_marker_counts_as_done_and_is_left_alone(self):
+        target = self.tmp / "target"
+        (self.root / SKEL_MARKER).parent.mkdir(parents=True)
+        (self.root / SKEL_MARKER).symlink_to(target)
+        self.assertFalse(self.h.needs_skeleton())
+        self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":

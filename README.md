@@ -148,7 +148,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   passwd, group                      bwrap identity overlays
 
 <home>/                              any home, default or --home; mode 0700
-  .bashrc, .profile, …               from /etc/skel, first creation only
+  .bashrc, .profile, …               from /etc/skel, once (never overwritten)
   .claude/, .claude.json, .codex/,   harness config + logins, at native paths
   .pi/, .config/opencode/, …
   .config/git/, .config/gh/,         git / gh / glab, natively
@@ -162,6 +162,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   .local/share/uv_<arch>/ → .local/share/uv
   .cache_<arch>/       → .cache                  all caches
   .pi/agent/{npm,git,bin,tmp}_<arch>/ → .pi/agent/{npm,git,bin,tmp}  (pi's)
+  .local/share/claude_<arch>/ → .local/share/claude        (claude's native installs)
 
 /tmp/<USERNAME>/agent-box/<home-id>/  → the sandbox's /tmp
 ```
