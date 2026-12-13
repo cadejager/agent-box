@@ -1,10 +1,12 @@
 import json
 import os
+import secrets
 import shlex
 import sys
 from pathlib import Path
 
 from agtbox.harnesses.base import Harness
+from agtbox.home import ensure_home_dir
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
 from agtbox.opencode_store import (ensure_master_dir, master_lock_path,
                                    merge_credentials, parse_credentials,
@@ -19,6 +21,25 @@ NETWORK_FSTYPES = frozenset({
 # Host-only test hook: 1 forces the network path, 0 the local one.
 NETFS_OVERRIDE = "AGTBOX_OPENCODE_NETFS"
 CREDENTIAL_TIMEOUT = 60
+DATA_DIR = ".local/share/opencode"  # home-relative
+
+
+def replace_file(directory, name, text):
+    """Write `directory/name` via a fresh temp file + rename. `directory` is in the
+    agent-writable home (validated, not a symlink): O_EXCL|O_NOFOLLOW never opens
+    a planted file or symlink, and the rename replaces a planted `name` itself."""
+    tmp = os.path.join(directory, f".{name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def print_status(message):
@@ -71,15 +92,17 @@ class Opencode(Harness):
     def run(self, sandbox, ctx):
         # Inspect the data dir, not the project: that is where the database lives.
         # Create it first: detection on a missing path would fail (a fresh home).
-        data = Path(ctx.home.root) / ".local/share/opencode"
-        data.mkdir(parents=True, exist_ok=True)
+        # The home is agent-writable: never follow a planted symlink out of it.
+        data = Path(ensure_home_dir(ctx.home.root, DATA_DIR))
         if not uses_network_path(data):
             return super().run(sandbox, ctx)
 
         # One database and one lock per project, side by side in the data dir.
         # OpenCode does not create the database's parent directory.
-        projects = data / "projects"
-        projects.mkdir(parents=True, exist_ok=True)
+        # Validated (no symlinked component), so the lock (O_EXCL: refuses any
+        # existing name, symlinks included) and the unlinks of names inside it
+        # (unlink never follows the final component) stay in the home.
+        projects = Path(ensure_home_dir(ctx.home.root, f"{DATA_DIR}/projects"))
         pid = project_id(ctx.app_dir)
         lock = projects / f"{pid}.lock"
         try:
@@ -91,7 +114,7 @@ class Opencode(Harness):
 
     def _locked_run(self, sandbox, ctx, projects, pid, guard):
         db = projects / f"{pid}.db"
-        (projects / f"{pid}.path").write_text(os.path.realpath(ctx.app_dir) + "\n")
+        replace_file(projects, f"{pid}.path", os.path.realpath(ctx.app_dir) + "\n")
         is_new = not db.exists()  # before any command runs: `auth export` creates it
         ctx.env.append(("OPENCODE_DB", f"projects/{pid}.db"))
         print_status(f"Agent Box: OpenCode database: {db}\n"

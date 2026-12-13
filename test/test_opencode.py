@@ -159,6 +159,47 @@ class SharedStorage(unittest.TestCase):
             Opencode().run(mock.Mock(), self.context())
         self.assertEqual(seen, [True])
 
+    def outside(self):
+        out = self.home / "outside"
+        out.mkdir()
+        (out / "marker").write_text("keep\n")
+        return out
+
+    def test_symlinked_data_dir_is_refused(self):
+        out = self.outside()
+        self.data.rmdir()
+        self.data.symlink_to(out)
+        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="ext4"), \
+             self.assertRaises(SystemExit) as cm:
+            Opencode().run(mock.Mock(), self.context())
+        self.assertIn(str(self.data), str(cm.exception))
+        self.assertEqual(sorted(os.listdir(out)), ["marker"])
+
+    def test_symlinked_projects_dir_is_refused(self):
+        out = self.outside()
+        self.projects.symlink_to(out)
+        sandbox = self.sandbox()
+        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="nfs"), \
+             self.assertRaises(SystemExit) as cm:
+            Opencode().run(sandbox, self.context())
+        self.assertIn(str(self.projects), str(cm.exception))
+        self.assertEqual(sorted(os.listdir(out)), ["marker"])
+        sandbox.wait.assert_not_called()
+
+    def test_planted_path_symlink_is_replaced_not_followed(self):
+        out = self.outside()
+        pid, _, _ = self.files()
+        self.projects.mkdir()
+        record = self.projects / f"{pid}.path"
+        record.symlink_to(out / "marker")
+        code, _ = self.launch(self.sandbox())
+        self.assertEqual(code, 0)
+        self.assertEqual((out / "marker").read_text(), "keep\n")
+        self.assertFalse(record.is_symlink())
+        self.assertEqual(record.read_text(), f"{self.project}\n")
+        self.assertEqual(sorted(os.listdir(self.projects)),
+                         sorted([f"{pid}.path", f"{pid}.db"]))
+
     def test_master_is_outside_the_home(self):
         for path in (store.master_path(self.hid), store.master_lock_path(self.hid)):
             self.assertFalse(path.is_relative_to(self.box.root), path)
@@ -692,6 +733,7 @@ sys.exit(1)
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             (home / "project").mkdir()
+            (home / "box").mkdir()  # Home.prepare creates the root before any harness runs
             env = {**os.environ, "AGTBOX_OPENCODE_NETFS": "1"}
             with subprocess.Popen([sys.executable, "-c", script, str(home)],
                                   cwd=Path(__file__).resolve().parents[1], env=env,
