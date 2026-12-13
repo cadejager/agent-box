@@ -8,8 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.home import (SKEL_CMD, SKEL_MARKER, Home, ensure_home_dir, ensure_private_tree,
-                         username)
+from agtbox.home import SKEL_CMD, Home, ensure_home_dir, ensure_private_tree, username
 
 P = core.PER_ARCH_PATHS
 
@@ -46,17 +45,17 @@ class HomeCase(unittest.TestCase):
     def test_id(self):
         self.assertRegex(self.h.id, r"^home_[0-9a-f]{12}$")
 
-    def test_prepare_creates_layout_and_reports_new(self):
+    def test_prepare_creates_layout(self):
         with mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock) as td:
             td.return_value = str(self.tmp / "t" / "agent-box" / "id")
-            self.assertTrue(self.h.prepare(P + (".pi/agent/npm",), ".claude/skills"))
+            self.h.prepare(P + (".pi/agent/npm",), ".claude/skills")
             self.assertEqual(stat.S_IMODE(os.stat(self.root).st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(os.stat(f"{self.root}/.ssh").st_mode), 0o700)
             for p in (".local/bin_aarch64", ".local/bin", ".cache_aarch64", ".cache",
                       ".pi/agent/npm_aarch64", ".claude/skills/agent-box"):
                 self.assertTrue(os.path.isdir(f"{self.root}/{p}"), p)
             self.assertTrue(os.path.isdir(td.return_value))
-            self.assertFalse(self.h.prepare(P))
+            self.h.prepare(P)  # idempotent
 
     def test_tmp_dir_linux_and_darwin(self):
         h = self.h
@@ -163,8 +162,8 @@ class HomeSymlinks(unittest.TestCase):
             self.refused(self.root)
 
     def test_existing_normal_home_is_fine(self):
-        self.assertFalse(self.h.prepare(P, ".claude/skills"))
-        self.assertFalse(self.h.prepare(P, ".claude/skills"))
+        self.h.prepare(P, ".claude/skills")
+        self.h.prepare(P, ".claude/skills")
         self.assertTrue(os.path.isdir(self.root / ".claude/skills/agent-box"))
 
 
@@ -257,39 +256,9 @@ class PrivateTree(unittest.TestCase):
 
 
 class Skeleton(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.root = self.tmp / "box"
-        self.root.mkdir(mode=0o700)
-        self.h = Home(str(self.root), "aarch64", "/home/u")
-
     def test_copy_never_overwrites(self):
-        # A retry (marker lost) must not clobber a customised .bashrc.
+        # It runs on every launch, so it must not clobber a customised .bashrc.
         self.assertIn("cp -an /etc/skel/.", SKEL_CMD[-1])
-
-    def test_marker_tracks_the_copy(self):
-        self.assertTrue(self.h.needs_skeleton())
-        self.h.mark_skeleton_done()
-        self.assertTrue((self.root / SKEL_MARKER).is_file())
-        self.assertFalse(self.h.needs_skeleton())
-
-    def test_marker_never_written_through_a_symlink(self):
-        outside = self.tmp / "outside"
-        outside.mkdir()
-        (self.root / ".local").symlink_to(outside)
-        with self.assertRaises(SystemExit) as cm:
-            self.h.mark_skeleton_done()
-        self.assertIn(str(self.root / ".local"), str(cm.exception))
-        self.assertEqual(list(outside.iterdir()), [])
-
-    def test_symlinked_marker_counts_as_done_and_is_left_alone(self):
-        target = self.tmp / "target"
-        (self.root / SKEL_MARKER).parent.mkdir(parents=True)
-        (self.root / SKEL_MARKER).symlink_to(target)
-        self.assertFalse(self.h.needs_skeleton())
-        self.assertFalse(target.exists())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,15 +84,11 @@ def main(argv=None):
     if ns.rebuild:
         sandbox.rebuild()
     sandbox.prepare(ctx)
-    if home.needs_skeleton():
-        try:
-            code, _ = sandbox.capture(ctx, SKEL_CMD)
-        finally:
-            os.chmod(home.root, 0o700)  # cp -a copied /etc/skel's own mode onto the root
-        if code == 0:
-            home.mark_skeleton_done()
-        else:
-            print("Agent Box: warning: couldn't copy /etc/skel into the home; "
-                  "will retry next launch.", file=sys.stderr)
+    try:
+        code, _ = sandbox.capture(ctx, SKEL_CMD)
+    finally:
+        os.chmod(home.root, 0o700)  # cp -a copies /etc/skel's own mode onto the root
+    if code != 0:
+        print("Agent Box: warning: couldn't copy /etc/skel into the home.", file=sys.stderr)
     ensure_tools(ctx, sandbox, force=ns.update)
     harness.run(sandbox, ctx)

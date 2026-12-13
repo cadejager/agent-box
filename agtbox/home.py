@@ -7,12 +7,9 @@ from dataclasses import dataclass
 
 from agtbox import core
 
-# -n: never overwrite, so a retry (marker lost or deleted) can't clobber edits.
+# Run on every launch: -n never overwrites, so it only fills in what's missing
+# (a fresh home, or one whose first launch died before the copy).
 SKEL_CMD = ["/bin/sh", "-c", 'if [ -d /etc/skel ]; then cp -an /etc/skel/. "$HOME"/; fi']
-# Home-relative; written once the skeleton copy succeeded. A launch that dies
-# before then (failed podman image build, Ctrl-C) leaves it absent, so the next
-# launch copies again.
-SKEL_MARKER = ".local/state/agent-box/skeleton-done"
 
 
 def username():
@@ -126,20 +123,8 @@ class Home:
                 return f"{self.root}/{p}_{self.arch}{rel[len(p):]}"
         return f"{self.root}/{rel}"
 
-    def needs_skeleton(self):
-        # lexists: a planted symlink counts as done and is never followed.
-        return not os.path.lexists(os.path.join(self.root, SKEL_MARKER))
-
-    def mark_skeleton_done(self):
-        parent = ensure_home_dir(self.root, os.path.dirname(SKEL_MARKER))
-        path = os.path.join(parent, os.path.basename(SKEL_MARKER))
-        try:
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644))
-        except OSError as e:  # a symlink planted since needs_skeleton(): leave it
-            print(f"Agent Box: warning: couldn't write {path}: {e}", file=sys.stderr)
-
     def prepare(self, paths, skills_dir=""):
-        """Create the home layout; True iff the home root did not exist before."""
+        """Create the home layout."""
         new = not os.path.exists(self.root)
         os.makedirs(self.root, mode=0o700, exist_ok=True)
         if new:
@@ -154,4 +139,3 @@ class Home:
         if skills_dir:
             ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
         ensure_private_tree(*self._tmp_split())
-        return new

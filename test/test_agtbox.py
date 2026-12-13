@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from agtbox import core
-from agtbox.home import SKEL_MARKER, Home
+from agtbox.home import Home
 
 ARCH = core.ARCH
 AGTBOX = REPO / "bin" / "agtbox.py"  # the shim entry point (see ShimEntryPoint)
@@ -84,10 +84,6 @@ class LauncherTest(unittest.TestCase):
         self.stamp = self.root / f".local/lib_{ARCH}/agent-box.stamp"
         self.stamp.parent.mkdir(parents=True)
         self.stamp.write_text("seeded\n")
-        # An existing home that already got its skeleton.
-        marker = self.root / SKEL_MARKER
-        marker.parent.mkdir(parents=True)
-        marker.write_text("")
         # As Home.prepare creates it: a group/world-writable root is refused.
         self.root.chmod(0o700)
         self.tmpdir = self.home_tmp(self.root)
@@ -480,10 +476,10 @@ class Bash(LauncherTest):
 
 
 class HomeFlag(LauncherTest):
-    """-H/--home: any home dir; a fresh one is created private and gets the
-    skeleton once (tracked by a marker in the home, so a failed copy retries)."""
+    """-H/--home: any home dir; a fresh one is created private. The skeleton copy
+    (never overwriting) runs on every launch."""
 
-    def test_fresh_home_is_created_private_with_skeleton_once(self):
+    def test_fresh_home_is_created_private_with_skeleton(self):
         for engine, flag in (("bwrap", "-H"), ("podman", "--home")):
             with self.subTest(engine=engine):
                 box = self.tmp / f"homes-{engine}/box"
@@ -504,7 +500,6 @@ class HomeFlag(LauncherTest):
                 again = self.launch_capture("-s", engine, flag, str(box), "-a", str(self.app),
                                             "claude")
                 self.assertEqual(again.rc, 0, again.err)
-                self.assertNotIn("SKEL", again.err)
 
     def test_home_stays_0700_after_skeleton_copy(self):
         for fail in (False, True):
@@ -519,30 +514,13 @@ class HomeFlag(LauncherTest):
                 self.assertEqual(r.rc, 0, r.err)
                 self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
 
-    def test_default_home_existing_gets_no_skeleton(self):
-        r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
-        self.assertEqual(r.rc, 0, r.err)
-        self.assertNotIn("SKEL", r.err)
-
-    def test_existing_home_without_marker_gets_skeleton_once(self):
-        # e.g. the first launch died (image build failed, Ctrl-C) before the copy.
-        (self.root / SKEL_MARKER).unlink()
-        r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
-        self.assertEqual(r.rc, 0, r.err)
-        self.assertEqual(r.err.count("SKEL"), 1)
-        self.assertTrue((self.root / SKEL_MARKER).is_file())
-        again = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
-        self.assertNotIn("SKEL", again.err)
-
-    def test_failed_skeleton_is_retried_next_launch(self):
-        (self.root / SKEL_MARKER).unlink()
-        r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "bash",
-                                env_add={"SKEL_FAIL": "1"})
-        self.assertEqual(r.rc, 0, r.err)
-        self.assertFalse((self.root / SKEL_MARKER).exists())
-        again = self.launch_capture("-s", "bwrap", "-a", str(self.app), "bash")
-        self.assertEqual(again.err.count("SKEL"), 1)
-        self.assertTrue((self.root / SKEL_MARKER).is_file())
+    def test_existing_home_gets_skeleton_every_launch(self):
+        # cp -an never overwrites, so re-running it is how a home whose first
+        # launch died before the copy still gets one.
+        for _ in range(2):
+            r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
+            self.assertEqual(r.rc, 0, r.err)
+            self.assertEqual(r.err.count("SKEL"), 1)
 
     def test_skeleton_failure_warns_and_launches(self):
         box = self.tmp / "skelfail"
@@ -550,7 +528,7 @@ class HomeFlag(LauncherTest):
         r = self.launch_capture("-s", "bwrap", "-H", str(box), "-a", str(self.app), "bash",
                                 env_add={"SKEL_FAIL": "1"})
         self.assertEqual(r.rc, 0, r.err)
-        self.assertIn("Agent Box: warning: couldn't copy /etc/skel into the home; will retry next launch.", r.err)
+        self.assertIn("Agent Box: warning: couldn't copy /etc/skel into the home.", r.err)
         self.assertArg(r.argv, "/usr/bin/bash")
 
     def test_relative_home_is_resolved(self):
