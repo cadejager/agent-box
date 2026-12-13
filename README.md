@@ -137,7 +137,7 @@ testing), or `0` to force the shared database.
 
 ## The Agent Box home
 
-One persistent directory is mounted as the sandbox's `$HOME` (at the same path as your real home, so paths in tools' output look familiar). The default is `~/.agent-box/home`; pick another with `-H PATH` / `--home PATH` (a full path, created with mode 0700 if missing). The home is **self-contained** — config, logins, harness data, the toolchain and the caches are all inside — so copying or deleting one is complete, and a project that needs separation just uses its own home. When a home is first created, `/etc/skel` is copied into it once (from your host under bwrap, from the image under podman).
+One persistent directory is mounted as the sandbox's `$HOME` (at the same path as your real home, so paths in tools' output look familiar). The default is `~/.agent-box/home`; pick another with `-H PATH` / `--home PATH` (a full path, created with mode 0700 if missing). The home is **self-contained** — config, logins, harness data, the toolchain and the caches are all inside — so copying or deleting one is complete, and a project that needs separation just uses its own home. Each launch copies anything missing from `/etc/skel` into it, never overwriting your files (from your host under bwrap, from the image under podman).
 
 **All harnesses that share a home can read and change each other's config and logins** — Claude's token and settings (including hooks a later `claude` runs), opencode loading Claude's `CLAUDE.md` and skills, a `bash` shell seeing everything. That's deliberate (debug one harness with another); to keep harnesses or projects apart, give them different homes.
 
@@ -148,7 +148,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   passwd, group                      bwrap identity overlays
 
 <home>/                              any home, default or --home; mode 0700
-  .bashrc, .profile, …               from /etc/skel, once (never overwritten)
+  .bashrc, .profile, …               from /etc/skel (missing files only)
   .claude/, .claude.json, .codex/,   harness config + logins, at native paths
   .pi/, .config/opencode/, …
   .config/git/, .config/gh/,         git / gh / glab, natively
@@ -171,7 +171,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 
 - **Per-arch paths.** Directories that hold CPU-specific files (native binaries, addons) are stored as `<path>_<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`) and mounted over `<path>`, so one home on a filesystem shared by machines of different CPU architectures (e.g. an HPC cluster) keeps one toolchain and cache per arch while config, logins and data are shared. The first run on each new arch does its own one-time install. Other arches' `_<arch>` dirs are visible but unused.
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
-- **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). A project, `-w`, `-r` or `--home` path that is, or contains, your real `$HOME`, or is, contains or is inside `~/.agent-box`'s host-only files (`opencode/`, `passwd`, `group`), is refused with exit 1 — so launching from `~` itself needs `-a` pointing at a subdirectory. Paths *inside* the home (`-w ~/.config`, another home under `~/.agent-box/`) are fine.
+- **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). A project, `-w`, `-r` or `--home` path that is, or contains, your real `$HOME`, or is, contains or is inside `~/.agent-box`, is refused with exit 1 — so launching from `~` itself needs `-a` pointing at a subdirectory. Paths *inside* your real home (`-w ~/.config`) are fine; a `--home` may live under `~/.agent-box/`, but nothing there can be mounted with `-a`/`-w`/`-r`. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
 - **Migrating by hand.** There's no migration code. From the previous layout (default home `~/.agent-box/home`):
 
 | Old | New |
