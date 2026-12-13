@@ -59,12 +59,12 @@ ban list protects. Item 2's design is written and paused waiting on this
   sandboxes still share files.
 
 - **Sandbox `/tmp`** (decided 2026-12-12 in item 2's design, built here
-  because it needs the home name): mount host `/tmp/<UID>/agent-box/<HOME_NAME>`
-  as the sandbox's `/tmp`, so it persists across launches and follows the
-  host's `/tmp` clean-up policy. Create each level 0700 and refuse to launch
-  unless each is a real dir owned by the user (another user could pre-create
-  `/tmp/<UID>`). macOS podman doesn't share `/private/tmp` with its VM — pick
-  another base there (e.g. under `$TMPDIR`); verify.
+  because it needs the home name): mount host
+  `/tmp/<USERNAME>/agent-box/<HOME_NAME>` as the sandbox's `/tmp`, so it
+  persists across launches and follows the host's `/tmp` clean-up policy.
+  Create each level 0700 and refuse to launch unless each is a real dir owned
+  by the user (another user could pre-create `/tmp/<USERNAME>`). Same layout
+  on macOS podman (expected to land in the podman machine's `/tmp`; verify).
 - Item 2's layers are built-in < sandbox < project < user; the home, `/tmp`,
   toolchain and the harness's remaining binds are built-in, bwrap's system
   mounts are the sandbox layer.

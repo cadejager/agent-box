@@ -99,22 +99,24 @@ change.
 
 ### `/tmp` (decided here, built in item 1)
 
-The sandbox's `/tmp` is a host directory, `/tmp/<UID>/agent-box/<HOME_NAME>`,
-so it persists across launches and the host's own `/tmp` clean-up policy
-applies. Built in item 1 because it needs the home name. Notes for that PR:
+The sandbox's `/tmp` is a host directory,
+`/tmp/<USERNAME>/agent-box/<HOME_NAME>`, so it persists across launches and the
+host's own `/tmp` clean-up policy applies. Built in item 1 because it needs the
+home name. Notes for that PR:
 
-- `/tmp` is world-writable, so another user could pre-create `/tmp/<UID>`.
-  Create each level with mode 0700 and refuse to launch unless every level is
-  a real dir (not a symlink) owned by the invoking user and not group/world
-  writable.
-- macOS podman: the podman VM shares `$HOME` (and `/var/folders`, where
-  `$TMPDIR` lives) but not `/private/tmp`, so host `/tmp` isn't reachable
-  there — needs a different base on macOS (e.g. under `$TMPDIR`). Verify.
+- `/tmp` is world-writable, so another user could pre-create
+  `/tmp/<USERNAME>`. Create each level with mode 0700 and refuse to launch
+  unless every level is a real dir (not a symlink) owned by the invoking user
+  and not group/world writable.
+- macOS podman: same layout (Chris). The expectation is that it lands in the
+  podman machine's own `/tmp` and still survives Agent Box restarts — **verify
+  on macOS**: podman there may resolve `-v` sources against the Mac (shared
+  dirs only) rather than the VM.
 
 ### Rules the planner applies
 
 Paths: `-a`, `-w`, `-r` are `realpath`'d before planning, as today. `-x` is
-not resolved — see rule 3. Built-in and sandbox destinations are sandbox paths
+made absolute but not resolved — see rule 3. Built-in and sandbox destinations are sandbox paths
 and are never resolved against the host. "Inside" means strictly below,
 compared by path components (`/a/bc` is not inside `/a/b`).
 
@@ -128,35 +130,50 @@ compared by path components (`/a/bc` is not inside `/a/b`).
    includes the project or a user mount replacing a built-in harness bind
    (e.g. `-r ~/.claude` to test a real, unsandboxed config inside the sandbox)
    and a hide replacing a mount at the same path.
-3. **`-x` checks** (against the list as it is *before* rule 2 drops anything,
-   so a hide that replaces a mount sees that mount):
-   - *Symlink → error.* If the path, or any component of it, is a symlink in
-     what the sandbox would show there, refuse — the user may think they're
-     protecting something they aren't (if it resolves inside the sandbox) or
-     protecting nothing (if it doesn't). The message names the resolved path.
-     *My call:* "any component", not just the last one, for the same reason.
-   - *Missing → skip with a warning*, so the sandbox never creates an empty
-     mountpoint on the host.
-   - "What the sandbox would show": find the entry at that exact path, else
-     the nearest ancestor entry; if it's a bind, look at `src` + the remaining
-     relative path on the host; if it's a tmpfs/dev/proc or there is no
-     ancestor (bwrap's in-memory root, podman's image), there's nothing to hide
-     → skip with a warning. The same lookup decides file vs dir. **Pending
-     Chris's OK** (asked 2026-12-12).
+3. **`-x` checks.** A hide exists to keep **host** content out of the sandbox
+   (Chris: Agent Box's own files, e.g. the home's `.ssh` mounted at `~/.ssh`,
+   need no hiding — they aren't the host's). So `-x P` is always about the host
+   path `P`:
+   - *Symlink → error.* If `P` or any component of it is a symlink on the host,
+     refuse and name the resolved path — the user may think they're protecting
+     something they aren't. *My call:* "any component", not just the last.
+     (On a host with a symlinked `$HOME` this means `-x` takes the resolved
+     path, the same form `-w`/`-r` already mount at.)
+   - *Missing on the host → skip with a warning*, so the sandbox never creates
+     an empty mountpoint on the host.
+   - *Not visible from the host → skip with a warning.* Find the entry at `P`,
+     else the nearest ancestor entry, in the list as it is *before* rule 2
+     drops anything. Hide only if that entry shows the host's own `P` there —
+     a bind whose `src` + the remaining relative path is `P` itself (the
+     project, `-w`/`-r`, a same-path sandbox mount like bwrap's `/etc`). If it
+     is an Agent Box mount at a different source (the home, the toolchain), a
+     tmpfs, or nothing, the host's `P` isn't in the sandbox → nothing to hide.
+   - File vs dir comes from `lstat(P)`.
 4. **Any entry strictly inside a hide → error**, naming both paths and layers,
    in either direction (a hide over a lower layer's mount, a user mount under
    a user hide, a hide inside a hide). Checked after rules 1–3.
-5. **No new files on the real system → error.** For each surviving entry, take
-   the nearest ancestor entry. If it's a host bind (rw or ro — podman creates
+5. **Missing paths: create Agent Box's own, error on the host's** (Chris).
+   A path is "missing" if it is a bind source that doesn't exist, or a
+   mountpoint that doesn't exist where it would be created — under the nearest
+   ancestor entry, when that is a host bind (rw or ro: podman creates
    mountpoints on the host even under ro; bwrap fails under ro, creates under
-   rw) and `ancestor.src` + the relative path doesn't exist (`lexists`),
-   mounting would create it on the host → error listing every such path and
-   the mount that needs it ("create it or mount something narrower").
-   tmpfs/dev/proc ancestors and no ancestor are fine. Rule 4 is the hide case
-   of this with its own clearer message. **Exception:** paths inside Agent
-   Box's own dirs are created by `core.ensure_sources` before launch (as the
-   sandboxes do implicitly today, e.g. `skill_bind`'s mountpoint, pi's
-   `~/.pi/agent/*`) — the exact set is re-derived after item 1.
+   rw), at `ancestor.src` + the relative path (`lexists`). Then:
+   - **Agent Box's own** — inside Agent Box's dirs (toolchain, cache, the home
+     dirs, the `/tmp/<USERNAME>/agent-box/…` dir, the empty dir for hides, and
+     mountpoints inside any of them, e.g. `skill_bind`'s and pi's
+     `~/.pi/agent/*` today): `core.ensure_sources` **creates** it before launch.
+   - **The host's, or asked for** — a sandbox-layer system mount (`/usr`,
+     `/etc`), the project, a `-w`/`-r` source, or a mountpoint that would be
+     created inside one of those: **error**, listing every such path and the
+     mount that needs it ("create it or mount something narrower"). Rule 4 is
+     the hide case of this with its own clearer message.
+   - Exception: sandbox mounts marked optional (bwrap's `--ro-bind-try`:
+     `/lib64`, `/opt`, `/cpe`, `/uenv`, the resolv.conf and CA-store fixes) are
+     skipped silently when absent, as today — they exist only on some hosts
+     (item 3 moves most of them to host config).
+   - A tmpfs/dev/proc ancestor, or none (bwrap's in-memory root, podman's
+     image), creates nothing on the host: fine.
+   `--print-mounts` reports what would be created but creates nothing.
 6. **Sort** by path components (stable; a parent always precedes its
    descendants).
 
@@ -281,7 +298,11 @@ line), TODO.md (remove item 2 in the PR that lands it; update item 4's
 - Any mount strictly inside a hide → error; no per-hide placeholder dirs.
 - No new files on the real system → error.
 - Ban list as above, incl. ancestors; applies to the project too.
-- Sandbox `/tmp` = host `/tmp/<UID>/agent-box/<HOME_NAME>` (built in item 1).
+- Sandbox `/tmp` = host `/tmp/<USERNAME>/agent-box/<HOME_NAME>`, same layout
+  on macOS podman (built in item 1).
+- `-x` protects host content only: judged on the host path; skipped if the
+  sandbox doesn't show the host's file there.
+- Missing paths: Agent Box's own are created; the host's or requested → error.
 - `--print-mounts` as a tree, ~20 lines.
 - The Agent Box home dir (item 1) lands first.
 
@@ -289,17 +310,13 @@ line), TODO.md (remove item 2 in the PR that lands it; update item 4's
 
 - The harness's remaining binds sit in the built-in layer.
 - The symlink check covers every component of a `-x` path, not just the last.
-- `/tmp/<UID>` ownership/permission checks; macOS needs another base.
+- `/tmp/<USERNAME>` ownership/permission checks.
+- Optional (`-try`) bwrap mounts stay skip-if-absent.
 - Module `agtbox/mounts.py`.
-
-## Pending
-
-- Rule 3's "what the sandbox would show" lookup — asked Chris 2026-12-12.
 
 ## Revisit after the home dir (with Chris)
 
-- Rule 5's "Agent Box's own dirs" exception and which mountpoints
-  `ensure_sources` creates.
+- The exact set of Agent Box's own dirs rule 5 creates, against the new layout.
 - Whether Agent Box's host-only files need a ban entry.
 - The empty dir's location for dir hides.
 - `--print-mounts` example and the hide examples against the new layout.
