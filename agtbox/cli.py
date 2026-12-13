@@ -85,6 +85,7 @@ def main(argv=None):
     sandbox.prepare(ctx)
     if is_new:
         code, _ = sandbox.capture(ctx, SKEL_CMD)
+        os.chmod(home.root, 0o700)  # cp -a copied /etc/skel's own mode onto the root
         if code != 0:
             print("Agent Box: warning: couldn't copy /etc/skel into the new home.",
                   file=sys.stderr)

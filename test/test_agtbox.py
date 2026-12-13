@@ -36,7 +36,7 @@ prefix=ARG
 # The skeleton copy runs as a captured command (stdout swallowed): flag it on
 # stderr, which the launcher passes through. SKEL_FAIL makes it fail.
 case " $* " in
-  *"/etc/skel"*) echo SKEL >&2; if [ -n "${SKEL_FAIL:-}" ]; then exit 3; fi ;;
+  *"/etc/skel"*) echo SKEL >&2; if [ -n "${SKEL_CHMOD:-}" ]; then chmod 755 "$SKEL_CHMOD"; fi; if [ -n "${SKEL_FAIL:-}" ]; then exit 3; fi ;;
 esac
 case " $* " in *AGT_NPM_PKGS*) prefix=INST ;; esac
 case "$1" in
@@ -499,6 +499,19 @@ class HomeFlag(LauncherTest):
                                             "claude")
                 self.assertEqual(again.rc, 0, again.err)
                 self.assertNotIn("SKEL", again.err)
+
+    def test_home_stays_0700_after_skeleton_copy(self):
+        for fail in (False, True):
+            with self.subTest(skel_fail=fail):
+                box = self.tmp / f"chmod-{fail}"
+                self.home_tmp(box)
+                env = {"SKEL_CHMOD": str(box)}
+                if fail:
+                    env["SKEL_FAIL"] = "1"
+                r = self.launch_capture("-s", "bwrap", "-H", str(box), "-a", str(self.app),
+                                        "bash", env_add=env)
+                self.assertEqual(r.rc, 0, r.err)
+                self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
 
     def test_default_home_existing_gets_no_skeleton(self):
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
