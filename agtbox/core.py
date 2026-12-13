@@ -29,6 +29,19 @@ AGENT_BOX = f"{HOME}/.agent-box"
 DEFAULT_HOME = f"{AGENT_BOX}/home"
 # Host-only Agent Box files: never mounted into a sandbox.
 HOST_ONLY = (f"{AGENT_BOX}/opencode", f"{AGENT_BOX}/passwd", f"{AGENT_BOX}/group")
+# Home-relative paths stored per arch (<path>_<arch> on the host) and mounted over <path>.
+PER_ARCH_PATHS = (".local/bin", ".local/lib", ".local/include", ".local/share/uv", ".cache")
+STAMP = f"{HOME}/.local/lib/agent-box.stamp"
+AGENT_TOOLS = f"{HOME}/.local/share/agent-box/{ARCH}"
+AGENT_CONFIG = f"{HOME}/.config/agent-box"
+AGENT_STATE = f"{HOME}/.local/state/agent-box"
+AGENT_CACHE = f"{HOME}/.cache/agent-box"
+IMAGE = "agent-box"
+# Skill shipped with the launcher, bound read-only into each harness's skills dir
+# so it sits beside (never replaces) the skills already there.
+SKILL_NAME = "agent-box"
+SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "skills", SKILL_NAME)
 
 
 def _is_ancestor_or_equal(path, target):
@@ -46,10 +59,12 @@ def _refuse(path, reason):
 
 
 def _check_one(path):
-    protected_home = {HOME, os.path.realpath(HOME)}
-    if any(_is_ancestor_or_equal(path, h) for h in protected_home):
+    forms = {path, os.path.realpath(path)}
+    homes = {HOME, os.path.realpath(HOME)}
+    host_only = set(HOST_ONLY) | {os.path.realpath(h) for h in HOST_ONLY}
+    if any(_is_ancestor_or_equal(f, h) for f in forms for h in homes):
         _refuse(path, "it is or contains your home directory.")
-    if any(_is_ancestor_or_equal(path, h) for h in HOST_ONLY):
+    if any(_is_ancestor_or_equal(f, h) for f in forms for h in host_only):
         _refuse(path, "it is or contains Agent Box's host-only files.")
 
 
@@ -66,19 +81,6 @@ def check_home_path(home, sandbox_name):
         if not any(_is_ancestor_or_equal(h, home) and os.path.normpath(h) != os.path.normpath(home)
                    for h in {HOME, os.path.realpath(HOME)}):
             _refuse(home, "with podman on macOS it must be inside your home directory.")
-# Home-relative paths stored per arch (<path>_<arch> on the host) and mounted over <path>.
-PER_ARCH_PATHS = (".local/bin", ".local/lib", ".local/include", ".local/share/uv", ".cache")
-STAMP = f"{HOME}/.local/lib/agent-box.stamp"
-AGENT_TOOLS = f"{HOME}/.local/share/agent-box/{ARCH}"
-AGENT_CONFIG = f"{HOME}/.config/agent-box"
-AGENT_STATE = f"{HOME}/.local/state/agent-box"
-AGENT_CACHE = f"{HOME}/.cache/agent-box"
-IMAGE = "agent-box"
-# Skill shipped with the launcher, bound read-only into each harness's skills dir
-# so it sits beside (never replaces) the skills already there.
-SKILL_NAME = "agent-box"
-SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         "skills", SKILL_NAME)
 
 
 def skill_bind(skills_dir):

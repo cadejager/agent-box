@@ -245,3 +245,31 @@ class PathChecks(_HomeCase):
                 self.c.check_home_path("/opt/h", "podman")
             self.c.check_home_path("/opt/h", "bwrap")
             self.c.check_home_path(f"{self.home}/h", "podman")
+
+
+class PathChecksSymlinks(_HomeCase):
+    def _linked(self):
+        home = self._home()
+        link = home.parent / "link"
+        link.symlink_to(home)
+        (home / ".agent-box" / "opencode").mkdir(parents=True)
+        return home, link, fresh_core(link)
+
+    def test_resolved_form_of_host_only_refused(self):
+        home, link, c = self._linked()
+        for bad in (f"{home}/.agent-box", f"{home}/.agent-box/opencode"):
+            with self.assertRaises(SystemExit, msg=bad), mock.patch.object(sys, "stderr", io.StringIO()):
+                c.check_mount_paths([bad])
+
+    def test_symlink_to_home_refused(self):
+        home = self._home()
+        c = fresh_core(home)
+        evil = home.parent / "evil"
+        evil.symlink_to(home)
+        with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr", io.StringIO()):
+            c.check_mount_paths([str(evil)])
+        sneaky = home.parent / "sneaky"
+        sneaky.symlink_to(home / ".agent-box")
+        (home / ".agent-box").mkdir()
+        with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr", io.StringIO()):
+            c.check_mount_paths([str(sneaky)])
