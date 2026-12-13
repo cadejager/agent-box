@@ -58,6 +58,17 @@ ban list protects. Item 2's design is written and paused waiting on this
   writes, `~/.claude.json` rename `EBUSY`) changes: no file bind, but the
   sandboxes still share files.
 
+- **Sandbox `/tmp`** (decided 2026-12-12 in item 2's design, built here
+  because it needs the home name): mount host `/tmp/<UID>/agent-box/<HOME_NAME>`
+  as the sandbox's `/tmp`, so it persists across launches and follows the
+  host's `/tmp` clean-up policy. Create each level 0700 and refuse to launch
+  unless each is a real dir owned by the user (another user could pre-create
+  `/tmp/<UID>`). macOS podman doesn't share `/private/tmp` with its VM — pick
+  another base there (e.g. under `$TMPDIR`); verify.
+- Item 2's layers are built-in < sandbox < project < user; the home, `/tmp`,
+  toolchain and the harness's remaining binds are built-in, bwrap's system
+  mounts are the sandbox layer.
+
 **Open:** flag spelling and default home name; exact `~/.agent-box/` layout;
 migration (automatic on first run vs a command; what if both exist); whether
 each home gets its own cache/state or they're shared; when the skeleton is
@@ -71,11 +82,10 @@ podman (home must live under `$HOME`, already true).
 **Status:** design written and paused until item 1 lands —
 `docs/superpowers/specs/2026-12-12-mount-ordering-hide-design.md` on branch
 `mount-ordering-hide`. It records everything decided (path-hierarchy order,
-layers built-in < harness < user, same-path-in-one-layer = error, `-x`, hide
-mechanics, no mounts inside a hide, `~`/ancestor ban, no new host files,
-config-mount interaction, `--print-mounts` tree) and its **Open questions**
-(ban list, project's layer, review of my calls, re-derive layout-dependent
-parts after item 1). The notes below are the original findings.
+layers built-in < sandbox < project < user, same-path-in-one-layer = error,
+`-x` incl. symlink = error, hide mechanics, no mounts inside a hide, the ban
+list, no new host files, config-mount interaction, `--print-mounts` tree) and
+what to re-derive with Chris after item 1. The notes below are the original findings.
 
 **Why:** let a nested mount reliably override its parent (rw inside ro, ro
 inside rw), and add a mount kind that hides a path's contents entirely
@@ -144,8 +154,8 @@ passwd/group. (Re-check each; the DNS and CA fixes are documented in
 - The same config should probably also hold extra `-w`/`-r`/hide entries and
   default flags, not only system mounts. **Open.**
 - Layering to decide (proposal): built-in defaults < host config < project
-  config (item 4) < CLI flags. (Item 2's design puts the harness layer between
-  built-in and user.)
+  config (item 4) < CLI flags. (Item 2's layers: built-in < sandbox < project <
+  user.)
 
 ---
 
