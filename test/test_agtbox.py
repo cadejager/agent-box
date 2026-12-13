@@ -308,21 +308,20 @@ class PodmanArgv(LauncherTest):
 
 
 class Tools(LauncherTest):
-    def set_opencode_db(self, value):
-        """Write `opencode_db` into the host config (~/.agent-box/config.json)."""
-        ab = self.home / ".agent-box"
-        ab.mkdir(mode=0o700, exist_ok=True)
-        (ab / "config.json").write_text(json.dumps({"opencode_db": value}))
+    def set_fstype(self, fstype):
+        """A `stat` stub reporting `fstype` for every filesystem (GNU `stat -f`)."""
+        (self.stub / "stat").write_text(f"#!/bin/sh\nprintf '{fstype}\\n'\n")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
     def test_opencode_storage_in_both_sandboxes(self):
         from agtbox.harnesses.opencode import project_id
         data = self.root / ".local/share/opencode"
         projects = data / "projects"
         pid = project_id(str(self.app))
-        for mode in ("shared", "per-project"):
-            self.set_opencode_db(mode)
+        for fstype in ("ext2/ext3", "nfs"):
+            self.set_fstype(fstype)
             for engine in ("bwrap", "podman"):
-                with self.subTest(engine=engine, mode=mode):
+                with self.subTest(engine=engine, fstype=fstype):
                     rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "opencode")
                     self.assertEqual(rc, 0, err)
                     self.assertTrue(data.is_dir())
@@ -330,7 +329,7 @@ class Tools(LauncherTest):
                     self.assertFalse([a for a in argv if ".local/share/opencode" in a])
                     self.assertArg(argv, "--chdir" if engine == "bwrap" else "-w")
                     self.assertArg(argv, "--standalone")
-                    per_project = mode == "per-project"
+                    per_project = fstype == "nfs"
                     self.assertEqual(any(f"projects/{pid}.db" in arg for arg in argv), per_project)
                     self.assertEqual(any("OPENCODE_DB" in arg for arg in argv), per_project)
                     self.assertEqual("OpenCode launch lock:" in err, per_project)
@@ -341,30 +340,10 @@ class Tools(LauncherTest):
                     else:
                         self.assertFalse(projects.exists())
 
-    def test_opencode_project_config_overrides_host(self):
-        from agtbox.config import project_path
-        self.set_opencode_db("shared")
-        project = Path(project_path(os.path.realpath(self.app), str(self.home / ".agent-box")))
-        project.parent.mkdir(mode=0o700, exist_ok=True)
-        project.write_text(json.dumps({"opencode_db": "per-project"}))
-        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "opencode")
-        self.assertEqual(rc, 0, err)
-        self.assertTrue(any("OPENCODE_DB" in arg for arg in argv))
-        self.assertIn("OpenCode launch lock:", err)
-
     @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
-    def test_opencode_unset_on_nfs_refuses_to_launch(self):
-        (self.stub / "stat").write_text("#!/bin/sh\nprintf 'nfs\\n'\n")
-        for engine in ("bwrap", "podman"):
-            with self.subTest(engine=engine):
-                rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "opencode")
-                self.assertEqual(rc, 1, err)
-                self.assertIn('"opencode_db": "per-project"', err)
-                self.assertNoArg(argv, self.sbin("opencode"))
-
     def test_opencode_lock_blocks_the_same_project_before_setup(self):
         from agtbox.harnesses.opencode import project_id
-        self.set_opencode_db("per-project")
+        self.set_fstype("nfs")
         lock = (self.root / ".local/share/opencode/projects"
                 / f"{project_id(str(self.app))}.lock")
         lock.parent.mkdir(parents=True, exist_ok=True)

@@ -104,11 +104,11 @@ class Layouts(unittest.TestCase):
         self.project = self.home / "project"
         self.project.mkdir()
 
-    def context(self, path=None, mode="per-project"):
+    def context(self, path=None):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
                           env=core.resolve_env(harness.env_forward, harness.env_literal),
-                          app_dir=str(path or self.project), opencode_db=mode)
+                          app_dir=str(path or self.project))
 
     def files(self, path=None):
         pid = project_id(str(path or self.project))
@@ -138,12 +138,13 @@ class Layouts(unittest.TestCase):
         return code, "".join(c.args[0] for c in err.write.call_args_list), detect
 
     def launch(self, sandbox, ctx=None):
-        code, err, _ = self.run_harness(sandbox, ctx or self.context())
+        """Run on a network filesystem: the per-project database and lock."""
+        code, err, _ = self.run_harness(sandbox, ctx or self.context(), "nfs")
         return code, err
 
     def test_data_dir_is_plain_files_in_the_home(self):
         self.assertFalse(hasattr(Opencode(), "binds"))
-        _, _, detect = self.run_harness(mock.Mock(), self.context(mode=""))
+        _, _, detect = self.run_harness(mock.Mock(), self.context())
         detect.assert_called_once_with(self.data)
 
     def test_fresh_home_data_dir_is_created_before_detection(self):
@@ -151,13 +152,13 @@ class Layouts(unittest.TestCase):
         seen = []
         with mock.patch("agtbox.harnesses.opencode.filesystem_type",
                         side_effect=lambda path: seen.append(path.is_dir()) or "ext4"):
-            Opencode().run(mock.Mock(), self.context(mode=""))
+            Opencode().run(mock.Mock(), self.context())
         self.assertEqual(seen, [True])
 
-    def test_unset_local_or_unknown_execs_shared(self):
+    def test_local_or_unknown_filesystem_execs_shared(self):
         for fstype in ("ext2/ext3", "xfs", "tmpfs", None):
             with self.subTest(fstype=fstype):
-                ctx, sandbox = self.context(mode=""), mock.Mock()
+                ctx, sandbox = self.context(), mock.Mock()
                 code, err, _ = self.run_harness(sandbox, ctx, fstype)
                 self.assertIsNone(code)
                 self.assertEqual(sandbox.method_calls,
@@ -166,31 +167,24 @@ class Layouts(unittest.TestCase):
                 self.assertFalse(self.projects.exists())
                 self.assertEqual(err, "")
 
-    def test_unset_on_network_refuses_before_any_sandbox_command(self):
+    def test_network_filesystem_uses_a_per_project_database(self):
+        pid, _, lock = self.files()
         for fstype in sorted(NETWORK_FSTYPES):
             with self.subTest(fstype=fstype):
-                sandbox = mock.Mock()
-                code, _, _ = self.run_harness(sandbox, self.context(mode=""), fstype)
-                for text in (str(self.data), f"({fstype})", '"opencode_db": "per-project"',
-                             '"opencode_db": "shared"', "~/.agent-box/config.json"):
-                    self.assertIn(text, code)
-                self.assertEqual(sandbox.method_calls, [])
-                self.assertFalse(self.projects.exists())
+                ctx, sandbox = self.context(), self.sandbox()
+                code, _, detect = self.run_harness(sandbox, ctx, fstype)
+                self.assertEqual(code, 0)
+                detect.assert_called_once_with(self.data)
+                self.assertEqual(dict(ctx.env)["OPENCODE_DB"], f"projects/{pid}.db")
+                self.assertEqual([c[0] for c in sandbox.method_calls], ["run_setup", "wait"])
+                self.assertFalse(lock.exists())
 
     def test_network_fstypes(self):
         self.assertEqual(NETWORK_FSTYPES, frozenset(
             {"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph",
              "fhgfs", "panfs", "afs"}))
 
-    def test_shared_skips_detection(self):
-        ctx, sandbox = self.context(mode="shared"), mock.Mock()
-        code, _, detect = self.run_harness(sandbox, ctx, "nfs")
-        self.assertIsNone(code)
-        detect.assert_not_called()
-        self.assertEqual(sandbox.method_calls, [mock.call.run_setup(ctx), mock.call.run(ctx)])
-        self.assertNotIn("OPENCODE_DB", dict(ctx.env))
-
-    def test_per_project_skips_detection_and_uses_lock(self):
+    def test_per_project_holds_the_lock_while_opencode_runs(self):
         pid, db, lock = self.files()
         ctx, sandbox = self.context(), mock.Mock()
 
@@ -202,9 +196,8 @@ class Layouts(unittest.TestCase):
             return 7
 
         sandbox.wait.side_effect = while_locked
-        code, err, detect = self.run_harness(sandbox, ctx, "nfs")
+        code, err = self.launch(sandbox, ctx)
         self.assertEqual(code, 7)
-        detect.assert_not_called()
         self.assertEqual(dict(ctx.env)["OPENCODE_DB"], f"projects/{pid}.db")
         self.assertEqual((self.projects / f"{pid}.path").read_text(), f"{self.project}\n")
         self.assertFalse(lock.exists())
@@ -218,6 +211,7 @@ class Layouts(unittest.TestCase):
         _, db, lock = self.files()
         for stage in ("run_setup", "wait"):
             with self.subTest(stage=stage), \
+                 mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="nfs"), \
                  mock.patch("agtbox.harnesses.opencode.sys.stderr"):
                 ctx, sandbox = self.context(), mock.Mock()
                 getattr(sandbox, stage).side_effect = OSError("cannot launch")
@@ -328,10 +322,10 @@ class Layouts(unittest.TestCase):
 
     def test_run_writes_starter_in_every_layout(self):
         config = Path(self.box.root) / ".config/opencode/opencode.json"
-        for mode in ("", "shared", "per-project"):
-            with self.subTest(mode=mode):
+        for fstype in ("ext4", "nfs"):
+            with self.subTest(fstype=fstype):
                 config.unlink(missing_ok=True)
-                self.run_harness(self.sandbox(), self.context(mode=mode))
+                self.run_harness(self.sandbox(), self.context(), fstype)
                 self.assertEqual(config.read_text(), STARTER_CONFIG)
 
 

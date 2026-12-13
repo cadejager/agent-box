@@ -6,6 +6,19 @@ Scope: `agtbox/harnesses/opencode.py`, `agtbox/config.py`, `agtbox/locking.py`,
 Replaces the network-filesystem design in
 `2026-11-24-opencode-per-project-db-design.md`.
 
+## Revision (2026-12-13, after the first implementation)
+
+The `opencode_db` config key was dropped. The layout is now picked by the same
+detection the network check used: a network filesystem gives per-project
+databases, anything else (including an unknown type) the shared database. There is
+no override and no notice. The bundled skill explains per-project browser logins
+and how to move API keys into `opencode.json`, so the agent can answer "why do I
+keep logging in?". Accepted costs: no way to force a shared database on a network
+filesystem; a failed detection falls back to shared (as before); a home used both
+locally and over the network keeps two separate sets of history. The sections
+below describe the original design; where they mention `opencode_db` or the
+refusal message, this revision wins.
+
 ## Why
 
 The current OpenCode database handling works, but it is too complicated to audit.

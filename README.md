@@ -113,25 +113,18 @@ them with `{file:…}`, or put them inline. Like every login in the home, they a
 readable by any agent that uses this home.
 
 **Browser logins** (`opencode auth login`, e.g. Anthropic or GitHub Copilot) are
-stored in OpenCode's database, so where they work depends on the database layout,
-set with `opencode_db` in `~/.agent-box/config.json` (or a project config file):
+stored in OpenCode's database, so where they work depends on where the home is.
+Agent Box picks the database layout itself:
 
-- **unset (default)** — one shared `opencode.db` for every project, and launches
-  run concurrently; log in once and every project has it. On Linux, if the data
-  directory is on a network filesystem (NFS, Lustre, GPFS, CIFS/SMB, Ceph, BeeGFS, Panasas, AFS),
-  the launch is refused with a message saying which setting to choose: launches
-  on other nodes could corrupt a shared database there.
-- **`"shared"`** — the shared database, without that check.
-- **`"per-project"`** — one database and lock per project, so different projects
-  run at the same time from any node. Browser logins are then per project: log
-  in once in each project (API keys in `opencode.json` still work everywhere).
-
-In the host file that's one key (the rest stays as it is; see
-[Config files](#config-files)):
-
-```json
-"opencode_db": "per-project"
-```
+- **Local filesystem (or one it can't identify)** — one shared `opencode.db` for
+  every project, and launches run concurrently; log in once and every project has it.
+- **Network filesystem** (on Linux: NFS, Lustre, GPFS, CIFS/SMB, Ceph, BeeGFS,
+  Panasas, AFS) — one database and lock per project, because launches on other
+  nodes could corrupt a shared SQLite database there. Different projects run at
+  the same time from any node. Browser logins are then per project: log in once
+  in each project. API keys in `opencode.json` still work everywhere, so on a
+  network filesystem prefer API keys there. The bundled skill tells OpenCode
+  this, so it can explain it if you ask why it keeps asking you to log in.
 
 The per-project files, in the home:
 
@@ -144,8 +137,9 @@ The per-project files, in the home:
 `<name>` is the project directory's name and `<hash>` comes from its real path on
 the launching node. Moving or renaming a project starts a fresh database (the old
 one stays); a project reached through different mount paths on different nodes
-gets different databases. The shared `opencode.db` is left untouched; its history
-is readable again with `"shared"`.
+gets different databases. The shared `opencode.db` and the per-project databases
+are separate files: a home used both from a local disk and over the network keeps
+both sets of history, each used where it applies.
 
 A second launch of the **same project** is refused with the owner's host,
 launcher PID, start time, project, and an exact `rm -- …/<name>-<hash>.lock`
@@ -240,7 +234,6 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
 ```json
 {
   "home": "",
-  "opencode_db": "",
   "block": [],
   "mounts": {
     "rw": [],
@@ -251,7 +244,6 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
 ```
 
 - `home` — the Agent Box home (`""` = not set). The highest layer that sets it wins; `-H` beats every file.
-- `opencode_db` — OpenCode's database layout: `""` (not set: shared, refused on a network filesystem), `"shared"` or `"per-project"` (see above). The highest layer that sets it wins.
 - `mounts.rw`, `mounts.ro`, `mounts.hide` — like `-w`, `-r`, `-x`; the lists add up across layers.
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Paths must be absolute or start with `~/` (or be `~`). Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file.
@@ -261,7 +253,6 @@ A host file for an HPC system might be:
 ```json
 {
   "home": "",
-  "opencode_db": "per-project",
   "block": [],
   "mounts": {
     "rw": ["~/scratch"],

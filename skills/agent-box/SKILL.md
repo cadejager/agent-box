@@ -46,6 +46,11 @@ Network is available. Proxy settings are forwarded only if the user's host had t
 - If a token is invalid or expired you can't fix it. Ask the user to run `gh auth login` / `glab auth login` in an Agent Box shell (`agtbox.py bash`).
 - Prefer `gh` / `glab` (`gh pr create`, `gh api`, `glab mr create`, `glab api`) over scraping web pages.
 
+## OpenCode: logins per project
+When the Agent Box home is on a network filesystem (NFS, Lustre, GPFS, …), each project gets its own OpenCode database, because several nodes writing one SQLite file can corrupt it. Browser logins are stored in that database, so the user has to log in again in each new project. API keys in `~/.config/opencode/opencode.json` work in every project.
+
+If the user asks why OpenCode keeps asking them to log in, explain this, and offer to move API-key providers into `opencode.json`. Put each key in its own `chmod 600` file and point to it with `"apiKey": "{file:~/.config/opencode/NAME.key}"`; don't write the key into `opencode.json` itself. Browser-only logins (e.g. a subscription account) can't be shared this way and stay per project.
+
 ## Gotchas
 - "could not resolve host" or TLS errors usually mean the network or proxy blocks that host — report the host rather than retrying repeatedly.
 - Behind a TLS-intercepting proxy `curl`/git may work while tools with their own CA bundles fail: uv → `UV_SYSTEM_CERTS=1` (older uv: `UV_NATIVE_TLS=1`); node/npm → `NODE_OPTIONS=--use-openssl-ca`.

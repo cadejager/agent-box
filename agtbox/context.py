@@ -15,4 +15,3 @@ class RunContext:
     mounts: list = field(default_factory=list)          # planned Mounts for a run, sorted
     install_mounts: list = field(default_factory=list)  # built-in + sandbox layers only
     extra_args: list = field(default_factory=list)
-    opencode_db: str = ""          # config.resolve_opencode_db: "", "shared", "per-project"

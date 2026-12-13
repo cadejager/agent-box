@@ -101,22 +101,6 @@ def lock_held_exit(err):
         f"  rm -- {shlex.quote(str(err.path))}")
 
 
-def check_not_network(data):
-    """With `opencode_db` unset, refuse a shared database on a network
-    filesystem. Unknown type (detection failed, not Linux) -> no check."""
-    fstype = filesystem_type(data)
-    if fstype in NETWORK_FSTYPES:
-        raise SystemExit(
-            f"Agent Box: the OpenCode data directory {data} is on a network "
-            f"filesystem ({fstype}).\n"
-            "A shared OpenCode database there can be corrupted by launches on "
-            "other nodes.\n"
-            "Set one of these in ~/.agent-box/config.json:\n"
-            '  "opencode_db": "per-project"   (one database per project; recommended)\n'
-            '  "opencode_db": "shared"        (one database; only if you never run '
-            "two nodes at once)")
-
-
 class Opencode(Harness):
     name = "opencode"
     packages = ("@opencode/cli",)
@@ -131,10 +115,11 @@ class Opencode(Harness):
         # Inspect the data dir, not the project: that is where the database lives.
         # Create it first: detection on a missing path would fail (a fresh home).
         # The home is agent-writable: never follow a planted symlink out of it.
+        # On a network filesystem another node can open the same SQLite file at
+        # once, so each project gets its own database; anywhere else (including an
+        # unknown type: detection failed, not Linux) the one shared database.
         data = Path(ensure_home_dir(ctx.home.root, DATA_DIR))
-        if ctx.opencode_db == "":
-            check_not_network(data)
-        if ctx.opencode_db != "per-project":
+        if filesystem_type(data) not in NETWORK_FSTYPES:
             return super().run(sandbox, ctx)
 
         # One database and one lock per project, side by side in the data dir.
