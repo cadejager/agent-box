@@ -32,8 +32,12 @@ current per harness.
   swap the arch dir. The `<arch>` component must be a real dir, not a symlink.
 - Arch = host `uname -m`, normalized (`arm64` → `aarch64`), as today.
 - Block checks and the macOS "home under `$HOME`" check use the base.
-- Derived per-home things follow `root` automatically: the `/tmp` dir and
-  OpenCode master credentials (both keyed on the home id), the install stamp.
+- `Home.id` is derived from the **base** (`home_<hash>` for the default), not the
+  arch dir: the `/tmp` dir is host-local, so it only ever sees one arch, and the
+  arch adds nothing there (user). OpenCode master credentials share that id, so
+  on a shared `~/.agent-box` they carry across arches — the simplest option; the
+  OpenCode config is to be cleaned up in a later PR (user). The install stamp
+  follows `root`.
 - `--print-mounts` shows the full `<base>/<arch>` source.
 - Removed: `core.PER_ARCH_PATHS`, `Harness.per_arch_paths` (claude, pi),
   `Home.host_path`'s translation and the arch binds in `mount_entries`/`prepare`,

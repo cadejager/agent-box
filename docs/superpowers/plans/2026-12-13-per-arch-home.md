@@ -18,7 +18,7 @@
 - No migration code and no notice.
 - Base and `<arch>` are each: created 0700, a real dir (not a symlink), owned by us, not group/world-writable — otherwise `SystemExit`.
 - Block checks and the macOS "home under `$HOME`" check keep using the base (`home_root` in `cli.main`).
-- `Home.id` stays `core.path_id(self.root, "_")` (now `<arch>_<12 hex>`, distinct per arch); `/tmp` dir, OpenCode master credentials and the install stamp follow `root` with no further change.
+- `Home.id` = `core.path_id(self.base, "_")` (`home_<12 hex>` for the default): the `/tmp` dir and OpenCode master credentials are keyed on the base, shared by every arch of that base. The install stamp follows `root`.
 - OpenCode network-filesystem per-project DB/locking is unchanged.
 - Commits authored as `caidejager`; end messages with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
@@ -27,7 +27,7 @@
 1. **Old-layout default home** — an existing `~/.agent-box/home` full of old files (`.local/bin_aarch64`, `.claude/`, …): launch must succeed, creating a fresh `aarch64/` beside them and ignoring the rest.
 2. **`<arch>` is a symlink or a file** inside the base — refuse with the symlink / not-a-directory error; never mount through it.
 3. **Base group/world-writable or foreign-owned** (e.g. `-H /shared/dir`) — refuse, even when `<arch>` itself is private.
-4. **Two arches on one base** — distinct `root`, `id`, `tmp_dir`; neither mounts the other.
+4. **Two arches on one base** — distinct `root`, same `id`/`tmp_dir`; neither mounts the other's home.
 5. **`--print-mounts`** shows `<base>/<arch>` as the `$HOME` source and no `_<arch>` entries.
 
 Each has a test in Task 1.
@@ -49,6 +49,7 @@ Each has a test in Task 1.
 - Produces:
   - `Home(base: str, arch: str = core.ARCH, sandbox_home: str = core.HOME)` — dataclass field `root` renamed to `base`.
   - `Home.root -> str` property: `f"{self.base}/{self.arch}"`.
+  - `Home.id -> str`: `core.path_id(self.base, "_")` (was the root).
   - `Home.mount_entries() -> list[Mount]`: exactly `[Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"), Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]`.
   - `Home.host_path(sandbox_path: str) -> str`: `<sandbox_home>/<rel>` → `f"{self.root}/{rel}"`; anything outside `sandbox_home` returned unchanged.
   - `Home.prepare(skills_dir: str = "") -> None`.
@@ -76,12 +77,13 @@ def test_host_path(self):
 def test_two_arches_one_base(self):                       # Review Focus 4
     x = Home(self.base, "x86_64", "/home/u")
     self.assertNotEqual(self.h.root, x.root)
-    self.assertNotEqual(self.h.id, x.id)
-    self.assertNotEqual(self.h.tmp_dir, x.tmp_dir)
+    self.assertEqual(self.h.id, x.id)                     # /tmp + OpenCode keyed on the base
+    self.assertEqual(self.h.tmp_dir, x.tmp_dir)
     self.assertNotIn(x.root, [m.src for m in self.h.mount_entries()])
 
 def test_id(self):
-    self.assertRegex(self.h.id, r"^aarch64_[0-9a-f]{12}$")
+    self.assertEqual(self.h.id, core.path_id(self.base, "_"))
+    self.assertRegex(self.h.id, r"^home_[0-9a-f]{12}$")
 ```
 
 `test_prepare_creates_layout`: after `self.h.prepare(".claude/skills")`, base and root are both mode 0700, `root/.ssh` is 0700, `root/.claude/skills/agent-box` is a dir, no `*_aarch64` entry exists anywhere under base; second `prepare()` is idempotent.
@@ -101,7 +103,7 @@ Expected: FAIL / ERROR (`unexpected keyword argument 'base'`).
 
 - [ ] **Step 3: Implement the new `Home` in `agtbox/home.py`**
 
-Field `base`, `root` property, `mount_entries()`, `host_path(sandbox_path)` per Interfaces. `prepare(skills_dir="")`: create `base` as today's root logic does (`makedirs` 0700, chmod if new), `check_private_dir(self.base, os.lstat(self.base))`, then `ensure_private_tree(self.base, [self.arch])` (creates `<arch>` 0700 and applies the same checks to it), then the existing `.ssh` / skill-dir / tmp-tree steps against `self.root`. Update docstrings (`mount_entries` no longer mentions per-arch siblings).
+Field `base`, `root` property, `id` from the base, `mount_entries()`, `host_path(sandbox_path)` per Interfaces. `prepare(skills_dir="")`: create `base` as today's root logic does (`makedirs` 0700, chmod if new), `check_private_dir(self.base, os.lstat(self.base))`, then `ensure_private_tree(self.base, [self.arch])` (creates `<arch>` 0700 and applies the same checks to it), then the existing `.ssh` / skill-dir / tmp-tree steps against `self.root`. Update docstrings (`mount_entries` no longer mentions per-arch siblings).
 
 - [ ] **Step 4: Run `test_home` to verify it passes**
 
@@ -119,7 +121,7 @@ Expected: all PASS.
 - [ ] **Step 6: Update the other tests**
 
 - `test_harnesses.py`: replace `test_per_arch_paths` with one asserting no harness class has a `per_arch_paths` attribute.
-- `test_agtbox.py` `LauncherTest.setUp`: `self.base = self.home / ".agent-box/home"`, `self.root = self.base / ARCH`; seed `self.bindir = self.root / ".local/bin"` and `self.stamp = self.root / ".local/lib/agent-box.stamp"`; chmod both base and root 0700; `home_tmp(self.root)` must build `Home` from the base: `Home(str(root.parent), root.name).tmp_dir` (or take the base). Every `f"{self.root}/{p}_{ARCH}"` assertion loop (bwrap/podman argv, mount order, install isolation, lines ~185, 219, 288, 308, 414–425, 848–854) is replaced by an assertion that no argv word contains `f"_{ARCH}"`. Any test that passes `-H <dir>` or writes a config `home` expects the mount source `<dir>/<ARCH>`.
+- `test_agtbox.py` `LauncherTest.setUp`: `self.base = self.home / ".agent-box/home"`, `self.root = self.base / ARCH`; seed `self.bindir = self.root / ".local/bin"` and `self.stamp = self.root / ".local/lib/agent-box.stamp"`; chmod both base and root 0700; `self.tmpdir = self.home_tmp(self.base)` (`Home(str(base)).tmp_dir`, unchanged helper). Every `f"{self.root}/{p}_{ARCH}"` assertion loop (bwrap/podman argv, mount order, install isolation, lines ~185, 219, 288, 308, 414–425, 848–854) is replaced by an assertion that no argv word contains `f"_{ARCH}"`. Any test that passes `-H <dir>` or writes a config `home` expects the mount source `<dir>/<ARCH>`.
 - Add to `test_agtbox.py` (Review Focus 5): `--print-mounts claude` output contains `f"{self.root}"` as the `$HOME` source and no `f"_{ARCH}"`.
 - `test_sandboxes.py`: `unit_home()` → `Home(base="/box", arch="aarch64", sandbox_home="/h")` and expected sources become `/box/aarch64`; `unit_ctx` builds `home.mount_entries()` with no paths; the `PER_ARCH_PATHS` loops (~474, 499, 545, 561) go, replaced by "no `_aarch64` in argv".
 - `test_opencode.py` (lines ~93, 217, 711): `Home(root=…)` → `Home(base=…)`; host paths that used `box.root` stay `box.root` (now `<base>/x86_64`).
@@ -149,11 +151,11 @@ git commit -m "feat(home): one home per CPU arch at <home>/<arch>; drop per-arch
 
 - [ ] **Step 1: README**
 
-Layout tree: `home/` → `home/<arch>/   the default home for this arch (mounted at $HOME)`; the `<home>/` block becomes `<home>/<arch>/`, drop all seven `_<arch> →` lines and "(shared across arches)". `<home-id>` note: now `<arch>_<hash>` of the arch dir's real path. Replace the **Per-arch paths** bullet with: the configured home (`-H`, config `home`, default `~/.agent-box/home`) is a base; each CPU arch (`x86_64`, `aarch64`; macOS `arm64` = `aarch64`) gets its own complete home in `<home>/<arch>`, so a filesystem shared by different-arch nodes keeps separate toolchains **and** separate logins/config/sessions — log in once per arch; base and arch dir must both be private. HPC bullet (~line 361): same point, log in once per arch. Migration section: add one line that an old-layout `~/.agent-box/home` is not migrated; its old files sit beside `<arch>/` and can be removed by hand. The `<home-id>` python one-liner uses `f"{core.DEFAULT_HOME}/{core.ARCH}"`. Built-in layer line (~211): "its per-arch dirs" removed.
+Layout tree: `home/` → `home/<arch>/   the default home for this arch (mounted at $HOME)`; the `<home>/` block becomes `<home>/<arch>/`, drop all seven `_<arch> →` lines and "(shared across arches)". `<home-id>` note unchanged (`home_<hash>` of the configured home's real path), plus: `/tmp` and OpenCode's saved logins are keyed on the configured home, so they are shared by all its arches. Replace the **Per-arch paths** bullet with: the configured home (`-H`, config `home`, default `~/.agent-box/home`) is a base; each CPU arch (`x86_64`, `aarch64`; macOS `arm64` = `aarch64`) gets its own complete home in `<home>/<arch>`, so a filesystem shared by different-arch nodes keeps separate toolchains **and** separate logins/config/sessions — log in once per arch; base and arch dir must both be private. HPC bullet (~line 361): same point, log in once per arch. Migration section: add one line that an old-layout `~/.agent-box/home` is not migrated; its old files sit beside `<arch>/` and can be removed by hand. The `<home-id>` python one-liner is unchanged. Built-in layer line (~211): "its per-arch dirs" removed.
 
 - [ ] **Step 2: CLAUDE.md**
 
-`-H` description: the base; real home `<base>/<arch>`. Replace the **Per-arch paths** bullet with the subdir model (root = `<base>/<arch>`, only root mounted, both levels private-checked, `Home.root` property, `id`/`/tmp`/OpenCode master/stamp follow root, blocks + macOS check use the base). Drop `per_arch_paths` from **Adding a harness** and the `<path>_<arch>` wording in the `STAMP`, opencode-storage ("arch-independent … per arch via the global `.cache`") and install paragraphs. Update the layer list (`BUILTIN` = home + `/tmp`).
+`-H` description: the base; real home `<base>/<arch>`. Replace the **Per-arch paths** bullet with the subdir model (root = `<base>/<arch>`, only root mounted, both levels private-checked, `Home.root` property, stamp follows root, `id` (so `/tmp` and the OpenCode master) from the base, blocks + macOS check use the base). Drop `per_arch_paths` from **Adding a harness** and the `<path>_<arch>` wording in the `STAMP`, opencode-storage ("arch-independent … per arch via the global `.cache`") and install paragraphs. Update the layer list (`BUILTIN` = home + `/tmp`).
 
 - [ ] **Step 3: Skill**
 
