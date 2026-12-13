@@ -96,28 +96,48 @@ of our own; Chris chose **JSON** over that.
 
 `<dir>_<hash>` = `core.path_id(realpath(app_dir), "_")` (sanitized basename +
 `_` + 12 hex of SHA-256 of the full path), the same scheme as the home id.
-Missing host or project files are fine; a missing or unreadable built-in file
-is a bug (exit 1). `~/.agent-box/` is never mounted, so neither the host nor
+A missing host or project file is created as a **skeleton** with every option
+empty, so it's easy to fill in (Chris); `--print-mounts` doesn't create them
+(no side effects). A file that isn't valid JSON → exit 1. A missing or
+unreadable built-in file is a bug (exit 1). `~/.agent-box/` is never mounted, so neither the host nor
 project files are visible to the sandbox — and `block` (below) refuses any
 attempt to mount them.
 
-Every file has the same shape. All keys are optional:
+Every file has the same shape, with mounts in their own section (Chris; a
+`network` section joins it later, TODO item 4). All keys are optional. The
+skeleton:
 
 ```json
 {
-  "home": "~/.agent-box/home",
-  "rw": ["~/data/shared"],
-  "ro": ["/uenv"],
-  "hide": ["~/src/client-x"],
-  "block": ["~/.ssh"]
+  "home": "",
+  "mounts": {
+    "rw": [],
+    "ro": [],
+    "hide": [],
+    "block": []
+  }
 }
 ```
 
-- `home`: the Agent Box home. Highest layer that sets it wins; `-H` beats all
+Filled in, e.g. a host file:
+
+```json
+{
+  "home": "",
+  "mounts": {
+    "rw": ["~/data/shared"],
+    "ro": ["/uenv", "/cpe"],
+    "hide": ["~/src/client-x"],
+    "block": []
+  }
+}
+```
+
+- `home`: the Agent Box home; `""` = not set. Highest layer that sets it wins; `-H` beats all
   files. The built-in file sets the default `~/.agent-box/home`.
-- `rw`, `ro`, `hide`: mounts, like `-w`, `-r`, `-x`. Lists add up across
+- `mounts.rw`, `mounts.ro`, `mounts.hide`: mounts, like `-w`, `-r`, `-x`. Lists add up across
   layers.
-- `block`: paths that may never be mounted. Lists add up; a layer can only
+- `mounts.block`: paths that may never be mounted. Lists add up; a layer can only
   add blocks, never remove one (Chris). Blocks are the one thing a higher
   layer can't override.
 - Paths must be absolute, or start with `~/` (or be `~`), which expands to
@@ -141,11 +161,18 @@ must add them to the host config.
 
 ### Layers
 
+**Two passes** (Chris). The home decides several built-in mounts (the home
+itself, the per-arch siblings, the per-home `/tmp` dir), and a host or project
+file can change it. So pass 1 walks the layers for `home` only (built-in <
+host < project < `-H`); pass 2 builds the mount list below with that final
+home. Otherwise a home changed by the host layer would leave the per-arch
+siblings pointing at the old one.
+
 Lowest to highest precedence:
 
 1. **built-in** — what Agent Box itself mounts: the per-home `/tmp` dir, the
-   home at `$HOME`, the per-arch siblings over it, the bundled skill, plus the
-   built-in `config.json`'s hides.
+   home at `$HOME`, the per-arch siblings over it, plus the built-in
+   `config.json`'s hides.
 2. **sandbox** — the sandbox plugin's system mounts (bwrap: the list above;
    podman: none, its rootfs is the image).
 3. **host** — `~/.agent-box/config.json`.
@@ -155,6 +182,8 @@ Lowest to highest precedence:
    own full path overrides the rw project mount instead of being a same-layer
    conflict.
 6. **user** — `-w`, `-r`, `-x` on the command line.
+7. **skill** — the bundled skill, on top of everything (Chris), so it always
+   makes it in, even under a user mount at or above its path.
 
 ### Block (Chris)
 
