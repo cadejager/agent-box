@@ -36,7 +36,8 @@ mount table this shrinks.
   filesystem (HPC: x86_64 and aarch64 nodes mounting one `$HOME`).
 - Goal: fewer mounts; no file binds.
 - Goal: the harness plugin architecture holds — the core code never names a
-  specific harness; a harness declares what it needs.
+  specific harness; a harness declares what it needs (`per_arch_paths`,
+  `skills_dir`).
 - Non-goal: migration code. Chris migrates his own data by hand (no other
   users); the doc gives the path mapping.
 - Non-goal: protecting harnesses' config from each other. All harnesses can
@@ -196,7 +197,7 @@ podman sees the image's). Only on first creation; a missing or empty
 | opencode/pi per-arch cache binds | covered by the global `.cache` per-arch path; pi's npm/git/bin/tmp via `per_arch_paths` |
 | toolchain bind `~/.local/share/agent-box/<arch>` | native paths inside the home via per-arch paths |
 | cache bind `~/.cache/agent-box` | `.cache_<arch>` inside the home |
-| `core.skill_bind()` (ro, inside the running harness's skills dir) | unchanged (see Bundled skill) |
+| `core.skill_bind()` in each harness's `binds` | `Harness.skills_dir`; the launcher mounts the skill for the launched harness (see Bundled skill) |
 | bwrap `--tmpfs /tmp` | the per-home `/tmp` dir |
 | bwrap passwd/group in `~/.local/state/agent-box` | `~/.agent-box/passwd`, `group` |
 | OpenCode master credentials `~/.local/share/agent-box/opencode/` | `~/.agent-box/opencode/<home-id>/` |
@@ -236,13 +237,20 @@ reads. Points for the builder:
 
 ### Bundled skill
 
-Unchanged: each harness mounts the skill read-only into its own skills dir
-only (`core.skill_bind`). In the shared home this leaves an empty `agent-box`
-folder in the other harnesses' skills dirs. Tested 2026-12-12 with OpenCode
-v2.5.1, which also reads `~/.claude/skills`: it silently ignores an empty skill
-folder, and with `SKILL.md` in both dirs it lists `agent-box` once. Claude
-Code not tested (not installed here); a folder without `SKILL.md` isn't a
-skill, so it's expected to be ignored — check during implementation.
+Mounted only for the launched harness (Chris). A new `Harness.skills_dir = ""`
+class attribute (home-relative; claude `.claude/skills`, codex/opencode/pi
+`.agents/skills`, bash none). If set, the launcher mounts the skill read-only
+at `<home>/<skills_dir>/agent-box`; harness files no longer build the mount and
+`core.skill_bind()` goes away. After this PR no harness needs `binds`; it
+stays on the base class (empty default) as an escape hatch for future harness
+plugins — *my call*.
+
+In the shared home this leaves an empty `agent-box` folder in other harnesses'
+skills dirs. Tested 2026-12-12 with OpenCode v2.5.1, which also reads
+`~/.claude/skills`: it silently ignores an empty skill folder, and with
+`SKILL.md` in both dirs it lists `agent-box` once. Claude Code not tested
+(not installed here); a folder without `SKILL.md` isn't a skill, so it's
+expected to be ignored — check during implementation.
 
 ### Empty mountpoint folders in the home (Chris, 2026-12-12)
 
@@ -314,6 +322,8 @@ item 2's design gets re-checked against this layout).
   `$TMPDIR/agent-box/<folder>_<shorthash>` on macOS.
 - Empty mountpoint folders left in the home are accepted; the skill explains
   them.
+- The bundled skill is mounted only for the launched harness, at its
+  `skills_dir`.
 - Skeleton from `/etc/skel` (host under bwrap, image under podman).
 - omos deprecated and removed.
 - No migration code.
@@ -326,6 +336,7 @@ item 2's design gets re-checked against this layout).
 - Home and `.ssh` created 0700; `/tmp` path ownership/permission checks.
 - `--home` outside `$HOME` refused on macOS podman.
 - node installed into `~/.local` with stale-file cleanup on upgrade.
+- `binds` kept on the base class, unused, as an escape hatch.
 - Minimal `$HOME`/ancestor and `~/.agent-box` host-only checks in this PR.
 
 ## Open questions
