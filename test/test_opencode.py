@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.harnesses.opencode import (NETWORK_FSTYPES, Opencode, lock_held_exit,
-                                       project_id)
+from agtbox.harnesses.opencode import (NETWORK_FSTYPES, STARTER_CONFIG, Opencode,
+                                       lock_held_exit, project_id, write_starter_config)
 from agtbox.context import RunContext
 from agtbox.home import Home
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
@@ -308,6 +308,69 @@ class Layouts(unittest.TestCase):
         with launch_lock(lock, str(self.project)):
             code, _ = self.launch(self.sandbox(), self.context(link))
         self.assertIn("already locked", code)
+
+
+
+    def test_run_writes_starter_in_every_layout(self):
+        config = Path(self.box.root) / ".config/opencode/opencode.json"
+        for mode in ("", "shared", "per-project"):
+            with self.subTest(mode=mode):
+                config.unlink(missing_ok=True)
+                self.run_harness(self.sandbox(), self.context(mode=mode))
+                self.assertEqual(config.read_text(), STARTER_CONFIG)
+
+
+class StarterConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve() / "home"
+        self.root.mkdir(mode=0o700)
+        self.config = self.root / ".config/opencode/opencode.json"
+
+    def outside(self):
+        out = Path(self.tmp.name).resolve() / "outside"
+        out.mkdir()
+        (out / "marker").write_text("keep\n")
+        return out
+
+    def test_written_once_0600_and_valid_after_stripping_comments(self):
+        write_starter_config(str(self.root))
+        self.assertEqual(self.config.read_text(), STARTER_CONFIG)
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        plain = "\n".join(line for line in STARTER_CONFIG.splitlines()
+                          if not line.lstrip().startswith("//"))
+        self.assertEqual(json.loads(plain),
+                         {"$schema": "https://opencode.ai/config.json", "provider": {}})
+        self.assertIn('"apiKey": "{file:~/.config/opencode/litellm.key}"', STARTER_CONFIG)
+
+    def test_existing_file_is_never_touched(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("x")
+        self.config.chmod(0o644)
+        write_starter_config(str(self.root))
+        self.assertEqual(self.config.read_text(), "x")
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
+
+    def test_planted_symlink_file_is_not_followed(self):
+        out = self.outside()
+        self.config.parent.mkdir(parents=True)
+        for target in (out / "marker", out / "missing"):
+            with self.subTest(target=target.name):
+                self.config.unlink(missing_ok=True)
+                self.config.symlink_to(target)
+                write_starter_config(str(self.root))
+                self.assertTrue(self.config.is_symlink())
+                self.assertEqual(sorted(os.listdir(out)), ["marker"])
+                self.assertEqual((out / "marker").read_text(), "keep\n")
+
+    def test_symlinked_config_dir_is_refused(self):
+        out = self.outside()
+        (self.root / ".config").mkdir()
+        self.config.parent.symlink_to(out)
+        with self.assertRaises(SystemExit):
+            write_starter_config(str(self.root))
+        self.assertEqual(sorted(os.listdir(out)), ["marker"])
 
 
 class LaunchLock(unittest.TestCase):

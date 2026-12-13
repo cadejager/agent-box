@@ -14,11 +14,49 @@ NETWORK_FSTYPES = frozenset({
     "nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph",
 })
 DATA_DIR = ".local/share/opencode"  # home-relative
+CONFIG_DIR = ".config/opencode"     # home-relative
+# Written once when missing, never updated. OpenCode accepts comments here; the
+# example stays commented out (a live placeholder would list a fake model).
+STARTER_CONFIG = """\
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Written once by Agent Box; edit freely, it is never overwritten.
+  // To add an OpenAI-compatible server (e.g. LiteLLM), uncomment the example and
+  // fill it in. Keep each key in a 0600 file and point to it with {file:...}.
+  "provider": {
+    // "litellm": {
+    //   "npm": "@ai-sdk/openai-compatible",
+    //   "name": "LiteLLM",
+    //   "options": {
+    //     "baseURL": "https://litellm.example.com/v1",
+    //     "apiKey": "{file:~/.config/opencode/litellm.key}"
+    //   },
+    //   "models": {
+    //     "model-name": { "name": "Model name" }
+    //   }
+    // }
+  }
+}
+"""
 
 
 def project_id(app_dir):
     """`<basename>-<12 hex of sha256(realpath)>`: readable, unique per path."""
     return core.path_id(app_dir, "-")
+
+
+def write_starter_config(home_root):
+    """Create the home's opencode.json from STARTER_CONFIG unless the name exists.
+    The dir is walked without following symlinks; O_EXCL|O_NOFOLLOW never opens
+    an existing file or a planted symlink."""
+    directory = ensure_home_dir(home_root, CONFIG_DIR)
+    try:
+        fd = os.open(os.path.join(directory, "opencode.json"),
+                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w") as out:
+        out.write(STARTER_CONFIG)
 
 
 def replace_file(directory, name, text):
@@ -83,6 +121,7 @@ class Opencode(Harness):
     skills_dir = ".agents/skills"
 
     def run(self, sandbox, ctx):
+        write_starter_config(ctx.home.root)
         # Inspect the data dir, not the project: that is where the database lives.
         # Create it first: detection on a missing path would fail (a fresh home).
         # The home is agent-writable: never follow a planted symlink out of it.
