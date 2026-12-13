@@ -1,4 +1,5 @@
 import io
+import re
 import os
 import shutil
 import tempfile
@@ -7,7 +8,8 @@ from pathlib import Path
 
 from agtbox.config import ConfigFile
 from agtbox.mounts import (BUILTIN, HOST, PROJECT, PROJECT_DIR, SANDBOX, SKILL, USER, Block,
-                           Mount, Plan, blocks_from, check_blocks, is_within, plan)
+                           Mount, Plan, blocks_from, check_blocks, is_within, plan,
+                           print_tree)
 
 
 def M(dst, kind, src=None, **kw):
@@ -211,6 +213,30 @@ class Planner(unittest.TestCase):
         p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
                        M("/sbx/home/p", "rw", src=f"{T}/src/proj", layer=PROJECT_DIR)])
         self.assertEqual(p.create, [f"{self.OWN}/p"])
+
+
+class Tree(unittest.TestCase):
+    def test_tree_indents_under_ancestor_entries(self):
+        p = Plan(mounts=[
+            Mount("/h", "rw", "/h/.agent-box/home", BUILTIN, "built-in"),
+            Mount("/h/src", "ro", "/h/src", USER, "-r"),
+            Mount("/h/src/x/y", "ro", "/h/.agent-box/hidden-dir", USER, "-x", hidden=True),
+            Mount("/proc", "proc", None, SANDBOX, "bwrap"),
+            Mount("/usr", "ro", "/usr", SANDBOX, "bwrap"),
+        ], create=["/h/.agent-box/home/src"], warnings=[])
+        out = io.StringIO()
+        print_tree(p, "/h", out)
+        rows = [re.split(r"\s{2,}", line.strip()) for line in out.getvalue().splitlines()]
+        lines = out.getvalue().splitlines()
+        self.assertEqual(rows[0], ["/h", "rw", "~/.agent-box/home", "built-in"])
+        self.assertTrue(lines[1].startswith("  src "))
+        self.assertEqual([c.strip() for c in rows[1]], ["src", "ro", "user"])
+        self.assertTrue(lines[2].startswith("    x/y "))
+        self.assertIn("hide (dir)", lines[2])
+        self.assertNotIn("hidden-dir", lines[2])
+        self.assertEqual([c.strip() for c in rows[3]], ["/proc", "proc", "sandbox"])
+        self.assertEqual([c.strip() for c in rows[4]], ["/usr", "ro", "sandbox"])
+        self.assertEqual(lines[-1].split(), ["create:", "~/.agent-box/home/src"])
 
 
 if __name__ == "__main__":

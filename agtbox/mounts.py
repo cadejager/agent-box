@@ -217,3 +217,30 @@ def plan(entries, own_roots, hidden_dir, hidden_file):
     entries = _missing_sources(entries, own_roots, create, warnings)
     _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sorted(entries, key=_sort_key), create=create, warnings=warnings)
+
+
+def _tilde(path, home_dir):
+    if path == home_dir or is_within(path, home_dir):
+        return "~" + path[len(home_dir.rstrip("/")):]
+    return path
+
+
+def print_tree(p, home_dir, out):
+    """One line per mount, indented under its nearest ancestor entry."""
+    rows, stack = [], []
+    for m in p.mounts:
+        while stack and not is_within(m.dst, stack[-1].dst):
+            stack.pop()
+        name = os.path.relpath(m.dst, stack[-1].dst) if stack else m.dst
+        if m.hidden:
+            kind, src = f"hide ({'dir' if m.src.endswith('-dir') else 'file'})", ""
+        else:
+            kind = m.kind
+            src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
+        rows.append(("  " * len(stack) + name, kind, src, LAYER_NAMES[m.layer]))
+        stack.append(m)
+    widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
+    for r in rows:
+        print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
+    for c in p.create:
+        print(f"create: {_tilde(c, home_dir)}", file=out)
