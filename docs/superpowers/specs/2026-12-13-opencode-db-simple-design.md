@@ -127,6 +127,18 @@ value replaces it).
 - macOS `/sbin/mount` parsing in `filesystem_type`.
 - `~/.agent-box/opencode/*` from the built-in `block` list in `config.json`.
 
+### Starter `opencode.json`
+
+On every OpenCode launch (either layout), if `~/.config/opencode/opencode.json` is
+missing in this arch's home, the launcher writes a starter (host side: the dir via
+`ensure_home_dir`, the file with `O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600; an existing
+file or name is never touched). Content: the `$schema` line and an empty
+`"provider"` object holding a commented-out OpenAI-compatible (LiteLLM) example with
+`baseURL` and `"apiKey": "{file:~/.config/opencode/litellm.key}"`. Verified on 2.5.1:
+comments (and a trailing comma) are accepted and the commented example adds no
+models; an *uncommented* placeholder would add a fake model that fails only when
+picked, so the example stays commented out.
+
 ### Docs
 
 - README: the `opencode_db` setting and the NFS refusal; an `opencode.json` example
@@ -134,7 +146,6 @@ value replaces it).
   logins are per project in per-project mode; one `opencode.json` per arch home.
 - CLAUDE.md: replace the "OpenCode storage and network-filesystem locking" section
   and the `SignalGuard`/`capture` text in the architecture overview.
-- Agent Box does not write an `opencode.json` skeleton (README example only).
 
 ## Calls made in this design (check these)
 
@@ -143,7 +154,8 @@ value replaces it).
   section.
 - The per-project lock stays (cross-node safety for one project); the master
   credentials lock goes.
-- No `opencode.json` skeleton is generated; the README carries the example.
+- The starter `opencode.json` is written only when missing, never updated; a later
+  change to the starter's text doesn't reach existing homes.
 
 ## Left to the builder
 
