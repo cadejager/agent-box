@@ -40,6 +40,14 @@ SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
                          "skills", SKILL_NAME)
 
 
+def ensure_agent_box():
+    """Create the host-only ~/.agent-box and make it 0700 even if it existed
+    (makedirs' mode is umask-dependent and leaves an existing dir alone)."""
+    os.makedirs(AGENT_BOX, mode=0o700, exist_ok=True)
+    os.chmod(AGENT_BOX, 0o700)
+    return AGENT_BOX
+
+
 def _is_ancestor_or_equal(path, target):
     """True when `path` equals `target` or is a parent of it, by path components."""
     a = os.path.normpath(path).split(os.sep)

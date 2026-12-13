@@ -70,6 +70,7 @@ def main(argv=None):
     core.check_mount_paths([app_dir, *volumes, *ro_volumes])
     home_root = os.path.realpath(ns.home)
     core.check_home_path(home_root, sandbox.name)
+    core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
     home = Home(home_root)
     paths = core.PER_ARCH_PATHS + tuple(harness.per_arch_paths)
     is_new = home.prepare(paths, harness.skills_dir)
@@ -84,8 +85,10 @@ def main(argv=None):
         sandbox.rebuild()
     sandbox.prepare(ctx)
     if is_new:
-        code, _ = sandbox.capture(ctx, SKEL_CMD)
-        os.chmod(home.root, 0o700)  # cp -a copied /etc/skel's own mode onto the root
+        try:
+            code, _ = sandbox.capture(ctx, SKEL_CMD)
+        finally:
+            os.chmod(home.root, 0o700)  # cp -a copied /etc/skel's own mode onto the root
         if code != 0:
             print("Agent Box: warning: couldn't copy /etc/skel into the new home.",
                   file=sys.stderr)

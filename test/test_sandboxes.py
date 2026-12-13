@@ -742,15 +742,12 @@ class IdentityFiles(unittest.TestCase):
         groups[extra_gid].gr_mem = ["someone"]
 
         file_data = {"/etc/passwd": "root:x:0:0::/root:/bin/bash\n", "/etc/group": "root:x:0:\n"}
-        written = {}
+        real_open = open
 
         def fake_open(path, mode="r", *args, **kwargs):
-            if "r" in mode:
-                return mock_open(read_data=file_data.get(path, ""))()
-            handle = mock_open()()
-            handle.write.side_effect = lambda data: written.__setitem__(
-                path, written.get(path, "") + data) or len(data)
-            return handle
+            if path in file_data:
+                return mock_open(read_data=file_data[path])()
+            return real_open(path, mode, *args, **kwargs)
 
         with mock.patch.object(agtbox.core, "HOME", str(home)), \
              mock.patch.object(agtbox.core, "AGENT_BOX", f"{home}/.agent-box"), \
@@ -762,14 +759,33 @@ class IdentityFiles(unittest.TestCase):
              mock.patch("builtins.open", side_effect=fake_open):
             bwrap.ensure_identity_files()
 
-        passwd_out = written[f"{home}/.agent-box/passwd"]
-        group_out = written[f"{home}/.agent-box/group"]
+        passwd_out = Path(f"{home}/.agent-box/passwd").read_text()
+        group_out = Path(f"{home}/.agent-box/group").read_text()
         self.assertIn("root:x:0:0::/root:/bin/bash", passwd_out)
         self.assertIn("dejager:x:26158:", passwd_out)
         self.assertEqual(passwd_out.count("dejager:x:26158:"), 1)
         self.assertIn("primary:x:", group_out)
         self.assertIn("extra:x:", group_out)
         self.assertEqual(os.stat(f"{home}/.agent-box").st_mode & 0o777, 0o700)
+
+    def test_files_are_replaced_not_rewritten_in_place(self):
+        """A concurrent launch's bind keeps a complete file: never truncate it."""
+        from agtbox.sandboxes import bwrap
+        home = self._home()
+        box = home / ".agent-box"
+        box.mkdir(mode=0o700)
+        olds = {}
+        for name in ("passwd", "group"):
+            (box / name).write_text("old:x:1:\n")
+            olds[name] = open(box / name)
+            self.addCleanup(olds[name].close)
+        with mock.patch.object(agtbox.core, "HOME", str(home)), \
+             mock.patch.object(agtbox.core, "AGENT_BOX", str(box)):
+            bwrap.ensure_identity_files()
+        for name, old in olds.items():
+            self.assertEqual(old.read(), "old:x:1:\n", name)
+            self.assertNotEqual((box / name).read_text(), "old:x:1:\n", name)
+        self.assertEqual(sorted(os.listdir(box)), ["group", "passwd"])
 
     def test_do_not_duplicate_existing_name_entries(self):
         from agtbox.sandboxes import bwrap
@@ -783,15 +799,12 @@ class IdentityFiles(unittest.TestCase):
             "/etc/passwd": "dejager:x:26158:26158::/users/dejager:/bin/bash\n",
             "/etc/group": "primary:x:26158:\n",
         }
-        written = {}
+        real_open = open
 
         def fake_open(path, mode="r", *args, **kwargs):
-            if "r" in mode:
-                return mock_open(read_data=file_data.get(path, ""))()
-            handle = mock_open()()
-            handle.write.side_effect = lambda data: written.__setitem__(
-                path, written.get(path, "") + data) or len(data)
-            return handle
+            if path in file_data:
+                return mock_open(read_data=file_data[path])()
+            return real_open(path, mode, *args, **kwargs)
 
         with mock.patch.object(agtbox.core, "HOME", str(home)), \
              mock.patch.object(agtbox.core, "AGENT_BOX", f"{home}/.agent-box"), \
@@ -803,8 +816,8 @@ class IdentityFiles(unittest.TestCase):
              mock.patch("builtins.open", side_effect=fake_open):
             bwrap.ensure_identity_files()
 
-        passwd_out = written[f"{home}/.agent-box/passwd"]
-        group_out = written[f"{home}/.agent-box/group"]
+        passwd_out = Path(f"{home}/.agent-box/passwd").read_text()
+        group_out = Path(f"{home}/.agent-box/group").read_text()
         self.assertEqual(passwd_out.count("dejager:x:26158:26158::/users/dejager:/bin/bash"), 1)
         self.assertEqual(group_out.count("primary:x:26158:"), 1)
 

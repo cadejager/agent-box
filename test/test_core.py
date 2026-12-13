@@ -132,6 +132,23 @@ class NormalizePaths(_HomeCase):
         self.assertEqual(ro, [])                             # ...and ro-that-is-also-rw dropped
 
 
+class EnsureAgentBox(unittest.TestCase):
+    def test_created_or_existing_dir_ends_up_0700(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        box = tmp / ".agent-box"
+        old = os.umask(0)
+        try:
+            with mock.patch.object(_canon_core, "AGENT_BOX", str(box)):
+                self.assertEqual(_canon_core.ensure_agent_box(), str(box))
+                self.assertEqual(box.stat().st_mode & 0o777, 0o700)
+                box.chmod(0o755)
+                _canon_core.ensure_agent_box()
+                self.assertEqual(box.stat().st_mode & 0o777, 0o700)
+        finally:
+            os.umask(old)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -11,7 +11,10 @@ SKEL_CMD = ["/bin/sh", "-c", 'if [ -d /etc/skel ]; then cp -a /etc/skel/. "$HOME
 
 
 def username():
-    return pwd.getpwuid(os.getuid()).pw_name
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:  # no passwd entry (e.g. an unmapped container uid)
+        return str(os.getuid())
 
 
 def check_private_dir(path, st):
@@ -135,4 +138,3 @@ class Home:
             ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
         ensure_private_tree(*self._tmp_split())
         return new
-

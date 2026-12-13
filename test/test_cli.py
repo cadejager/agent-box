@@ -1,7 +1,13 @@
 import io
+import os
+import shutil
+import stat
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 from agtbox import cli
+from agtbox.home import Home
 
 
 class Parser(unittest.TestCase):
@@ -26,6 +32,42 @@ class Parser(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
             p.parse_args(["-s", "nope", "claude"])
         self.assertEqual(cm.exception.code, 2)
+
+
+class SkeletonChmod(unittest.TestCase):
+    def test_root_is_rechmodded_even_if_the_capture_raises(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        box, app = tmp / "box", tmp / "app"
+        app.mkdir()
+        self.addCleanup(shutil.rmtree, Home(str(box)).tmp_dir, ignore_errors=True)
+
+        class Fake:
+            name, priority = "fake", 1
+
+            @classmethod
+            def is_available(cls):
+                return True
+
+            def prepare(self, ctx):
+                pass
+
+            def capture(self, ctx, cmd):
+                os.chmod(box, 0o755)  # cp -a copied /etc/skel's mode, then died
+                raise KeyboardInterrupt
+
+        agent_box = tmp / ".agent-box"
+        old = os.umask(0o002)
+        try:
+            with mock.patch.object(cli, "discover_sandboxes", return_value={"fake": Fake}), \
+                    mock.patch.object(cli.core, "AGENT_BOX", str(agent_box)), \
+                    self.assertRaises(KeyboardInterrupt):
+                cli.main(["-H", str(box), "-a", str(app), "bash"])
+        finally:
+            os.umask(old)
+        self.assertEqual(stat.S_IMODE(box.stat().st_mode), 0o700)
+        # Host-only, created private whichever sandbox runs (not just bwrap's).
+        self.assertEqual(stat.S_IMODE(agent_box.stat().st_mode), 0o700)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ def master_lock_path(home_id):
 def ensure_master_dir(home_id):
     """Create the master dir and make it private even if it already existed
     (mkdir honours umask and leaves an existing dir's mode alone)."""
+    core.ensure_agent_box()
     path = master_dir(home_id)
     path.mkdir(parents=True, exist_ok=True)
     path.chmod(0o700)

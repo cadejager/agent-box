@@ -65,6 +65,10 @@ class HomeCase(unittest.TestCase):
                 mock.patch.dict(os.environ, {"TMPDIR": "/var/folders/x/T/"}):
             self.assertEqual(h.tmp_dir, f"/var/folders/x/T/agent-box/{h.id}")
 
+    def test_username_without_passwd_entry_is_the_uid(self):
+        with mock.patch("agtbox.home.pwd.getpwuid", side_effect=KeyError("no entry")):
+            self.assertEqual(username(), str(os.getuid()))
+
     def test_darwin_without_tmpdir_falls_back_to_tmp(self):
         env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
         with mock.patch.object(sys, "platform", "darwin"), \

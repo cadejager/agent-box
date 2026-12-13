@@ -34,7 +34,7 @@ Network is available. Proxy settings are forwarded only if the user's host had t
 
 ## What persists
 - **Persists:** the project directory (and any extra dirs the user mounted), and your whole `$HOME` — it is a persistent Agent Box home shared by every project and harness that uses it: config and logins, global installs (`npm i -g`, `uv tool install`, `uv python install`, `pip install --user`) and download caches. The toolchain sits at its normal paths (`~/.local/bin`, `~/.cache`, …) but is stored **per CPU arch**, so a home shared with another machine type keeps a separate copy for each.
-- `/tmp` is a per-home dir that survives between runs, but the host may clear it; the user can't see files there or in `$HOME`. Put anything they should see in the project dir. Other system paths don't persist.
+- `/tmp` is a per-home dir that survives between runs, but the host may clear it; neither it nor `$HOME` is the user's workspace, and they won't look there for your output. Put anything they should see in the project dir. Other system paths don't persist.
 - An empty directory in your home may be a mountpoint for something not mounted this run, not deleted files — if you need its contents, ask the user to mount it with `-r`/`-w`.
 - Background processes (dev servers, watchers) die when the session ends.
 - If a `.venv` breaks (`bad interpreter`, `Exec format error`): run `uv sync` in a uv project, otherwise `uv venv --clear` and reinstall. (Typical cause: it was built on the host or another CPU arch.)

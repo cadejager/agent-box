@@ -104,7 +104,7 @@ launches off one database.
 
 **Logins carry over to new projects.** When a session ends, Agent Box copies its
 stored credentials into `~/.agent-box/opencode/<home-id>/credentials.json`
-(private to you, one per home, shared by every CPU architecture, invisible to agents). A
+(private to you, one per home, shared by every CPU architecture, never mounted into a sandbox). A
 project's *first* launch starts with those credentials. Log in once in any
 project and every new project after it is authenticated that uses the same home. Limits:
 
@@ -185,6 +185,14 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 | `~/.local/share/agent-box/opencode/credentials.json` | `~/.agent-box/opencode/<home-id>/credentials.json` |
 | `~/.config/agent-box/{git,gh,glab,ssh}/` | `.config/git/`, `.config/gh/`, `.config/glab-cli/`, `.ssh/` |
 | toolchain, caches | not migrated — reinstalled on first run |
+
+To find `<home-id>`, run this from the repo (swap `core.DEFAULT_HOME` for a quoted path to use another home):
+
+```bash
+python3 -c 'import sys; sys.path.insert(0, "."); from agtbox import core; print(core.path_id(core.DEFAULT_HOME, "_"))'
+```
+
+Or skip moving `credentials.json`: logging in to OpenCode again (on a network filesystem) recreates it.
 
 - **`omos` is gone.** That (deprecated) harness was removed; use a separate `--home` for a different opencode setup.
 

@@ -200,6 +200,14 @@ class SharedStorage(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.projects)),
                          sorted([f"{pid}.path", f"{pid}.db"]))
 
+    def test_master_dir_leaves_agent_box_private(self):
+        old = os.umask(0o002)
+        try:
+            store.ensure_master_dir(self.hid)
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(core.AGENT_BOX).st_mode & 0o777, 0o700)
+
     def test_master_is_outside_the_home(self):
         for path in (store.master_path(self.hid), store.master_lock_path(self.hid)):
             self.assertFalse(path.is_relative_to(self.box.root), path)

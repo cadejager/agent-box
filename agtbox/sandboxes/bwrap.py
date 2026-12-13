@@ -1,6 +1,7 @@
 import grp
 import os
 import subprocess
+import tempfile
 from agtbox import core
 from agtbox.sandboxes.base import Sandbox
 
@@ -10,8 +11,7 @@ def ensure_identity_files():
     which bwrap binds over /etc/passwd and /etc/group so the sandbox can resolve the
     invoking user/groups. Only appends the current user/groups when missing from the
     host files. bwrap-only -- podman resolves identity from the image/host mapping."""
-    os.makedirs(core.AGENT_BOX, mode=0o700, exist_ok=True)
-    os.chmod(core.AGENT_BOX, 0o700)  # host-only: private even if it already existed
+    core.ensure_agent_box()
 
     def sync_file(filename, host_path, current_lines):
         dst = f"{core.AGENT_BOX}/{filename}"
@@ -25,8 +25,21 @@ def ensure_identity_files():
             if not any(existing.startswith(f"{marker}:") for existing in content):
                 content.append(line)
 
-        with open(dst, "w") as f:
-            f.write("\n".join(content) + "\n")
+        # Temp file + rename: a concurrent launch's bind keeps the old, complete
+        # file instead of seeing it truncated mid-rewrite.
+        fd, tmp = tempfile.mkstemp(dir=core.AGENT_BOX, prefix=f".{filename}-")
+        try:
+            os.close(fd)
+            os.chmod(tmp, 0o644)  # mkstemp makes it 0600; bwrap binds it as /etc/{passwd,group}
+            with open(tmp, "w") as f:
+                f.write("\n".join(content) + "\n")
+            os.replace(tmp, dst)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            raise
 
     username = os.environ.get("USER") or str(os.getuid())
     shell = os.environ.get("SHELL") or "/bin/bash"
