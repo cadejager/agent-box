@@ -120,10 +120,9 @@ Every file has the same shape. All keys are optional:
 - `block`: paths that may never be mounted. Lists add up; a layer can only
   add blocks, never remove one (Chris). Blocks are the one thing a higher
   layer can't override.
-- Paths: `~` and `~/` expand to `core.HOME`. *My call:* a relative path in a
-  project file resolves against the project dir (`"ro": ["."]` makes the
-  project read-only); a relative path in the built-in or host file is an
-  error.
+- Paths must be absolute, or start with `~/` (or be `~`), which expands to
+  `core.HOME` (Chris). A relative path in any file → error. (A project file is
+  keyed by the project's full path, so it has no use for `.`.)
 - *My call:* an unknown key, a wrong type, or a file that isn't valid JSON →
   exit 1 naming the file and key, before anything is created or run. This
   catches typos (`"hdie"`) that would otherwise be silently ignored.
@@ -152,8 +151,9 @@ Lowest to highest precedence:
 3. **host** — `~/.agent-box/config.json`.
 4. **project dir** — the project (`-a`, default cwd), rw.
 5. **project config** — `~/.agent-box/config/<dir>_<hash>.json`. *My call:*
-   a layer above the project dir so `"ro": ["."]` overrides it instead of
-   being a same-layer conflict.
+   a layer above the project dir so a project file's `"ro"` naming the project's
+   own full path overrides the rw project mount instead of being a same-layer
+   conflict.
 6. **user** — `-w`, `-r`, `-x` on the command line.
 
 ### Block (Chris)
@@ -281,7 +281,9 @@ host. "Inside" means strictly below, by path components.
    replacing a mount, and a mount replacing a lower layer's hide (`-r
    ~/.config/gh` uncovers it).
 3. **Hide checks** (see Hide).
-4. **An entry strictly inside an applied hide → error**, naming both paths and
+4. **An entry strictly inside an applied hide → error** (Chris: e.g. a project
+   file mounting something inside a built-in or host hide; the project file
+   must override the hide itself instead, by mounting at its path), naming both paths and
    layers, in either direction. Checked after 1–3, so it only bites when the
    hide is actually applied (rule 3); to uncover part of a hidden tree, mount
    at the hide's own path instead (rule 2). An inside mount can't simply win
@@ -404,6 +406,9 @@ drop its references to `<project>/.agentbox/`.
 - Same path twice in one layer → error; across layers the higher wins —
   everything except blocks, which layers can only add to.
 - Hides apply only when the host path would actually reach the sandbox.
+- A mount inside an applied lower-layer hide → error; override the hide at
+  its own path instead.
+- Config paths are absolute or `~/…`; no relative paths.
 - Agent Box's own missing dirs: nothing new — `Home.prepare` already creates
   them.
 - `--print-mounts` as a tree.
@@ -416,7 +421,6 @@ drop its references to `<project>/.agentbox/`.
 - The missing-`ro`-is-a-warning rule also covers `-r` on the command line.
 - The per-arch built-in mounts get the skill's "always mount" treatment.
 - Project dir and project config are separate layers (config above).
-- Relative paths allowed only in project files (against the project dir).
 - Unknown keys / bad types / bad JSON → error.
 - System mounts every Linux needs stay in code; only `/udsl`, `/cpe`, `/uenv`
   and `/opt` move to host config.
