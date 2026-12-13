@@ -60,12 +60,13 @@ def _check_one(path):
     host_only = set(HOST_ONLY) | {os.path.realpath(h) for h in HOST_ONLY}
     if any(_is_ancestor_or_equal(f, h) for f in forms for h in homes):
         _refuse(path, "it is or contains your home directory.")
-    if any(_is_ancestor_or_equal(f, h) for f in forms for h in host_only):
-        _refuse(path, "it is or contains Agent Box's host-only files.")
+    if any(_is_ancestor_or_equal(f, h) or _is_ancestor_or_equal(h, f) for f in forms for h in host_only):
+        _refuse(path, "it is, contains or is inside Agent Box's host-only files.")
 
 
 def check_mount_paths(paths):
-    """Exit 1 if any path is, or contains, the real home or Agent Box's host-only files."""
+    """Exit 1 if any path is, or contains, the real home, or is, contains or is inside
+    Agent Box's host-only files."""
     for p in paths:
         _check_one(p)
 

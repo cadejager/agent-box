@@ -185,6 +185,19 @@ class PathChecks(_HomeCase):
         home = self.home
         self.c.check_mount_paths([f"{home}/src/proj", f"{home}/.agent-box/home", f"{home}/.config"])
 
+    def test_check_mount_paths_refuses_inside_host_only(self):
+        ab = f"{self.home}/.agent-box"
+        for bad in (f"{ab}/opencode/x", f"{ab}/opencode/h_abc",
+                    f"{ab}/opencode/h_abc/credentials.json"):
+            with self.assertRaises(SystemExit, msg=bad):
+                self.c.check_mount_paths([bad])
+        self.c.check_mount_paths([f"{ab}/home", f"{ab}/other-home"])
+
+    def test_check_home_path_refuses_inside_host_only(self):
+        with self.assertRaises(SystemExit):
+            self.c.check_home_path(f"{self.home}/.agent-box/opencode/h_abc", "bwrap")
+        self.c.check_home_path(f"{self.home}/.agent-box/other-home", "bwrap")
+
     def test_component_not_prefix(self):
         self.c.check_mount_paths([f"{self.home}x"])
 
