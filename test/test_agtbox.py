@@ -610,12 +610,14 @@ class ConfigLayers(LauncherTest):
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-H", str(self.home), "claude")
         self.assertEqual(rc, 1, err)
         self.assertIn("refusing to mount", err)
+        self.assertEqual(argv, [])
 
     def test_host_config_block_refuses_a_flag(self):
         self.write_host({"block": [str(self.ro)]})
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.ro), "claude")
         self.assertEqual(rc, 1, err)
         self.assertIn(str(self.ab / "config.json"), err)
+        self.assertEqual(argv, [])
 
     def test_flag_order_does_not_matter(self):
         a = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(self.src),
