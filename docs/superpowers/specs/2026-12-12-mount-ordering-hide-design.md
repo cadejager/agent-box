@@ -103,18 +103,19 @@ unreadable built-in file is a bug (exit 1). `~/.agent-box/` is never mounted, so
 project files are visible to the sandbox — and `block` (below) refuses any
 attempt to mount them.
 
-Every file has the same shape, with mounts in their own section (Chris; a
+Every file has the same shape, with mounts in their own section and `block`
+beside them (Chris; a
 `network` section joins it later, TODO item 4). All keys are optional. The
 skeleton:
 
 ```json
 {
   "home": "",
+  "block": [],
   "mounts": {
     "rw": [],
     "ro": [],
-    "hide": [],
-    "block": []
+    "hide": []
   }
 }
 ```
@@ -124,11 +125,11 @@ Filled in, e.g. a host file:
 ```json
 {
   "home": "",
+  "block": ["~/work/payroll/*"],
   "mounts": {
     "rw": ["~/data/shared"],
     "ro": ["/uenv", "/cpe"],
-    "hide": ["~/src/client-x"],
-    "block": []
+    "hide": ["~/src/client-x"]
   }
 }
 ```
@@ -137,7 +138,8 @@ Filled in, e.g. a host file:
   files. The built-in file sets the default `~/.agent-box/home`.
 - `mounts.rw`, `mounts.ro`, `mounts.hide`: mounts, like `-w`, `-r`, `-x`. Lists add up across
   layers.
-- `mounts.block`: paths that may never be mounted. Lists add up; a layer can only
+- `block` (top level — it isn't a mount, it prevents one; Chris): paths that
+  may never be mounted. Lists add up; a layer can only
   add blocks, never remove one (Chris). Blocks are the one thing a higher
   layer can't override.
 - Paths must be absolute, or start with `~/` (or be `~`), which expands to
@@ -190,8 +192,11 @@ Lowest to highest precedence:
 Blocking path `P` refuses a mount (any layer's `rw`/`ro`, the project dir, or
 `-H`) whose path **equals `P` or is an ancestor of `P`** (mounting a parent
 would expose `P`, and a hide can't put back what's under it). Paths **inside**
-`P` stay allowed when named directly: `-r ~/.ssh` is refused, `-r
-~/.ssh/known_hosts` is allowed. Hides are never blocked (they only take away).
+`P` stay allowed when named directly: blocking `~/.ssh` refuses `-r ~/.ssh`
+but allows `-r ~/.ssh/known_hosts`. An entry ending in **`/*`** (Chris) also
+refuses everything inside `P`: `~/.agent-box/config/*` refuses
+`~/.agent-box/config`, its ancestors, and every file under it. `/*` at the
+end is the only pattern; `*` anywhere else → error. Hides are never blocked (they only take away).
 Matching compares the request in both its given and `realpath` form against
 each entry in raw and resolved form (`/var/run` → `/run`; macOS `/tmp`,
 `/var`, `/etc` → `/private/…`; a symlinked `$HOME`), by path components
@@ -205,10 +210,10 @@ Built-in `block` list:
 |---|---|
 | `~` | the real home over the Agent Box home exposes everything; also refuses `/home`, `/` |
 | `~/.agent-box` | host-only Agent Box files; inside it (another home, `opencode/…`) is allowed when named |
-| `~/.agent-box/config.json`, `~/.agent-box/config` | a writable config lets the agent widen its sandbox (Chris) |
+| `~/.agent-box/config.json`, `~/.agent-box/config/*` | a writable config lets the agent widen its sandbox (Chris) |
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | the hide placeholders: a rw mount would let the agent chmod or fill them, breaking every hide |
-| `/run`, `/var/run` | container-runtime and D-Bus sockets, systemd, munge, `/run/user/<uid>` agents |
-| `/proc` | |
+| `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, systemd, munge, `/run/user/<uid>` agents |
+| `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
 
 Block is for structural paths only. Keys, logins, browser profiles and
@@ -418,10 +423,13 @@ drop its references to `<project>/.agentbox/`.
 - The built-in file holds the default home and the blocks; the host file can
   change the home and add default mounts like `/uenv`.
 - Built-in blocks include `~/.agent-box/config.json` and
-  `~/.agent-box/config/`.
+  `~/.agent-box/config/*`.
+- `block` is a top-level key, not under `mounts`. A trailing `/*` also blocks
+  everything inside the path.
+- bwrap's base mounts stay in code (a `bwrap.json` wouldn't shorten it).
 - **Block** = the path and any ancestor can't be mounted; paths inside can when
-  named directly. No exact-only variant. Block is for structural paths
-  (`~`, `~/.agent-box` and its config, `/run`, `/proc`, macOS roots).
+  named directly; a trailing `/*` blocks inside too. Block is for structural paths
+  (`~`, `~/.agent-box` and its config, `/run/*`, `/proc/*`, macOS roots).
 - **Default hides** = every key and key dir (`~/.ssh`, `~/.gnupg`, browser
   profiles, keyrings, CLI logins, container sockets); nothing inside a hide
   can be mounted.
