@@ -1,8 +1,8 @@
 from agtbox import core
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
-class Codex(Agent):
+class Codex(Harness):
     name = "codex"
     packages = ("@openai/codex",)
     env_forward = ("OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY")

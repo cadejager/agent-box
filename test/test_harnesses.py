@@ -1,12 +1,12 @@
 import unittest
 
 from agtbox import core
-from agtbox.agents.bash import Bash
-from agtbox.agents.claude import Claude
-from agtbox.agents.codex import Codex
-from agtbox.agents.pi import Pi
-from agtbox.agents.omos import OMOS
-from agtbox.agents.opencode import Opencode
+from agtbox.harnesses.bash import Bash
+from agtbox.harnesses.claude import Claude
+from agtbox.harnesses.codex import Codex
+from agtbox.harnesses.pi import Pi
+from agtbox.harnesses.omos import OMOS
+from agtbox.harnesses.opencode import Opencode
 
 
 class AgentContract(unittest.TestCase):
@@ -57,7 +57,7 @@ class AgentContract(unittest.TestCase):
             self.assertEqual(binds[child].src, src)
 
     def test_skill_bound_read_only_after_its_parent_bind(self):
-        # The skill lives *inside* the agent's other binds, so each one must come
+        # the skill lives *inside* the harness's other binds, so each one must come
         # after the bind (if any) that supplies its parent directory.
         expected = {Claude: ".claude/skills", Codex: ".agents/skills",
                     Opencode: ".agents/skills", OMOS: ".agents/skills",

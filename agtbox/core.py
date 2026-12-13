@@ -14,8 +14,8 @@ AGENT_CONFIG = f"{HOME}/.config/agent-box"
 AGENT_STATE = f"{HOME}/.local/state/agent-box"
 AGENT_CACHE = f"{HOME}/.cache/agent-box"
 IMAGE = "agent-box"
-# Skill shipped with the launcher, bound read-only into each agent's skills dir
-# so it sits beside (never replaces) the agent's own skills.
+# Skill shipped with the launcher, bound read-only into each harness's skills dir
+# so it sits beside (never replaces) the skills already there.
 SKILL_NAME = "agent-box"
 SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "skills", SKILL_NAME)
@@ -51,8 +51,8 @@ AGENT_ENV = [
     f"UV_PYTHON_INSTALL_DIR={AGENT_TOOLS}/uv/python",
     f"UV_PYTHON_BIN_DIR={AGENT_TOOLS}/bin",
 ]
-# Generic (non-agent) env, applied for every agent. Agent-specific vars
-# (ANTHROPIC_*, OPENAI_*, OPENCODE_*, CLAUDE_CODE_*) live on the agent plugins.
+# Generic (non-harness) env, applied for every harness. Harness-specific vars
+# (ANTHROPIC_*, OPENAI_*, OPENCODE_*, CLAUDE_CODE_*) live on the harness plugins.
 ENV_FORWARD_GENERIC = [
     "TERM", "COLORTERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
@@ -79,7 +79,7 @@ def _kv(entry):
 
 def resolve_env(extra_forward, extra_literal):
     """Resolve the env allowlist to (key, value) pairs: AGENT_ENV + generic and
-    agent literals always; generic + agent forwards only when actually set on the
+    harness literals always; generic + harness forwards only when actually set on the
     host (an unset var must not shadow mounted config)."""
     pairs = [_kv(e) for e in AGENT_ENV]
     for name in [*ENV_FORWARD_GENERIC, *extra_forward]:
@@ -100,7 +100,7 @@ SHARED_BINDS = [
 
 def ensure_sources(binds):
     """Create host-side bind sources so a fresh user can launch. `binds` is the
-    full merged list (shared + agent). dir/file -> create the dir; file -> seed
+    full merged list (shared + harness). dir/file -> create the dir; file -> seed
     '{}' if absent; ro -> must already exist (else exit with a clear error); seed -> create an empty file inside its (already-created) dir.
     NB: synthetic passwd/group identity files are NOT generated here -- they are a
     bwrap-only concern, generated in Bwrap.prepare."""

@@ -40,7 +40,7 @@ class FakeSandbox(Sandbox):
 class BindArgs(unittest.TestCase):
     def test_seed_binds_skipped_volumes_emitted(self):
         from agtbox.core import Bind
-        ctx = RunContext(agent=None,
+        ctx = RunContext(harness=None,
                          binds=[Bind("/a", "/A"), Bind("/s", "/S", "seed")],
                          env=[], app_dir="/app", volumes=["/rw"],
                          ro_volumes=["/ro"], extra_args=[])
@@ -52,37 +52,37 @@ class BindArgs(unittest.TestCase):
 
     def test_ro_bind_is_read_only(self):
         from agtbox.core import Bind
-        ctx = RunContext(agent=None, binds=[Bind("/skill", "/h/.agents/skills/x", "ro")],
+        ctx = RunContext(harness=None, binds=[Bind("/skill", "/h/.agents/skills/x", "ro")],
                          env=[], app_dir="/app", extra_args=[])
         self.assertIn("B:/skill>/h/.agents/skills/x:ro", FakeSandbox().bind_args(ctx))
 
 
 class RunSetup(unittest.TestCase):
-    def _ctx(self, agent):
+    def _ctx(self, harness):
         from agtbox.core import Bind
-        return RunContext(agent=agent, binds=[Bind("/cfg/oc", "/h/.config/opencode")],
+        return RunContext(harness=harness, binds=[Bind("/cfg/oc", "/h/.config/opencode")],
                           env=[], app_dir="/app", extra_args=["--continue"])
 
     def test_runs_setup_command_with_config_binds(self):
-        from agtbox.agents.opencode import Opencode
+        from agtbox.harnesses.opencode import Opencode
         ctx = self._ctx(Opencode())
         with mock.patch("agtbox.sandboxes.base.subprocess.run",
                         return_value=types.SimpleNamespace(returncode=0)) as run:
             FakeSandbox().run_setup(ctx)
         argv = run.call_args.args[0]
         self.assertIn("B:/cfg/oc>/h/.config/opencode", argv)
-        self.assertEqual(argv[-5:], [ctx.agent.bin, "service", "set", "disabled", "true"])
+        self.assertEqual(argv[-5:], [ctx.harness.bin, "service", "set", "disabled", "true"])
         self.assertNotIn("--standalone", argv)
         self.assertNotIn("--continue", argv)
 
     def test_noop_without_setup_args(self):
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         with mock.patch("agtbox.sandboxes.base.subprocess.run") as run:
             FakeSandbox().run_setup(self._ctx(Claude()))
         run.assert_not_called()
 
     def test_failure_warns_and_continues(self):
-        from agtbox.agents.opencode import Opencode
+        from agtbox.harnesses.opencode import Opencode
         with mock.patch("agtbox.sandboxes.base.subprocess.run",
                         return_value=types.SimpleNamespace(returncode=1)), \
              mock.patch("sys.stderr") as err:
@@ -141,7 +141,7 @@ class Wait(unittest.TestCase):
             self.assertEqual(FakeSandbox().wait(None), 0)
         child.send_signal.assert_not_called()
         for handler in installed.values():
-            # SIG_IGN would be inherited across exec and make the agent ignore Ctrl-C.
+            # SIG_IGN would be inherited across exec and make the harness ignore Ctrl-C.
             self.assertTrue(callable(handler))
 
     def test_polls_so_a_signal_during_the_wait_is_forwarded_promptly(self):
@@ -266,18 +266,18 @@ class Guard(unittest.TestCase):
         self.assertEqual(guard.pending, [signal.SIGTERM])
         capture_child = mock.Mock()
         guard.attach(capture_child, deliver_pending=False)
-        capture_child.send_signal.assert_not_called()  # earlier signals stay for the agent
-        guard._forward(signal.SIGHUP, None)           # forwarded AND kept for the agent
+        capture_child.send_signal.assert_not_called()  # earlier signals stay for the harness
+        guard._forward(signal.SIGHUP, None)           # forwarded AND kept for the harness
         capture_child.send_signal.assert_called_once_with(signal.SIGHUP)
         self.assertEqual(guard.pending, [signal.SIGTERM, signal.SIGHUP])
         guard.detach()
-        agent = mock.Mock()
-        guard.attach(agent, deliver_pending=True)
-        self.assertEqual(agent.send_signal.call_args_list,
+        harness = mock.Mock()
+        guard.attach(harness, deliver_pending=True)
+        self.assertEqual(harness.send_signal.call_args_list,
                          [mock.call(signal.SIGTERM), mock.call(signal.SIGHUP)])
         self.assertEqual(guard.pending, [])
-        guard._forward(signal.SIGTERM, None)          # to the agent only, not recorded
-        self.assertEqual(agent.send_signal.call_count, 3)
+        guard._forward(signal.SIGTERM, None)          # to the harness only, not recorded
+        self.assertEqual(harness.send_signal.call_count, 3)
         self.assertEqual(guard.pending, [])
 
     def _racing_guard(self):
@@ -287,26 +287,26 @@ class Guard(unittest.TestCase):
 
             def __setattr__(self, name, value):
                 super().__setattr__(name, value)
-                if self.armed and name in ("child", "_child_is_agent"):
+                if self.armed and name in ("child", "_child_is_harness"):
                     super().__setattr__("armed", False)
                     self._forward(signal.SIGTERM, None)
         return Racing()
 
-    def test_signal_during_attach_reaches_agent_exactly_once(self):
+    def test_signal_during_attach_reaches_harness_exactly_once(self):
         guard = self._racing_guard()
-        agent = mock.Mock()
+        harness = mock.Mock()
         guard.armed = True
-        guard.attach(agent, deliver_pending=True)
-        agent.send_signal.assert_called_once_with(signal.SIGTERM)
+        guard.attach(harness, deliver_pending=True)
+        harness.send_signal.assert_called_once_with(signal.SIGTERM)
         self.assertEqual(guard.pending, [])
 
     def test_signal_during_detach_is_recorded(self):
         guard = self._racing_guard()
-        agent = mock.Mock()
-        guard.attach(agent, deliver_pending=True)
+        harness = mock.Mock()
+        guard.attach(harness, deliver_pending=True)
         guard.armed = True
         guard.detach()
-        agent.send_signal.assert_not_called()
+        harness.send_signal.assert_not_called()
         self.assertEqual(guard.pending, [signal.SIGTERM])
 
     def test_wait_uses_callers_guard_without_restoring_handlers(self):
@@ -372,10 +372,10 @@ print(code, out.strip(), flush=True)
 
 class BwrapArgv(unittest.TestCase):
     def _ctx(self):
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         from agtbox.context import RunContext
         from agtbox.core import Bind
-        return RunContext(agent=Claude(),
+        return RunContext(harness=Claude(),
                           binds=[Bind("/cfg/claude", "/h/.claude")],
                           env=[("HOME", "/h"), ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")],
                           app_dir="/app", volumes=[], ro_volumes=["/ro"],
@@ -402,7 +402,7 @@ class BwrapArgv(unittest.TestCase):
         from agtbox.sandboxes.bwrap import Bwrap
         ctx = self._ctx()
         argv = Bwrap().build_run_argv(ctx)
-        self.assertEqual(argv[-3:], ["--", ctx.agent.bin, "--resume"])   # claude: no defaults
+        self.assertEqual(argv[-3:], ["--", ctx.harness.bin, "--resume"])   # claude: no defaults
         self.assertEqual(Bwrap().build_run_argv(ctx, ["X"])[-2:], ["--", "X"])
 
     def test_bind_ordering_invariants(self):
@@ -447,10 +447,10 @@ class PodmanArgv(unittest.TestCase):
         self.assertIn("-i", argv)
 
     def _ctx(self):
-        from agtbox.agents.opencode import Opencode
+        from agtbox.harnesses.opencode import Opencode
         from agtbox.context import RunContext
         from agtbox.core import Bind
-        return RunContext(agent=Opencode(), binds=[Bind("/cfg/oc", "/h/.config/opencode")],
+        return RunContext(harness=Opencode(), binds=[Bind("/cfg/oc", "/h/.config/opencode")],
                           env=[("HOME", "/h")], app_dir="/app", volumes=[],
                           ro_volumes=["/ro"], extra_args=["--session", "Y"])
 
@@ -479,7 +479,7 @@ class PodmanArgv(unittest.TestCase):
         with mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False), \
              mock.patch("agtbox.sandboxes.podman.sys.stdout.isatty", return_value=False):
             argv = Podman().build_run_argv(ctx)
-        self.assertEqual(argv[-4:], [ctx.agent.bin, "--standalone", "--session", "Y"])
+        self.assertEqual(argv[-4:], [ctx.harness.bin, "--standalone", "--session", "Y"])
 
     def test_cmd_override_replaces_command(self):
         from unittest import mock
@@ -520,7 +520,7 @@ class PodmanArgv(unittest.TestCase):
         self.assertNotIn("-t", first)
         self.assertEqual(first[-2:], ["agent-box", "X"])
 
-    def test_agent_runs_are_not_named(self):
+    def test_harness_runs_are_not_named(self):
         from agtbox.sandboxes.podman import Podman
         with mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=True), \
              mock.patch("agtbox.sandboxes.podman.sys.stdout.isatty", return_value=True):

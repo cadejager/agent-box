@@ -1,10 +1,10 @@
-"""Runtime discovery of the in-repo sandbox/agent plugins."""
+"""Runtime discovery of the in-repo sandbox/harness plugins."""
 import importlib
 import pkgutil
 import sys
-from agtbox import agents as agents_pkg
+from agtbox import harnesses as harnesses_pkg
 from agtbox import sandboxes as sandboxes_pkg
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -29,8 +29,8 @@ def _discover(package, base):
     return dict(sorted(found.items()))
 
 
-def discover_agents():
-    return _discover(agents_pkg, Agent)
+def discover_harnesses():
+    return _discover(harnesses_pkg, Harness)
 
 
 def discover_sandboxes():

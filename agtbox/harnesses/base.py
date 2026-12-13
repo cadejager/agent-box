@@ -3,10 +3,10 @@ from abc import ABC
 from agtbox import core
 
 
-class Agent(ABC):
+class Harness(ABC):
     """One AI coding CLI. Subclasses set `name` and override what they need.
     The sequence defaults are tuples (immutable) so the shared class-level default
-    can't be mutated in place and leak between agents."""
+    can't be mutated in place and leak between harnesses."""
     name = ""
     packages = ()
     obsolete_packages = ()
@@ -24,6 +24,6 @@ class Agent(ABC):
         return []
 
     def run(self, sandbox, ctx):
-        """Run setup and the agent. Plugins may wrap this lifetime in a lock."""
+        """Run setup and the harness. Plugins may wrap this lifetime in a lock."""
         sandbox.run_setup(ctx)
         sandbox.run(ctx)

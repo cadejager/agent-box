@@ -111,8 +111,8 @@ if [ "${AGT_DO_CORE}" = "1" ]; then
     echo "Agent Box: core toolchain ready; skipped:${skipped} (retry later with -u)." >&2
   fi
   # .stamp marks the core toolchain as installed. Written here -- after the core
-  # block, before the npm step -- so a failed agent `npm install` can't force a full
-  # node re-download next run (the npm step is separately gated by the agent bin's
+  # block, before the npm step -- so a failed harness `npm install` can't force a full
+  # node re-download next run (the npm step is separately gated by the harness bin's
   # presence). With set -e, a failed core install aborts before this line.
   date > "${AGT_TOOLS}/.stamp"
 fi
@@ -121,7 +121,7 @@ if [ -n "${AGT_NPM_PKGS}" ]; then
   if [ -n "${AGT_NPM_REMOVE:-}" ]; then
     "${AGT_TOOLS}/node/bin/npm" uninstall -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_REMOVE}
   fi
-  echo 'Agent Box: installing the agent CLI...' >&2
+  echo 'Agent Box: installing the harness CLI...' >&2
   "${AGT_TOOLS}/node/bin/npm" install -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_PKGS}
 fi
 '''
@@ -137,36 +137,36 @@ def install_script(machine):
             .replace("@CALLS@", textwrap.indent(calls, "  ")))
 
 
-def agt_env(agent, do_core):
+def agt_env(harness, do_core):
     return [
         ("AGT_TOOLS", core.AGENT_TOOLS),
-        ("AGT_NPM_PKGS", " ".join(agent.packages)),
-        ("AGT_NPM_REMOVE", " ".join(agent.obsolete_packages)),
+        ("AGT_NPM_PKGS", " ".join(harness.packages)),
+        ("AGT_NPM_REMOVE", " ".join(harness.obsolete_packages)),
         ("AGT_DO_CORE", "1" if do_core else "0"),
     ]
 
 
-def install_env(agent, do_core):
+def install_env(harness, do_core):
     """Resolve the install env once, here (not in the sandbox). The same for every
     sandbox: AGENT_ENV (the npm/pip/uv routing into the mounted toolchain) + the
     generic proxy/locale forwards WHEN set on the host -- so the install's downloads
     work behind a proxy on either sandbox -- plus the AGT_* inputs. `resolve_env([],
-    [])` is exactly that: no agent-specific API/config vars, which the install never
-    needs (it downloads node + npm packages, it doesn't run the agent). An unset
+    [])` is exactly that: no harness-specific API/config vars, which the install never
+    needs (it downloads node + npm packages, it doesn't run the harness). An unset
     forward is omitted, so this is a no-op on a machine with no proxy exported."""
-    return list(core.resolve_env([], [])) + agt_env(agent, do_core)
+    return list(core.resolve_env([], [])) + agt_env(harness, do_core)
 
 
-def ensure_tools(agent, sandbox, force):
+def ensure_tools(harness, sandbox, force):
     """Install on first use (or -u). Core toolchain gated by .stamp; the launched
-    agent's packages gated by its bin presence (lexists -- presence only). The
+    harness's packages gated by its bin presence (lexists -- presence only). The
     sandbox supplies the run arch and runs the install; this fn owns the env."""
     stamp = os.path.exists(f"{core.AGENT_TOOLS}/.stamp")
-    bin_present = os.path.lexists(agent.bin)
+    bin_present = os.path.lexists(harness.bin)
     if not (force or not stamp or not bin_present):
         return
     print(f"Agent Box: setting up the toolchain in {core.AGENT_TOOLS} (one-time)...", file=sys.stderr)
     do_core = force or not stamp
     machine = sandbox.install_machine()
-    pairs = install_env(agent, do_core)
+    pairs = install_env(harness, do_core)
     sandbox.install(install_script(machine), pairs)

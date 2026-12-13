@@ -42,21 +42,21 @@ class InstallScript(unittest.TestCase):
 
 class AgtEnv(unittest.TestCase):
     def test_carries_packages_and_do_core(self):
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         pairs = dict(install.agt_env(Claude(), do_core=True))
         self.assertEqual(pairs["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
         self.assertEqual(pairs["AGT_DO_CORE"], "1")
 
     def test_carries_obsolete_packages(self):
-        from agtbox.agents.claude import Claude
-        from agtbox.agents.opencode import Opencode
+        from agtbox.harnesses.claude import Claude
+        from agtbox.harnesses.opencode import Opencode
         self.assertEqual(dict(install.agt_env(Opencode(), do_core=False))["AGT_NPM_REMOVE"],
                          "opencode-ai")
         self.assertEqual(dict(install.agt_env(Claude(), do_core=False))["AGT_NPM_REMOVE"], "")
 
     def test_arch_vars_no_longer_cross_the_boundary(self):
         # Arch is substituted in Python and baked into the script literals.
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         pairs = dict(install.agt_env(Claude(), do_core=True))
         self.assertNotIn("AGT_NARCH", pairs)
         self.assertNotIn("AGT_GOARCH", pairs)
@@ -64,25 +64,25 @@ class AgtEnv(unittest.TestCase):
 
 class InstallEnvContents(unittest.TestCase):
     """The install env is sandbox-independent: AGENT_ENV routing + the generic
-    proxy/locale forwards WHEN set + the AGT_* inputs -- never the agent-specific
-    API/config vars (install doesn't run the agent)."""
+    proxy/locale forwards WHEN set + the AGT_* inputs -- never the harness-specific
+    API/config vars (install doesn't run the harness)."""
 
-    def test_routing_and_proxy_forward_but_no_agent_vars(self):
+    def test_routing_and_proxy_forward_but_no_harness_vars(self):
         import os
         from unittest import mock
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://p"}):   # no leak into later tests
             pairs = dict(install.install_env(Claude(), True))
         self.assertIn("HOME", pairs)                                 # AGENT_ENV routing
         self.assertEqual(pairs["HTTPS_PROXY"], "http://p")           # generic forward, when set
         self.assertEqual(pairs["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", pairs)  # no agent vars
+        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", pairs)  # no harness vars
         self.assertNotIn("ANTHROPIC_API_KEY", pairs)
 
     def test_unset_proxy_is_omitted(self):
         import os
         from unittest import mock
-        from agtbox.agents.claude import Claude
+        from agtbox.harnesses.claude import Claude
         env = {k: v for k, v in os.environ.items() if k not in ("HTTPS_PROXY", "HTTP_PROXY")}
         with mock.patch.dict(os.environ, env, clear=True):
             pairs = dict(install.install_env(Claude(), True))

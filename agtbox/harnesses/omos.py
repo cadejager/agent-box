@@ -1,5 +1,5 @@
 from agtbox import core
-from agtbox.agents.opencode import Opencode
+from agtbox.harnesses.opencode import Opencode
 
 class OMOS(Opencode):
     name = "omos"

@@ -1,8 +1,8 @@
 from agtbox import core
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
-class Pi(Agent):
+class Pi(Harness):
     name = "pi"
     packages = ("@earendil-works/pi-coding-agent",)
     # No env_forward: sign in with pi's own /login, which persists the credential
