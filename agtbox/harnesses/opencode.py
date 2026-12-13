@@ -12,6 +12,7 @@ from agtbox.locking import LockHeld, filesystem_type, launch_lock
 # Linux `stat -f -c %T` names of filesystems another node can write at once.
 NETWORK_FSTYPES = frozenset({
     "nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph",
+    "fhgfs", "panfs", "afs",  # BeeGFS, Panasas, AFS
 })
 DATA_DIR = ".local/share/opencode"  # home-relative
 CONFIG_DIR = ".config/opencode"     # home-relative
@@ -49,7 +50,11 @@ def write_starter_config(home_root):
     """Create the home's opencode.json from STARTER_CONFIG unless the name exists.
     The dir is walked without following symlinks; O_EXCL|O_NOFOLLOW never opens
     an existing file or a planted symlink."""
-    directory = ensure_home_dir(home_root, CONFIG_DIR)
+    try:
+        directory = ensure_home_dir(home_root, CONFIG_DIR)
+    except SystemExit as err:  # e.g. a symlinked ~/.config/opencode: optional, so skip
+        print_status(f"Agent Box: warning: not writing a starter opencode.json ({err.code})")
+        return
     try:
         fd = os.open(os.path.join(directory, "opencode.json"),
                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)

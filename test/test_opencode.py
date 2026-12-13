@@ -179,7 +179,8 @@ class Layouts(unittest.TestCase):
 
     def test_network_fstypes(self):
         self.assertEqual(NETWORK_FSTYPES, frozenset(
-            {"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph"}))
+            {"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph",
+             "fhgfs", "panfs", "afs"}))
 
     def test_shared_skips_detection(self):
         ctx, sandbox = self.context(mode="shared"), mock.Mock()
@@ -364,13 +365,16 @@ class StarterConfig(unittest.TestCase):
                 self.assertEqual(sorted(os.listdir(out)), ["marker"])
                 self.assertEqual((out / "marker").read_text(), "keep\n")
 
-    def test_symlinked_config_dir_is_refused(self):
+    def test_symlinked_config_dir_is_skipped_with_a_warning(self):
         out = self.outside()
         (self.root / ".config").mkdir()
         self.config.parent.symlink_to(out)
-        with self.assertRaises(SystemExit):
-            write_starter_config(str(self.root))
+        with mock.patch("agtbox.harnesses.opencode.sys.stderr") as err:
+            write_starter_config(str(self.root))  # no SystemExit: the starter is optional
         self.assertEqual(sorted(os.listdir(out)), ["marker"])
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("starter opencode.json", written)
+        self.assertIn("symlink", written)
 
 
 class LaunchLock(unittest.TestCase):

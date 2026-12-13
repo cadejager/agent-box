@@ -118,7 +118,7 @@ set with `opencode_db` in `~/.agent-box/config.json` (or a project config file):
 
 - **unset (default)** — one shared `opencode.db` for every project, and launches
   run concurrently; log in once and every project has it. On Linux, if the data
-  directory is on a network filesystem (NFS, Lustre, GPFS, CIFS/SMB, Ceph),
+  directory is on a network filesystem (NFS, Lustre, GPFS, CIFS/SMB, Ceph, BeeGFS, Panasas, AFS),
   the launch is refused with a message saying which setting to choose: launches
   on other nodes could corrupt a shared database there.
 - **`"shared"`** — the shared database, without that check.

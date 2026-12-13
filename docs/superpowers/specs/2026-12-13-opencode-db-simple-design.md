@@ -81,7 +81,7 @@ other bad values. The highest layer that sets it wins, like `home`. Skeletons ga
 **Network check (unset only).** Host side, Linux only: `stat -f -c %T` on the host
 path of the home's data dir (`<home>/<arch>/.local/share/opencode`, created first
 as today via `ensure_home_dir`). Network types: `nfs`, `nfs4`, `lustre`, `gpfs`,
-`cifs`, `smb2`, `smb3`, `ceph`. On a match, exit 1:
+`cifs`, `smb2`, `smb3`, `ceph`, `fhgfs` (BeeGFS), `panfs` (Panasas), `afs` (added after review). On a match, exit 1:
 
 ```
 Agent Box: the OpenCode data directory <path> is on a network filesystem (<type>).
