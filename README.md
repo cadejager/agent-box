@@ -47,7 +47,7 @@ Flags come **before** the harness name. To pass arguments to the harness, put th
 | `-w VOL` | Extra dir, bound **read-write** at the same path (repeatable) |
 | `-r VOL` | Extra dir, bound **read-only** at the same path (repeatable) |
 | `-x PATH` | **Hide** a path's contents inside the sandbox (repeatable); see [Mounts](#mounts-config-files-hides-and-blocks) |
-| `-H PATH`, `--home PATH` | The Agent Box home dir, mounted as `$HOME` (default: from the config files, normally `~/.agent-box/home`; created if missing) |
+| `-H PATH`, `--home PATH` | The Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: from the config files, normally `~/.agent-box/home`; created if missing) |
 | `--print-mounts` | Print the planned mounts as a tree and exit (creates nothing) |
 | `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
 | `-b` | Rebuild the sandbox image (no-op for sandboxes without one) |
@@ -141,20 +141,20 @@ testing), or `0` to force the shared database.
 
 ## The Agent Box home
 
-One persistent directory is mounted as the sandbox's `$HOME` (at the same path as your real home, so paths in tools' output look familiar). The default is `~/.agent-box/home`; pick another with `-H PATH` / `--home PATH` (a full path, created with mode 0700 if missing). The home is **self-contained** — config, logins, harness data, the toolchain and the caches are all inside — so copying or deleting one is complete, and a project that needs separation just uses its own home. Each launch copies anything missing from `/etc/skel` into it, never overwriting your files (from your host under bwrap, from the image under podman).
+One persistent directory is mounted as the sandbox's `$HOME` (at the same path as your real home, so paths in tools' output look familiar). The default is `~/.agent-box/home`; pick another with `-H PATH` / `--home PATH` (a full path, created with mode 0700 if missing). The directory actually mounted is that path's **`<arch>` subdirectory** (`~/.agent-box/home/aarch64`, `~/.agent-box/home/x86_64`, …), so each CPU architecture gets a complete home of its own. The home is **self-contained** — config, logins, harness data, the toolchain and the caches are all inside — so copying or deleting one is complete, and a project that needs separation just uses its own home. Each launch copies anything missing from `/etc/skel` into it, never overwriting your files (from your host under bwrap, from the image under podman).
 
 **All harnesses that share a home can read and change each other's config and logins** — Claude's token and settings (including hooks a later `claude` runs), opencode loading Claude's `CLAUDE.md` and skills, a `bash` shell seeing everything. That's deliberate (debug one harness with another); to keep harnesses or projects apart, give them different homes.
 
 ```
 ~/.agent-box/                        host-only; never mounted into a sandbox
-  home/                              the default home (mounted at $HOME)
+  home/<arch>/                       the default home for this arch (mounted at $HOME)
   opencode/<home-id>/                OpenCode master credentials, per home
   passwd, group                      bwrap identity overlays
   config.json                        host config (skeleton created on first launch)
   config/<dir>_<hash>.json           per-project config, one per project dir
   hidden-dir, hidden-file            mode-0000 placeholders mounted over hidden paths
 
-<home>/                              any home, default or --home; mode 0700
+<home>/<arch>/                       any home, default or --home; both levels mode 0700
   .bashrc, .profile, …               from /etc/skel (missing files only)
   .claude/, .claude.json, .codex/,   harness config + logins, at native paths
   .pi/, .config/opencode/, …
@@ -162,24 +162,18 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   .config/glab-cli/
   .ssh/                              mode 0700; keys + known_hosts for git push
   .local/share/opencode/             OpenCode DB(s), repos, logs
-  .local/state/…                     harness state (shared across arches)
-  .local/bin_<arch>/   → .local/bin              per-arch, mounted over
-  .local/lib_<arch>/   → .local/lib
-  .local/include_<arch>/ → .local/include
-  .local/share/uv_<arch>/ → .local/share/uv
-  .cache_<arch>/       → .cache                  all caches
-  .pi/agent/{npm,git,bin,tmp}_<arch>/ → .pi/agent/{npm,git,bin,tmp}  (pi's)
-  .local/share/claude_<arch>/ → .local/share/claude        (claude's native installs)
+  .local/state/…                     harness state
+  .local/bin/, .local/lib/, .cache/  toolchain and caches, at their native paths
 
 /tmp/<USERNAME>/agent-box/<home-id>/  → the sandbox's /tmp
 ```
 
-`<home-id>` is the home folder's name + `_` + 12 hex of the SHA-256 of its real path (default home: `home_<hash>`).
+`<home-id>` is the home folder's name + `_` + 12 hex of the SHA-256 of its real path (default home: `home_<hash>`). It names the home you configured, not its `<arch>` subdirectory, so `/tmp` and OpenCode's master credentials are shared by all of that home's arches.
 
-- **Per-arch paths.** Directories that hold CPU-specific files (native binaries, addons) are stored as `<path>_<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`) and mounted over `<path>`, so one home on a filesystem shared by machines of different CPU architectures (e.g. an HPC cluster) keeps one toolchain and cache per arch while config, logins and data are shared. The first run on each new arch does its own one-time install. Other arches' `_<arch>` dirs are visible but unused.
+- **One home per arch.** The home you configure (`-H`, a config `home`, or the default `~/.agent-box/home`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Both the home you configure and its arch dir must be private to you (not a symlink, not owned by someone else, not group/world-writable).
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
 - **Mounting paths under your home.** A project, `-w` or `-r` path under `$HOME` is mounted at that path *inside the Agent Box home*, which leaves an empty directory there (never deleted; the bundled skill tells agents it's just a mountpoint). Launching from `~` itself, or passing `~`, `~/.agent-box` or a parent of either to `-a`/`-w`/`-r`/`--home`, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
-- **Migrating by hand.** There's no migration code. From the previous layout (default home `~/.agent-box/home`):
+- **Migrating by hand.** There's no migration code. A home from before the per-arch layout keeps its files in `~/.agent-box/home` beside the new `<arch>/` dir; they are not used, and you can move what you want into `<arch>/` and delete the rest. From the layout before that (default home `~/.agent-box/home`):
 
 | Old | New |
 |---|---|
@@ -208,7 +202,7 @@ Or skip moving `credentials.json`: logging in to OpenCode again (on a network fi
 
 Every mount comes from one of seven **layers**, lowest first:
 
-1. **built-in** — the home at `$HOME`, its per-arch dirs, the per-home `/tmp`, and the built-in hides
+1. **built-in** — the home at `$HOME`, the per-home `/tmp`, and the built-in hides
 2. **sandbox** — bwrap's system mounts (`/usr`, `/etc`, `/bin`, `/lib`, `/dev`, `/proc`, …); none under podman
 3. **host** — `~/.agent-box/config.json`
 4. **project dir** — the project (`-a`, default the current dir), read-write
@@ -312,7 +306,7 @@ agtbox/
   install.py              # ensure_tools + install_script
   releases.py             # the downloadable-tool table (node, uv, gh, glab)
   context.py              # RunContext dataclass
-  home.py                 # the Agent Box home: layout, per-arch binds, /tmp, skeleton
+  home.py                 # the Agent Box home: per-arch layout, /tmp, skeleton
   discovery.py            # discover_harnesses / discover_sandboxes
   harnesses/
     base.py               # Harness ABC
@@ -358,7 +352,7 @@ CLAUDE.md                 # terse architecture reference (for AI assistants)
 - **Shared network.** The agent reaches the network like the host does — including services on `127.0.0.1` and cloud metadata endpoints. That's required for it to reach its APIs, but don't bind sensitive dev services to loopback while an agent is running.
 - **Recommended host hardening (TTY injection).** A sandboxed process sharing your terminal can use the legacy `TIOCSTI` ioctl to push keystrokes into your shell — commands that would run *after* the agent exits. Close it once on the host (it's the kernel default on some distros but not all): `echo 'dev.tty.legacy_tiocsti=0' | sudo tee /etc/sysctl.d/99-agtbox.conf && sudo sysctl --system`. This doesn't affect clipboard copy/paste (that's OSC 52 / `xclip`-style, unrelated to `TIOCSTI`).
 - **macOS / podman.** podman runs a Linux VM that shares your `$HOME`, so the Agent Box home, your project, and this repo checkout (the bundled skill is mounted from it) must live **under `$HOME`** (a `--home` outside it fails in podman).
-- **Shared home across different-arch machines (HPC).** If the same `$HOME` is mounted on nodes of different CPU architectures (e.g. x86_64 and aarch64), that's fine: the per-arch paths (see above) give each arch its own native binaries and caches while sharing config, logins and data. The first run on each new arch does its own one-time install.
+- **Shared home across different-arch machines (HPC).** If the same `$HOME` is mounted on nodes of different CPU architectures (e.g. x86_64 and aarch64), that's fine: each arch gets its own home in `<home>/<arch>` (see above), with its own toolchain, config and logins, so log in once per arch. The first run on each new arch does its own one-time install.
 - **Behind a corporate proxy?** If a TLS-intercepting proxy sits between you and the internet, the **podman** sandbox bakes your company's CA certs into the image at build time: drop them (PEM, `.crt` extension) into `~/.local/share/certs/` (or set `AGENT_CERTS_DIR`) and they're trusted inside the container. The **bwrap** sandbox needs nothing — it reuses your host's own trust store (the `/etc` CA binds, plus `/var/lib/ca-certificates` on SLES/openSUSE, where `/etc/ssl` symlinks into `/var`), so whatever your host already trusts, the agents trust too. The launcher also forwards `http_proxy`/`https_proxy`/`no_proxy` (and the uppercase forms) into the sandbox when they're set.
 - **Locked-down network?** The harness CLIs (node + npm) are **required**; `uv`, `gh`, and `glab` are **auxiliary** and installed best-effort. They need only `github.com` and `gitlab.com`: the latest version is read from the `releases/latest` redirect, not from `api.github.com`, so there is no API host to allowlist and no API rate limit. The warning names the host each tool contacts first. If they're blocked while the node/npm registries are allowed, the install **warns and continues** — the core toolchain still completes (so the harnesses run) and isn't re-downloaded every launch. Re-run with `-u` to retry the skipped tools once they're reachable (e.g. via a proxy or once a host is allowlisted).
 - **Coming from the old layout?** See the migration table above. `~/.config/agent-box`, `~/.local/share/agent-box`, `~/.local/state/agent-box` and `~/.cache/agent-box` are no longer used and can be deleted once you've moved what you want; `podman image rm agent-box` forces a fresh image build next run.
