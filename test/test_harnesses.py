@@ -34,7 +34,9 @@ class AgentContract(unittest.TestCase):
     def test_per_arch_paths(self):
         self.assertEqual(Pi().per_arch_paths,
                          (".pi/agent/npm", ".pi/agent/git", ".pi/agent/bin", ".pi/agent/tmp"))
-        for cls in (Bash, Claude, Codex, Opencode):
+        # Claude Code's native installer puts its executables in versions/ there.
+        self.assertEqual(Claude().per_arch_paths, (".local/share/claude",))
+        for cls in (Bash, Codex, Opencode):
             self.assertEqual(cls().per_arch_paths, (), cls.__name__)
 
     def test_no_binds(self):
