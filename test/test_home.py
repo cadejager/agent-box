@@ -192,6 +192,31 @@ class PrivateTree(unittest.TestCase):
         for sub in ("u", "u/agent-box", "u/agent-box/id"):
             self.assertEqual(stat.S_IMODE(os.stat(self.base / sub).st_mode), 0o700)
 
+    def test_tolerates_concurrent_creation(self):
+        """Another launch creates the level between our lstat and mkdir."""
+        real = os.mkdir
+
+        def racing_mkdir(path, mode=0o777):
+            real(path, 0o700)
+            raise FileExistsError(path)
+
+        with mock.patch("agtbox.home.os.mkdir", side_effect=racing_mkdir):
+            p = ensure_private_tree(str(self.base), ["u", "agent-box"])
+        self.assertTrue(os.path.isdir(p))
+
+    def test_concurrently_created_bad_level_is_still_refused(self):
+        other = self.base / "other"
+        other.mkdir()
+
+        def racing_mkdir(path, mode=0o777):
+            os.symlink(other, path)
+            raise FileExistsError(path)
+
+        with mock.patch("agtbox.home.os.mkdir", side_effect=racing_mkdir), \
+                self.assertRaises(SystemExit) as cm:
+            ensure_private_tree(str(self.base), ["u"])
+        self.assertIn(str(self.base / "u"), str(cm.exception))
+
     def test_accepts_existing_good_tree(self):
         ensure_private_tree(str(self.base), ["u"])
         ensure_private_tree(str(self.base), ["u"])

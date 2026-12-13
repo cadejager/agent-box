@@ -36,9 +36,15 @@ def ensure_private_tree(base, levels):
         try:
             st = os.lstat(path)
         except FileNotFoundError:
-            os.mkdir(path, 0o700)
-            os.chmod(path, 0o700)  # defeat umask
-            continue
+            try:
+                os.mkdir(path, 0o700)
+            except FileExistsError:
+                # A concurrent launch (e.g. a Slurm array) made it first:
+                # validate theirs like any existing level.
+                st = os.lstat(path)
+            else:
+                os.chmod(path, 0o700)  # defeat umask
+                continue
         check_private_dir(path, st)
     return path
 
