@@ -56,7 +56,7 @@ wherever the tool looks:
 `kind` (default `"dir"`):
 
 - `"dir"` — bind the directory (created on the host if absent).
-- `"file"` — bind a single file, seeded with `{}` if absent (for tools that
+- `"file"` — bind a single file, seeded with `{}` if absent or empty (for tools that
   demand a valid-JSON file, e.g. `~/.claude.json`).
 - `"ro"` — bind an **existing** path read-only (e.g. the bundled skill via
   `core.skill_bind`). Never created: if the source is missing the launcher exits

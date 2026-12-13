@@ -12,7 +12,6 @@ class Claude(Agent):
     @property
     def binds(self):
         return [
-            core.Bind(f"{core.AGENT_CONFIG}/claude", f"{core.HOME}/.claude"),
-            core.Bind(f"{core.AGENT_CONFIG}/claude.json", f"{core.HOME}/.claude.json", "file"),
+            *core.claude_binds(),
             core.skill_bind(f"{core.HOME}/.claude/skills"),
         ]
