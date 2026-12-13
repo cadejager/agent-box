@@ -117,9 +117,9 @@ Every file has the same shape. All keys are optional:
   files. The built-in file sets the default `~/.agent-box/home`.
 - `rw`, `ro`, `hide`: mounts, like `-w`, `-r`, `-x`. Lists add up across
   layers.
-- `block`: paths that may never be mounted. Lists add up; *my call:* a layer
-  can only add blocks, never remove one, because a config that can unblock
-  `~/.ssh` defeats the block.
+- `block`: paths that may never be mounted. Lists add up; a layer can only
+  add blocks, never remove one (Chris). Blocks are the one thing a higher
+  layer can't override.
 - Paths: `~` and `~/` expand to `core.HOME`. *My call:* a relative path in a
   project file resolves against the project dir (`"ro": ["."]` makes the
   project read-only); a relative path in the built-in or host file is an
@@ -180,10 +180,12 @@ Built-in `block` list:
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | the hide placeholders: a rw mount would let the agent chmod or fill them, breaking every hide |
 | `/run`, `/var/run` | container-runtime and D-Bus sockets, systemd, munge, `/run/user/<uid>` agents |
 | `/proc` | |
-| `~/.ssh`, `~/.gnupg` | |
-| `~/.docker/run`, `~/.colima`, `~/.lima` | Docker Desktop / Colima / Lima sockets |
-| `~/.mozilla`, `~/snap/firefox`, `~/snap/chromium` | browser profiles |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
+
+Block is for structural paths only. Keys, logins, browser profiles and
+sockets are default **hides** (Chris): a hide still lets their parent be
+mounted, and rule 4 makes any mount inside one an error, so nothing in them
+can ever be mounted.
 
 `-H` gets the same check, plus (podman on macOS) a refusal of a home outside
 `$HOME`, which the VM can't reach. The removed implementation is in the
@@ -218,22 +220,25 @@ content out of the sandbox — Agent Box's own files (e.g. the home's `.ssh` at
   warn or fail on every launch (most aren't mounted, and `~/.config` symlinked
   into a dotfiles repo is common).
 
-Built-in `hide` list (*my call*, flagged: these were block entries in the
-first draft, but blocking them refuses their parents too — `-r ~/.config`,
-`-r ~/.local/share`, `-r ~/Library` — which are trees people really mount):
+Built-in `hide` list (Chris: every key and key dir; e.g. mounting
+`~/.config` hides `google-chrome`, `chromium`, `containers` and Firefox):
 
-- browser profiles: `~/.config/google-chrome`, `~/.config/chromium`,
+- keys and logins: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`,
+  `~/.netrc`, `~/.git-credentials`, `~/.docker/config.json`, `~/.config/gh`,
+  `~/.config/glab-cli`, `~/.config/gcloud`
+- OS credential stores: `~/.local/share/keyrings`, `~/.local/share/kwalletd`,
+  `~/Library/Keychains`
+- browser profiles: `~/.mozilla`, `~/.config/mozilla`, `~/snap/firefox`,
+  `~/snap/chromium`, `~/.config/google-chrome`, `~/.config/chromium`,
   `~/Library/Application Support/Firefox`, `~/Library/Application
   Support/Google/Chrome`, `~/Library/Application Support/Chromium`,
   `~/Library/Safari`, `~/Library/Cookies`
-- credential stores: `~/.local/share/keyrings`, `~/.local/share/kwalletd`,
-  `~/Library/Keychains`
-- container state: `~/.local/share/containers`, `~/.config/containers`
-- CLI logins under `~/.config`: `~/.config/gh`, `~/.config/glab-cli`,
-  `~/.config/gcloud`
+- container state and sockets: `~/.local/share/containers`,
+  `~/.config/containers`, `~/.docker/run`, `~/.colima`, `~/.lima`
 
-Top-level dotfiles (`~/.aws`, `~/.netrc`, `~/.kube`, …) need no default: they
-can only be reached by mounting `~` (blocked) or by naming them.
+Most do nothing on a given launch (rule 3: the host's path isn't in the
+sandbox unless a parent is mounted), which is why config-file hides skip
+silently.
 
 ### How a hide is mounted (Chris: deny, don't just empty)
 
@@ -269,12 +274,19 @@ host. "Inside" means strictly below, by path components.
    `-w X -r X`, `-x X -r X`; or the same within one config file). Replaces
    today's silent dedupe and "rw wins" warning in `core.normalize_paths`. In
    the built-in/sandbox layers it's a code bug, caught by tests.
-2. **Same path in different layers → the higher layer wins**, silently —
-   including a project/user mount replacing a built-in one (e.g. `-r
-   ~/.claude` to test the host's real config) and a hide replacing a mount.
+2. **Same path in different layers → the higher layer wins**, silently
+   (Chris: everything but a block can be overridden by a higher layer, so the
+   hierarchy stays clear) — including a project/user mount replacing a
+   built-in one (`-r ~/.claude` to test the host's real config), a hide
+   replacing a mount, and a mount replacing a lower layer's hide (`-r
+   ~/.config/gh` uncovers it).
 3. **Hide checks** (see Hide).
-4. **An entry strictly inside a hide → error**, naming both paths and layers,
-   in either direction. Checked after 1–3. (Tested: bwrap can't create the
+4. **An entry strictly inside an applied hide → error**, naming both paths and
+   layers, in either direction. Checked after 1–3, so it only bites when the
+   hide is actually applied (rule 3); to uncover part of a hidden tree, mount
+   at the hide's own path instead (rule 2). An inside mount can't simply win
+   here: its mountpoint would have to be created in the read-only 0000
+   placeholder. (Tested: bwrap can't create the
    mountpoint, podman writes it into the shared placeholder on the host.)
 5. **Missing paths.** A path is missing if it's a bind source that doesn't
    exist, or a mountpoint that doesn't exist where it would be created (under
@@ -377,7 +389,11 @@ drop its references to `<project>/.agentbox/`.
 - Built-in blocks include `~/.agent-box/config.json` and
   `~/.agent-box/config/`.
 - **Block** = the path and any ancestor can't be mounted; paths inside can when
-  named directly. No exact-only variant.
+  named directly. No exact-only variant. Block is for structural paths
+  (`~`, `~/.agent-box` and its config, `/run`, `/proc`, macOS roots).
+- **Default hides** = every key and key dir (`~/.ssh`, `~/.gnupg`, browser
+  profiles, keyrings, CLI logins, container sockets); nothing inside a hide
+  can be mounted.
 - **Hide** = `-x`, repeatable; any mount strictly inside a hide → error; no
   per-hide placeholder dirs.
 - Hides use mode-0000 placeholders (dir and file), not an empty dir and
@@ -385,19 +401,18 @@ drop its references to `<project>/.agentbox/`.
 - Missing mount source: `rw` → error, `ro` → warning.
 - The bundled skill always mounts (last within its parent), even if that
   leaves an empty dir on the host.
-- Same path twice in one layer → error; across layers the higher wins.
+- Same path twice in one layer → error; across layers the higher wins —
+  everything except blocks, which layers can only add to.
+- Hides apply only when the host path would actually reach the sandbox.
 - Agent Box's own missing dirs: nothing new — `Home.prepare` already creates
   them.
 - `--print-mounts` as a tree.
 
 ## My calls (flag in review)
 
-- Browser, keyring, container-state and `~/.config` CLI-login entries are
-  default **hides**, not blocks, so `-r ~/.config`, `-r ~/.local/share` and
-  `-r ~/Library` stay possible.
+- The exact hide list (Chris set the rule: every key and key dir).
 - Config-file hides skip silently and resolve symlinks; command-line `-x`
   warns on skip and errors on a symlink.
-- A layer can add blocks but never remove one.
 - The missing-`ro`-is-a-warning rule also covers `-r` on the command line.
 - The per-arch built-in mounts get the skill's "always mount" treatment.
 - Project dir and project config are separate layers (config above).
