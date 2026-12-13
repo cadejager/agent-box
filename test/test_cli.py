@@ -10,7 +10,7 @@ class Parser(unittest.TestCase):
         self.assertEqual(ns.volumes, ["/rw"])
         self.assertEqual(ns.ro_volumes, ["/ro"])
         self.assertTrue(ns.update)
-        self.assertEqual(ns.agent, "claude")
+        self.assertEqual(ns.harness, "claude")
 
     def test_bad_sandbox_exits_2(self):
         p = cli.build_parser(["bwrap"], ["claude"])

@@ -1,48 +1,48 @@
-# Agent plugins
+# Harness plugins
 
-An **agent** is one AI coding CLI that Agent Box can launch inside the sandbox
+A **harness** is one AI coding CLI that Agent Box can launch inside the sandbox
 (e.g. `claude`, `opencode`, `codex`, plus `bash` as an audit shell). Each is a
-small plugin: one file in this directory defining a subclass of `Agent`.
+small plugin: one file in this directory defining a subclass of `Harness`.
 
 Plugins are **discovered at runtime** (`agtbox/discovery.py` scans this folder),
 so adding one requires **no** edits to the CLI, argparse choices, or install
 tables — drop the file and it appears in `--help` and as a launch target.
 
-## How to add an agent
+## How to add a harness
 
-1. Create `agtbox/agents/<name>.py`. **The file name must equal the agent's
+1. Create `agtbox/harnesses/<name>.py`. **The file name must equal the harness's
    `name`** (`claude.py` → `name = "claude"`); discovery and a test enforce this.
-2. Define a class subclassing `Agent` (from `agtbox.agents.base`) and set the
+2. Define a class subclassing `Harness` (from `agtbox.harnesses.base`) and set the
    fields below.
-3. Add a test to `test/test_agents.py` asserting its `bin`/`packages`/`binds`/env.
+3. Add a test to `test/test_harnesses.py` asserting its `bin`/`packages`/`binds`/env.
 4. Run `python3 -m unittest discover -s test`.
 
 That's it — no registry to update.
 
 ## Fields and properties
 
-Subclass `agtbox.agents.base.Agent` and set what you need. Everything except
-`name` has a sensible default, so a minimal agent is a few lines.
+Subclass `agtbox.harnesses.base.Harness` and set what you need. Everything except
+`name` has a sensible default, so a minimal harness is a few lines.
 
 | Member | Kind | Default | Meaning |
 |--------|------|---------|---------|
 | `name` | class attr `str` | `""` (**required**) | The CLI name, the argparse choice, the discovery key. Must match the file name. |
-| `packages` | class attr `tuple[str]` | `()` | **npm** package names, installed with `npm install -g` into the shared toolchain the first time this agent is launched. `()` if the agent ships no npm package (e.g. `bash`). |
+| `packages` | class attr `tuple[str]` | `()` | **npm** package names, installed with `npm install -g` into the shared toolchain the first time this harness is launched. `()` if the harness ships no npm package (e.g. `bash`). |
 | `obsolete_packages` | class attr `tuple[str]` | `()` | npm packages `npm uninstall -g`'d right before `packages` are installed — for a renamed package that ships the same binary (opencode: `opencode-ai` → `@opencode/cli`). |
 | `default_args` | class attr `tuple[str]` | `()` | Args always passed to `bin`, **before** the user's args after `--` (opencode: `--standalone`). |
-| `setup_args` | class attr `tuple[str]` | `()` | If set, `bin *setup_args` runs in the normal agent sandbox (same binds/env) before every launch; a failure warns and the launch continues (opencode: `service set disabled true`). |
+| `setup_args` | class attr `tuple[str]` | `()` | If set, `bin *setup_args` runs in the harness's normal sandbox (same binds/env) before every launch; a failure warns and the launch continues (opencode: `service set disabled true`). |
 | `bin` | property `str` | `f"{core.AGENT_TOOLS}/bin/{name}"` | Path to the executable **inside the sandbox**. The default points at where `npm -g` installs binaries. Override only for a system binary (`bash` → `/usr/bin/bash`). |
-| `binds` | property `list[core.Bind]` | `[]` | The agent's own config/state directories to persist across runs (see below). |
+| `binds` | property `list[core.Bind]` | `[]` | The harness's own config/state directories to persist across runs (see below). |
 | `env_forward` | class attr `tuple[str]` | `()` | Env var **names** forwarded from the host **only when set** — API keys, base URLs, model overrides. An unset var is never passed (so it can't shadow mounted config). |
-| `env_literal` | class attr `tuple[str]` | `()` | `"KEY=VALUE"` strings **always** set for this agent (feature flags, etc.). |
-| `run(sandbox, ctx)` | method | setup, then exec | Launch the agent after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup, credential seeding, `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status) and the credential push-back. |
+| `env_literal` | class attr `tuple[str]` | `()` | `"KEY=VALUE"` strings **always** set for this harness (feature flags, etc.). |
+| `run(sandbox, ctx)` | method | setup, then exec | Launch the harness after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup, credential seeding, `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status) and the credential push-back. |
 
 Use **tuples** (not lists) for `packages`/`obsolete_packages`/`default_args`/`setup_args`/`env_forward`/`env_literal` so the
-shared class-level default can never be mutated in place and leak between agents.
+shared class-level default can never be mutated in place and leak between harnesses.
 
-### `binds` — persisting the agent's config
+### `binds` — persisting the harness's config
 
-Each `Bind(source, dest, kind)` mounts a host directory onto the path the agent
+Each `Bind(source, dest, kind)` mounts a host directory onto the path the harness
 expects inside the sandbox. The **source** lives under one of the four
 persistent Agent Box bases (namespaced so nothing collides), and the **dest** is
 wherever the tool looks:
@@ -51,7 +51,7 @@ wherever the tool looks:
 - `core.AGENT_TOOLS` — data / installed files (`~/.local/share/agent-box/<arch>`)
 - `core.AGENT_STATE` — state (`~/.local/state/agent-box`)
 - `core.AGENT_CACHE` — disposable cache (`~/.cache/agent-box`; use a per-arch
-  subdir, `{core.AGENT_CACHE}/{core.ARCH}/<agent>`, when it holds native binaries)
+  subdir, `{core.AGENT_CACHE}/{core.ARCH}/<harness>`, when it holds native binaries)
 
 `kind` (default `"dir"`):
 
@@ -66,15 +66,15 @@ wherever the tool looks:
   be a mountpoint (this is how the shared git config is handled).
 
 You do **not** declare git/gh/glab/ssh here — those are shared infrastructure
-that `core.SHARED_BINDS` provides to every agent automatically.
+that `core.SHARED_BINDS` provides to every harness automatically.
 
-If the agent supports skills, also add `core.skill_bind(<its skills dir>)`
+If the harness supports skills, also add `core.skill_bind(<its skills dir>)`
 (e.g. `~/.claude/skills`, `~/.agents/skills`). It mounts the bundled
 `skills/agent-box` read-only *inside* that dir, beside the user's own skills.
 `bash` deliberately has none.
 
 **Nested binds go after their parent.** A bind whose dest is *inside* another
-of the agent's binds must come later in the list, or the parent mount hides it.
+of the harness's binds must come later in the list, or the parent mount hides it.
 Use this to split per-arch native code out of an otherwise shared config dir:
 `pi.py` binds `~/.pi` from `AGENT_CONFIG`, then mounts `~/.pi/agent/{bin,tmp}`
 from `{core.AGENT_CACHE}/{core.ARCH}/pi` and `~/.pi/agent/{npm,git}` from
@@ -82,16 +82,16 @@ from `{core.AGENT_CACHE}/{core.ARCH}/pi` and `~/.pi/agent/{npm,git}` from
 
 ## Worked example
 
-A hypothetical `gemini` agent (npm package `@google/gemini-cli`, config in
+A hypothetical `gemini` harness (npm package `@google/gemini-cli`, config in
 `~/.gemini`, forwards a `GEMINI_API_KEY`):
 
 ```python
-# agtbox/agents/gemini.py
+# agtbox/harnesses/gemini.py
 from agtbox import core
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
-class Gemini(Agent):
+class Gemini(Harness):
     name = "gemini"
     packages = ("@google/gemini-cli",)
     env_forward = ("GEMINI_API_KEY",)

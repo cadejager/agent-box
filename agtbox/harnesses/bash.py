@@ -1,7 +1,7 @@
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
-class Bash(Agent):
+class Bash(Harness):
     """An audit shell inside the sandbox: the system bash, no toolchain binary,
     no config, no packages."""
     name = "bash"

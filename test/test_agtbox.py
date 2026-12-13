@@ -96,13 +96,13 @@ class LauncherTest(unittest.TestCase):
 
     def launch(self, *args, **kw):
         """Run agtbox; return (returncode, argv_list, stderr). argv_list is the
-        ARG: words the stubbed engine was exec'd with for the agent run."""
+        ARG: words the stubbed engine was exec'd with for the harness run."""
         p = self._run(list(args), **kw)
         argv = [ln[4:] for ln in p.stdout.splitlines() if ln.startswith("ARG:")]
         return p.returncode, argv, p.stderr
 
     def launch_capture(self, *args, **kw):
-        """Like launch() but split the stub output by phase: .argv (agent run),
+        """Like launch() but split the stub output by phase: .argv (harness run),
         .inst (toolchain install), .build (image build/rm)."""
         p = self._run(list(args), **kw)
 
@@ -159,7 +159,7 @@ class BwrapArgv(LauncherTest):
         ]:
             self.assertArg(argv, str(src))
             self.assertArg(argv, str(dst))
-        # project + agent bin + verbatim tool args + terminator
+        # project + harness bin + verbatim tool args + terminator
         self.assertArg(argv, str(self.app))
         self.assertArg(argv, str(self.tools / "bin/claude"))
         self.assertArg(argv, "--resume")
@@ -223,7 +223,7 @@ class PodmanArgv(LauncherTest):
         self.assertArg(argv, f"{cfg}/ssh:{self.home}/.ssh")
         self.assertArg(argv, f"{self.app}:{self.app}")
         self.assertArg(argv, f"{self.ro}:{self.ro}:ro")
-        # image, agent bin, verbatim args, terminator
+        # image, harness bin, verbatim args, terminator
         self.assertArg(argv, "agent-box")
         self.assertArg(argv, str(self.tools / "bin/opencode"))
         self.assertArg(argv, "--session")
@@ -305,7 +305,7 @@ class Tools(LauncherTest):
         oc = str(self.tools / "bin/opencode")
         first = argv.index(oc)
         self.assertEqual(argv[first:first + 5], [oc, "service", "set", "disabled", "true"])
-        self.assertEqual(argv.count(oc), 2)          # setup run, then the agent run
+        self.assertEqual(argv.count(oc), 2)          # setup run, then the harness run
         self.assertEqual(argv[-2:], [oc, "--standalone"])
 
     def test_claude_has_no_setup_run(self):
@@ -389,7 +389,7 @@ class Bash(LauncherTest):
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
                                     "-r", str(self.ro), "bash", "--", "-c", "echo hi")
         self.assertEqual(rc, 0, err)
-        # the locked-down sandbox is the same as for the agents
+        # the locked-down sandbox is the same as for the harnesses
         self.assertArg(argv, "--clearenv")
         for d in ("/usr", "/etc"):
             self.assertArg(argv, d)
@@ -410,15 +410,15 @@ class Bash(LauncherTest):
 
 
 class Passthrough(LauncherTest):
-    def test_dash_leading_agent_arg_passes_through(self):
-        # everything after `--` reaches the agent verbatim, incl. `-`-leading args
+    def test_dash_leading_harness_arg_passes_through(self):
+        # everything after `--` reaches the harness verbatim, incl. `-`-leading args
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app),
                                     "codex", "--", "--weird-flag")
         self.assertEqual(rc, 0, err)
         self.assertArg(argv, "--weird-flag")
 
-    def test_double_dash_separates_agent_args(self):
-        # `agtbox <tool> -- <agent args>`: the args after `--` go to the agent.
+    def test_double_dash_separates_harness_args(self):
+        # `agtbox <harness> -- <harness args>`: the args after `--` go to the harness.
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
                                     "claude", "--", "--resume", "X")
         self.assertEqual(rc, 0, err)
@@ -519,7 +519,7 @@ class InstallTrigger(LauncherTest):
         self.assertEqual(r.rc, 0, r.err)
         self.assertTrue(r.inst, "a missing .stamp must trigger install")
         self.assertIn("AGT_NPM_PKGS", r.inst)
-        self.assertTrue(r.argv, "the agent should still run after install")
+        self.assertTrue(r.argv, "the harness should still run after install")
 
     def test_seeded_toolchain_skips_install(self):
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
@@ -551,8 +551,8 @@ class InstallTrigger(LauncherTest):
 class InstallEnv(LauncherTest):
     """The install env is the same for every sandbox: AGENT_ENV (npm/uv routing)
     + the generic proxy/locale forwards when set + the AGT_* inputs. The
-    agent-specific API/config vars are NOT passed to install -- it never runs the
-    agent, only downloads node + the npm package."""
+    harness-specific API/config vars are NOT passed to install -- it never runs the
+    harness, only downloads node + the npm package."""
 
     def setUp(self):
         super().setUp()
@@ -563,13 +563,13 @@ class InstallEnv(LauncherTest):
         self.assertEqual(r.rc, 0, r.err)
         self.assertIn(f"HOME={self.home}", r.inst)            # AGENT_ENV routing
         self.assertIn(f"AGT_TOOLS={self.tools}", r.inst)      # AGT_* inputs
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1", r.inst)  # no agent vars
+        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1", r.inst)  # no harness vars
 
     def test_bwrap_install_env(self):
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(r.rc, 0, r.err)
         self.assertIn("AGT_NPM_PKGS", r.inst)                 # AGT_* inputs
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", r.inst)   # no agent vars
+        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", r.inst)   # no harness vars
 
     def test_proxy_forwarded_to_install_on_both_sandboxes(self):
         # The fix: a host proxy reaches the install for BOTH sandboxes (podman used
@@ -628,15 +628,15 @@ class NoEngine(LauncherTest):
 
 
 class CollidingFlag(LauncherTest):
-    def test_agent_arg_colliding_with_launcher_flag_passes_through(self):
-        # `-a /x` after `--` goes to the agent verbatim, NOT to the launcher.
+    def test_harness_arg_colliding_with_launcher_flag_passes_through(self):
+        # `-a /x` after `--` goes to the harness verbatim, NOT to the launcher.
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
                                     "claude", "--", "-a", "/x")
         self.assertEqual(rc, 0, err)
         self.assertArg(argv, "--chdir")
         self.assertArg(argv, str(self.app))         # project is still the pre-tool -a value
         bin_i = argv.index(str(self.tools / "bin/claude"))
-        self.assertEqual(argv[bin_i + 1:], ["-a", "/x"])   # -a /x sits after the agent bin
+        self.assertEqual(argv[bin_i + 1:], ["-a", "/x"])   # -a /x sits after the harness bin
 
 
 class ShimEntryPoint(unittest.TestCase):
@@ -659,12 +659,12 @@ class ShimEntryPoint(unittest.TestCase):
         p = self._run_shim("-h")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("usage:", p.stdout.lower())
-        for agent in ("bash", "claude", "codex", "opencode", "pi"):
-            self.assertIn(agent, p.stdout)         # dynamically-discovered agent choices
+        for harness in ("bash", "claude", "codex", "opencode", "pi"):
+            self.assertIn(harness, p.stdout)         # dynamically-discovered harness choices
         for flag in ("-s", "-w", "-u"):
             self.assertIn(flag, p.stdout)          # renamed/new flags surfaced
 
-    def test_bad_agent_via_shim_exits_2(self):
+    def test_bad_harness_via_shim_exits_2(self):
         p = self._run_shim("frobnicate")
         self.assertEqual(p.returncode, 2)          # argparse bad-choice, through the shim
 

@@ -4,15 +4,15 @@ import sys
 
 from agtbox import core
 from agtbox.context import RunContext
-from agtbox.discovery import discover_agents, discover_sandboxes
+from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.install import ensure_tools
 
 
-def build_parser(sandbox_names, agent_names):
+def build_parser(sandbox_names, harness_names):
     p = argparse.ArgumentParser(
         prog="agtbox.py", allow_abbrev=False,
         description="Run an AI coding agent in an unprivileged sandbox.",
-        epilog="Pass agent args after `--`, e.g. `%(prog)s claude -- --resume`.")
+        epilog="Pass harness args after `--`, e.g. `%(prog)s claude -- --resume`.")
     p.add_argument("-a", dest="app_dir", default=os.getcwd(), metavar="DIR",
                    help="project directory, bound at the same path inside (default: cwd)")
     p.add_argument("-w", dest="volumes", action="append", default=[], metavar="VOL",
@@ -24,9 +24,9 @@ def build_parser(sandbox_names, agent_names):
     p.add_argument("-b", dest="rebuild", action="store_true",
                    help="rebuild the sandbox image (no-op for sandboxes without one)")
     p.add_argument("-u", "--update", dest="update", action="store_true",
-                   help="refresh the toolchain + the agent's packages, then run")
-    p.add_argument("agent", choices=tuple(agent_names),
-                   help="the agent to run (or `bash` for an audit shell)")
+                   help="refresh the toolchain + the harness's packages, then run")
+    p.add_argument("harness", choices=tuple(harness_names),
+                   help="the harness to run (or `bash` for an audit shell)")
     return p
 
 
@@ -54,21 +54,21 @@ def main(argv=None):
         left, extra = argv, []
 
     sandboxes = discover_sandboxes()
-    agents = discover_agents()
-    ns = build_parser(list(sandboxes), list(agents)).parse_args(left)
+    harnesses = discover_harnesses()
+    ns = build_parser(list(sandboxes), list(harnesses)).parse_args(left)
 
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
-    agent = agents[ns.agent]()
+    harness = harnesses[ns.harness]()
 
     app_dir, volumes, ro_volumes = core.normalize_paths(ns.app_dir, ns.volumes, ns.ro_volumes)
-    binds = [*core.SHARED_BINDS, *agent.binds]
-    env = core.resolve_env(agent.env_forward, agent.env_literal)
+    binds = [*core.SHARED_BINDS, *harness.binds]
+    env = core.resolve_env(harness.env_forward, harness.env_literal)
     core.ensure_sources(binds)
-    ctx = RunContext(agent=agent, binds=binds, env=env, app_dir=app_dir,
+    ctx = RunContext(harness=harness, binds=binds, env=env, app_dir=app_dir,
                      volumes=volumes, ro_volumes=ro_volumes, extra_args=extra)
 
     if ns.rebuild:
         sandbox.rebuild()
     sandbox.prepare(ctx)
-    ensure_tools(agent, sandbox, force=ns.update)
-    agent.run(sandbox, ctx)
+    ensure_tools(harness, sandbox, force=ns.update)
+    harness.run(sandbox, ctx)

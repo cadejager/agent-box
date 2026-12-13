@@ -4,13 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from agtbox import discovery
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
 class Discovery(unittest.TestCase):
-    def test_finds_all_agents_sorted(self):
-        agents = discovery.discover_agents()
-        self.assertEqual(list(agents), ["bash", "claude", "codex", "omos", "opencode", "pi"])
+    def test_finds_all_harnesses_sorted(self):
+        harnesses = discovery.discover_harnesses()
+        self.assertEqual(list(harnesses), ["bash", "claude", "codex", "omos", "opencode", "pi"])
 
     def test_finds_all_sandboxes_sorted(self):
         self.assertEqual(list(discovery.discover_sandboxes()), ["bwrap", "podman"])
@@ -20,8 +20,8 @@ class Discovery(unittest.TestCase):
         # DEFINES it -- so a future plugin importing another's class to subclass it
         # can't re-register the imported class from the wrong module. Each plugin
         # lives in agtbox.<kind>.<name>, so its class's __module__ must match.
-        for name, cls in discovery.discover_agents().items():
-            self.assertEqual(cls.__module__, f"agtbox.agents.{name}")
+        for name, cls in discovery.discover_harnesses().items():
+            self.assertEqual(cls.__module__, f"agtbox.harnesses.{name}")
         for name, cls in discovery.discover_sandboxes().items():
             self.assertEqual(cls.__module__, f"agtbox.sandboxes.{name}")
 
@@ -43,17 +43,17 @@ class DiscoveryGuards(unittest.TestCase):
         for m in [m for m in sys.modules if m == "fakeplugins" or m.startswith("fakeplugins.")]:
             del sys.modules[m]
         import fakeplugins
-        return discovery._discover(fakeplugins, Agent)
+        return discovery._discover(fakeplugins, Harness)
 
     def test_duplicate_name_exits(self):
-        src = "from agtbox.agents.base import Agent\nclass {c}(Agent):\n    name = 'dup'\n"
+        src = "from agtbox.harnesses.base import Harness\nclass {c}(Harness):\n    name = 'dup'\n"
         with self.assertRaises(SystemExit):
             self._discover_pkg({"a": src.format(c="A"), "b": src.format(c="B")})
 
     def test_empty_name_exits(self):
         with self.assertRaises(SystemExit):
-            self._discover_pkg({"a": "from agtbox.agents.base import Agent\n"
-                                     "class A(Agent):\n    name = ''\n"})
+            self._discover_pkg({"a": "from agtbox.harnesses.base import Harness\n"
+                                     "class A(Harness):\n    name = ''\n"})
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 from agtbox import core
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 
 
-class Claude(Agent):
+class Claude(Harness):
     name = "claude"
     packages = ("@anthropic-ai/claude-code",)
     env_forward = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",

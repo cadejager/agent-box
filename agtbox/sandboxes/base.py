@@ -12,12 +12,12 @@ CAPTURE_TIMEOUT_CODE = 124  # like timeout(1)
 
 class SignalGuard:
     """The launcher's signal handling for a sandbox lifetime that spans several
-    children (setup, credential commands, the agent).
+    children (setup, credential commands, the harness).
 
-    SIGTERM/SIGHUP go to the attached child. Unless that child is the agent
+    SIGTERM/SIGHUP go to the attached child. Unless that child is the harness
     (attached with deliver_pending=True) they are also recorded in `pending`, and
-    the agent receives every recorded signal when it is attached: a SIGTERM that
-    stops setup or a credential command must still stop the agent that would
+    the harness receives every recorded signal when it is attached: a SIGTERM that
+    stops setup or a credential command must still stop the harness that would
     start next. Credential commands never receive signals sent before they ran.
     A terminal hangup can signal only the launcher as session leader, so SIGHUP
     must be forwarded. SIGINT runs a Python no-op: terminal Ctrl-C already reaches
@@ -28,13 +28,13 @@ class SignalGuard:
     def __init__(self):
         self.child = None
         self.pending = []
-        self._child_is_agent = False
+        self._child_is_harness = False
         self._previous = {}
 
     def _forward(self, signum, frame):
         if self.child is not None:
             self.child.send_signal(signum)
-        if self.child is None or not self._child_is_agent:
+        if self.child is None or not self._child_is_harness:
             self.pending.append(signum)
 
     @staticmethod
@@ -54,8 +54,8 @@ class SignalGuard:
 
     def attach(self, child, deliver_pending):
         # Mark the child's role before publishing it, so a signal landing between
-        # the two assignments is not both forwarded to the agent and recorded.
-        self._child_is_agent = deliver_pending
+        # the two assignments is not both forwarded to the harness and recorded.
+        self._child_is_harness = deliver_pending
         self.child = child
         if deliver_pending:
             pending, self.pending = self.pending, []
@@ -65,7 +65,7 @@ class SignalGuard:
     def detach(self):
         # Unpublish the child first: from then on every signal is recorded.
         self.child = None
-        self._child_is_agent = False
+        self._child_is_harness = False
 
 
 class Sandbox(ABC):
@@ -88,7 +88,7 @@ class Sandbox(ABC):
     def install(self, script, pairs): ...
 
     def command(self, ctx):
-        return [ctx.agent.bin, *ctx.agent.default_args, *ctx.extra_args]
+        return [ctx.harness.bin, *ctx.harness.default_args, *ctx.extra_args]
 
     def prepare(self, ctx):
         pass
@@ -181,9 +181,9 @@ class Sandbox(ABC):
         return child.returncode, out
 
     def run_setup(self, ctx):
-        if not ctx.agent.setup_args:
+        if not ctx.harness.setup_args:
             return
-        argv = self.build_run_argv(ctx, [ctx.agent.bin, *ctx.agent.setup_args])
+        argv = self.build_run_argv(ctx, [ctx.harness.bin, *ctx.harness.setup_args])
         if subprocess.run(argv, check=False).returncode != 0:
-            print(f"Agent Box: warning: `{ctx.agent.name} {' '.join(ctx.agent.setup_args)}` "
+            print(f"Agent Box: warning: `{ctx.harness.name} {' '.join(ctx.harness.setup_args)}` "
                   "failed; launching anyway.", file=sys.stderr)

@@ -5,7 +5,7 @@ import agtbox.core as _canon_core
 
 def fresh_core(home):
     """Load a SEPARATE copy of agtbox.core under a throwaway module name with HOME
-    pointed at `home`. Must NOT reload the canonical agtbox.core: agents/sandboxes
+    pointed at `home`. Must NOT reload the canonical agtbox.core: harnesses/sandboxes
     import `from agtbox import core` and read its constants live, so reloading the
     real module would leave them pointing at this (soon-deleted) tmp tree. Loading a
     distinct module name leaves the canonical module untouched."""
@@ -71,14 +71,14 @@ class Helpers(unittest.TestCase):
 
 
 class ResolveEnv(unittest.TestCase):
-    def test_generic_plus_agent_forward_only_when_set(self):
+    def test_generic_plus_harness_forward_only_when_set(self):
         from agtbox import core
         os.environ.pop("ANTHROPIC_API_KEY", None)
         os.environ["LANG"] = "en_US.UTF-8"
         pairs = dict(core.resolve_env(["ANTHROPIC_API_KEY"], ["X=1"]))
         self.assertEqual(pairs["LANG"], "en_US.UTF-8")   # generic forward, set
-        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # agent forward, unset
-        self.assertEqual(pairs["X"], "1")                 # agent literal
+        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # harness forward, unset
+        self.assertEqual(pairs["X"], "1")                 # harness literal
         os.environ["ANTHROPIC_API_KEY"] = "sek"
         pairs = dict(core.resolve_env(["ANTHROPIC_API_KEY"], []))
         self.assertEqual(pairs["ANTHROPIC_API_KEY"], "sek")

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from agtbox import core
-from agtbox.agents.base import Agent
+from agtbox.harnesses.base import Harness
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
 from agtbox.opencode_store import (ensure_master_dir, master_lock_path,
                                    merge_credentials, parse_credentials,
@@ -60,7 +60,7 @@ def uses_network_path(data):
     return fstype in NETWORK_FSTYPES
 
 
-class Opencode(Agent):
+class Opencode(Harness):
     name = "opencode"
     packages = ("@opencode/cli",)
     obsolete_packages = ("opencode-ai",)
@@ -134,8 +134,8 @@ class Opencode(Agent):
         if failure:
             warn(f"`opencode auth import` failed ({failure}); this project starts "
                  "without saved credentials; log in here once to fix it.")
-            # The agent has not run and the lock is held: these files can only
-            # hold what the failed import just created. The agent then creates a
+            # The harness has not run and the lock is held: these files can only
+            # hold what the failed import just created. The harness then creates a
             # fresh database, so this project is not seeded again later.
             for suffix in ("", "-wal", "-shm"):
                 Path(f"{db}{suffix}").unlink(missing_ok=True)

@@ -147,7 +147,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="agtbox-podman-timeout-", dir=core.HOME))
     tag = uuid.uuid4().hex[:8]
     names = {key: f"agtbox-timeout-{key}-{tag}" for key in "ABCD"}
-    ctx = RunContext(agent=None, binds=[], env=[("HOME", core.HOME)], app_dir=str(work))
+    ctx = RunContext(harness=None, binds=[], env=[("HOME", core.HOME)], app_dir=str(work))
     Podman().prepare(ctx)  # builds the image if missing, like a normal launch
 
     scenarios = {

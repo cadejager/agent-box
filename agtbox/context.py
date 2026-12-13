@@ -2,12 +2,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from agtbox.agents.base import Agent
+    from agtbox.harnesses.base import Harness
 
 
 @dataclass
 class RunContext:
-    agent: "Agent"
+    harness: "Harness"
     binds: list
     env: list                      # list[tuple[str, str]], mutable (prepare may append)
     app_dir: str
