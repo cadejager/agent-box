@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import pty
@@ -12,12 +13,11 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox import opencode_store as store
-from agtbox.harnesses.opencode import NETWORK_FSTYPES, Opencode, lock_held_exit
+from agtbox.harnesses.opencode import (NETWORK_FSTYPES, Opencode, lock_held_exit,
+                                       project_id)
 from agtbox.context import RunContext
 from agtbox.home import Home
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
-from agtbox.sandboxes.base import SignalGuard
 
 
 class FilesystemType(unittest.TestCase):
@@ -50,34 +50,44 @@ class FilesystemType(unittest.TestCase):
                  mock.patch("agtbox.locking.subprocess.run", side_effect=error):
                 self.assertIsNone(filesystem_type("/database"))
 
-    def test_macos_uses_deepest_mount_and_respects_path_boundaries(self):
-        output = """/dev/disk1 on / (apfs, local)
-server:/home on /Users/shared home (nfs, nodev)
-/dev/disk2 on /Users/shared home/local (apfs, local)
-"""
-        for path, expected in (("/Users/shared home/db", "nfs"),
-                               ("/Users/shared home", "nfs"),
-                               ("/Users/shared home/local/db", "apfs"),
-                               ("/Users/shared home/locality/db", "nfs"),
-                               ("/Users/shared home2/db", "apfs"), ("/", "apfs")):
-            with self.subTest(path=path), \
-                 mock.patch("agtbox.locking.sys.platform", "darwin"), \
-                 mock.patch("agtbox.locking.os.path.realpath", return_value=path), \
-                 mock.patch("agtbox.locking.subprocess.run", return_value=mock.Mock(stdout=output)) as run:
-                self.assertEqual(filesystem_type(path), expected)
-                self.assertEqual(run.call_args.args[0], ["/sbin/mount"])
-
-    def test_unreadable_mount_listing_is_unknown(self):
+    def test_non_linux_is_unknown(self):
         with mock.patch("agtbox.locking.sys.platform", "darwin"), \
-             mock.patch("agtbox.locking.subprocess.run", return_value=mock.Mock(stdout="invalid")):
+             mock.patch("agtbox.locking.subprocess.run") as run:
             self.assertIsNone(filesystem_type("/database"))
+        run.assert_not_called()
 
 
-CRED = {"id": "cred_1", "integrationID": "openai", "label": "API key",
-        "active": True, "value": {"type": "key", "key": "sk-test"}}
+class ProjectId(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+
+    def test_basename_is_sanitized_and_hash_is_sha256_of_realpath(self):
+        project = self.root / "my proj!"
+        project.mkdir()
+        digest = hashlib.sha256(os.fsencode(str(project))).hexdigest()[:12]
+        self.assertEqual(project_id(str(project)), f"my_proj_-{digest}")
+
+    def test_filesystem_root(self):
+        self.assertRegex(project_id("/"), r"^root-[0-9a-f]{12}$")
+
+    def test_symlink_resolves_to_the_same_id(self):
+        project = self.root / "project"
+        project.mkdir()
+        link = self.root / "link"
+        link.symlink_to(project, target_is_directory=True)
+        self.assertEqual(project_id(str(link)), project_id(str(project)))
+
+    def test_same_basename_in_different_dirs_differs(self):
+        a, b = self.root / "a" / "app", self.root / "b" / "app"
+        a.mkdir(parents=True)
+        b.mkdir(parents=True)
+        self.assertNotEqual(project_id(str(a)), project_id(str(b)))
+        self.assertTrue(project_id(str(a)).startswith("app-"))
 
 
-class SharedStorage(unittest.TestCase):
+class Layouts(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -86,69 +96,54 @@ class SharedStorage(unittest.TestCase):
                                     AGENT_BOX=str(self.home / ".agent-box"))
         patch.start()
         self.addCleanup(patch.stop)
-        env = mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("AGTBOX_OPENCODE_NETFS", None)
         self.box = Home(base=str(self.home / ".agent-box/home"), arch="x86_64",
                         sandbox_home=str(self.home))
-        self.hid = self.box.id
         self.data = Path(self.box.root) / ".local/share/opencode"
         self.projects = self.data / "projects"
         self.data.mkdir(parents=True)
         self.project = self.home / "project"
         self.project.mkdir()
 
-    def context(self, path=None):
+    def context(self, path=None, mode="per-project"):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
                           env=core.resolve_env(harness.env_forward, harness.env_literal),
-                          app_dir=str(path or self.project))
+                          app_dir=str(path or self.project), opencode_db=mode)
 
     def files(self, path=None):
-        pid = store.project_id(str(path or self.project))
+        pid = project_id(str(path or self.project))
         return pid, self.projects / f"{pid}.db", self.projects / f"{pid}.lock"
 
-    def sandbox(self, exported="[]", export_code=0, import_code=0, harness_code=0,
-                creates_db=True):
-        """A stub sandbox: the harness and a failed/successful import create the DB."""
+    def sandbox(self, harness_code=0):
+        """A stub sandbox whose harness run creates the project's database."""
         sandbox = mock.Mock()
 
-        def capture(ctx, cmd, stdin=None, timeout=None, guard=None):
-            db = self.data / dict(ctx.env)["OPENCODE_DB"]
-            if cmd[1:3] == ["auth", "import"]:
-                for suffix in ("", "-wal", "-shm"):
-                    Path(f"{db}{suffix}").touch()
-                return import_code, ""
-            return export_code, exported
-
-        def wait(ctx, guard=None):
-            if creates_db:
-                (self.data / dict(ctx.env)["OPENCODE_DB"]).touch()
+        def wait(ctx):
+            (self.data / dict(ctx.env)["OPENCODE_DB"]).touch()
             return harness_code
 
-        sandbox.capture.side_effect = capture
         sandbox.wait.side_effect = wait
         return sandbox
 
-    def launch(self, sandbox, ctx=None, fstype="nfs"):
-        """Run the harness; return (exit code, stderr text)."""
-        ctx = ctx or self.context()
-        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value=fstype), \
-             mock.patch("agtbox.harnesses.opencode.sys.stderr") as err, \
-             self.assertRaises(SystemExit) as result:
-            ctx.harness.run(sandbox, ctx)
-        return result.exception.code, "".join(c.args[0] for c in err.write.call_args_list)
+    def run_harness(self, sandbox, ctx, fstype="ext4"):
+        """Run the harness; return (SystemExit code or None, stderr text, detect mock)."""
+        with mock.patch("agtbox.harnesses.opencode.filesystem_type",
+                        return_value=fstype) as detect, \
+             mock.patch("agtbox.harnesses.opencode.sys.stderr") as err:
+            try:
+                ctx.harness.run(sandbox, ctx)
+                code = None
+            except SystemExit as exit_:
+                code = exit_.code
+        return code, "".join(c.args[0] for c in err.write.call_args_list), detect
 
-    def commands(self, sandbox):
-        return [c.args[1][1:3] for c in sandbox.capture.call_args_list]
+    def launch(self, sandbox, ctx=None):
+        code, err, _ = self.run_harness(sandbox, ctx or self.context())
+        return code, err
 
     def test_data_dir_is_plain_files_in_the_home(self):
         self.assertFalse(hasattr(Opencode(), "binds"))
-        sandbox = mock.Mock()
-        with mock.patch("agtbox.harnesses.opencode.filesystem_type",
-                        return_value="ext4") as detect:
-            Opencode().run(sandbox, self.context())
+        _, _, detect = self.run_harness(mock.Mock(), self.context(mode=""))
         detect.assert_called_once_with(self.data)
 
     def test_fresh_home_data_dir_is_created_before_detection(self):
@@ -156,8 +151,88 @@ class SharedStorage(unittest.TestCase):
         seen = []
         with mock.patch("agtbox.harnesses.opencode.filesystem_type",
                         side_effect=lambda path: seen.append(path.is_dir()) or "ext4"):
-            Opencode().run(mock.Mock(), self.context())
+            Opencode().run(mock.Mock(), self.context(mode=""))
         self.assertEqual(seen, [True])
+
+    def test_unset_local_or_unknown_execs_shared(self):
+        for fstype in ("ext2/ext3", "xfs", "tmpfs", None):
+            with self.subTest(fstype=fstype):
+                ctx, sandbox = self.context(mode=""), mock.Mock()
+                code, err, _ = self.run_harness(sandbox, ctx, fstype)
+                self.assertIsNone(code)
+                self.assertEqual(sandbox.method_calls,
+                                 [mock.call.run_setup(ctx), mock.call.run(ctx)])
+                self.assertNotIn("OPENCODE_DB", dict(ctx.env))
+                self.assertFalse(self.projects.exists())
+                self.assertEqual(err, "")
+
+    def test_unset_on_network_refuses_before_any_sandbox_command(self):
+        for fstype in sorted(NETWORK_FSTYPES):
+            with self.subTest(fstype=fstype):
+                sandbox = mock.Mock()
+                code, _, _ = self.run_harness(sandbox, self.context(mode=""), fstype)
+                for text in (str(self.data), f"({fstype})", '"opencode_db": "per-project"',
+                             '"opencode_db": "shared"', "~/.agent-box/config.json"):
+                    self.assertIn(text, code)
+                self.assertEqual(sandbox.method_calls, [])
+                self.assertFalse(self.projects.exists())
+
+    def test_network_fstypes(self):
+        self.assertEqual(NETWORK_FSTYPES, frozenset(
+            {"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph"}))
+
+    def test_shared_skips_detection(self):
+        ctx, sandbox = self.context(mode="shared"), mock.Mock()
+        code, _, detect = self.run_harness(sandbox, ctx, "nfs")
+        self.assertIsNone(code)
+        detect.assert_not_called()
+        self.assertEqual(sandbox.method_calls, [mock.call.run_setup(ctx), mock.call.run(ctx)])
+        self.assertNotIn("OPENCODE_DB", dict(ctx.env))
+
+    def test_per_project_skips_detection_and_uses_lock(self):
+        pid, db, lock = self.files()
+        ctx, sandbox = self.context(), mock.Mock()
+
+        def while_locked(ctx):
+            self.assertTrue(lock.exists())
+            with self.assertRaises(LockHeld), launch_lock(lock, "/other/project"):
+                self.fail("same project entered twice")
+            db.touch()
+            return 7
+
+        sandbox.wait.side_effect = while_locked
+        code, err, detect = self.run_harness(sandbox, ctx, "nfs")
+        self.assertEqual(code, 7)
+        detect.assert_not_called()
+        self.assertEqual(dict(ctx.env)["OPENCODE_DB"], f"projects/{pid}.db")
+        self.assertEqual((self.projects / f"{pid}.path").read_text(), f"{self.project}\n")
+        self.assertFalse(lock.exists())
+        self.assertEqual([c[0] for c in sandbox.method_calls], ["run_setup", "wait"])
+        self.assertIn(str(lock), err)
+        self.assertIn(str(db), err)
+
+    def test_per_project_failure_releases_lock_and_leaves_database_alone(self):
+        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm"):
+            (self.data / name).write_text("existing contents")
+        _, db, lock = self.files()
+        for stage in ("run_setup", "wait"):
+            with self.subTest(stage=stage), \
+                 mock.patch("agtbox.harnesses.opencode.sys.stderr"):
+                ctx, sandbox = self.context(), mock.Mock()
+                getattr(sandbox, stage).side_effect = OSError("cannot launch")
+                with self.assertRaisesRegex(OSError, "cannot launch"):
+                    ctx.harness.run(sandbox, ctx)
+                self.assertFalse(lock.exists())
+                self.assertFalse(db.exists())
+        with self.subTest(stage="nonzero exit"):
+            ctx, sandbox = self.context(), mock.Mock()
+            sandbox.wait.return_value = 1
+            code, _ = self.launch(sandbox, ctx)
+            self.assertEqual(code, 1)
+            self.assertFalse(lock.exists())
+            self.assertFalse(db.exists())
+        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm"):
+            self.assertEqual((self.data / name).read_text(), "existing contents")
 
     def outside(self):
         out = self.home / "outside"
@@ -169,20 +244,16 @@ class SharedStorage(unittest.TestCase):
         out = self.outside()
         self.data.rmdir()
         self.data.symlink_to(out)
-        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="ext4"), \
-             self.assertRaises(SystemExit) as cm:
-            Opencode().run(mock.Mock(), self.context())
-        self.assertIn(str(self.data), str(cm.exception))
+        code, _ = self.launch(mock.Mock())
+        self.assertIn(str(self.data), code)
         self.assertEqual(sorted(os.listdir(out)), ["marker"])
 
     def test_symlinked_projects_dir_is_refused(self):
         out = self.outside()
         self.projects.symlink_to(out)
         sandbox = self.sandbox()
-        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="nfs"), \
-             self.assertRaises(SystemExit) as cm:
-            Opencode().run(sandbox, self.context())
-        self.assertIn(str(self.projects), str(cm.exception))
+        code, _ = self.launch(sandbox)
+        self.assertIn(str(self.projects), code)
         self.assertEqual(sorted(os.listdir(out)), ["marker"])
         sandbox.wait.assert_not_called()
 
@@ -200,28 +271,6 @@ class SharedStorage(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.projects)),
                          sorted([f"{pid}.path", f"{pid}.db"]))
 
-    def test_master_dir_leaves_agent_box_private(self):
-        old = os.umask(0o002)
-        try:
-            store.ensure_master_dir(self.hid)
-        finally:
-            os.umask(old)
-        self.assertEqual(os.stat(core.AGENT_BOX).st_mode & 0o777, 0o700)
-
-    def test_master_is_outside_the_home(self):
-        for path in (store.master_path(self.hid), store.master_lock_path(self.hid)):
-            self.assertFalse(path.is_relative_to(self.box.root), path)
-            self.assertTrue(path.is_relative_to(Path(core.AGENT_BOX) / "opencode" / self.hid))
-
-    def test_master_is_per_home(self):
-        other = Home(base=str(self.home / "other-home"), arch="x86_64",
-                     sandbox_home=str(self.home))
-        store.write_master(other.id, [CRED])
-        sandbox = self.sandbox()
-        self.launch(sandbox)
-        self.assertEqual(self.commands(sandbox), [["auth", "export"]])  # nothing to seed
-        self.assertIsNone(store.read_master(self.hid))
-
     def test_host_database_override_is_not_forwarded(self):
         with mock.patch.dict(os.environ, {"OPENCODE_DB": "/different.db"}):
             ctx = self.context()
@@ -229,66 +278,6 @@ class SharedStorage(unittest.TestCase):
             self.launch(self.sandbox(), ctx)
         pid, _, _ = self.files()
         self.assertEqual(dict(ctx.env)["OPENCODE_DB"], f"projects/{pid}.db")
-
-    def test_local_storage_uses_exec_without_lock(self):
-        for fstype in ("ext2/ext3", "xfs", "apfs", "tmpfs"):
-            ctx = self.context()
-            sandbox = mock.Mock()
-            with self.subTest(fstype=fstype), \
-                 mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value=fstype) as detect:
-                ctx.harness.run(sandbox, ctx)
-                detect.assert_called_once_with(self.data)
-                self.assertEqual(sandbox.method_calls, [mock.call.run_setup(ctx), mock.call.run(ctx)])
-                self.assertNotIn("OPENCODE_DB", dict(ctx.env))
-                self.assertFalse(self.projects.exists())
-
-    def test_network_path_uses_per_project_database_and_lock(self):
-        pid, db, lock = self.files()
-        for fstype in (*sorted(NETWORK_FSTYPES), None):
-            ctx = self.context()
-            sandbox = self.sandbox(harness_code=7)
-
-            def while_locked(ctx, guard=None):
-                self.assertTrue(lock.exists())
-                self.assertIsInstance(guard, SignalGuard)
-                with self.assertRaises(LockHeld), launch_lock(lock, "/other/project"):
-                    self.fail("same project entered twice")
-                db.touch()
-                return 7
-
-            sandbox.wait.side_effect = while_locked
-            with self.subTest(fstype=fstype):
-                code, err = self.launch(sandbox, ctx, fstype)
-                self.assertEqual(code, 7)
-                self.assertEqual(dict(ctx.env)["OPENCODE_DB"], f"projects/{pid}.db")
-                self.assertEqual((self.projects / f"{pid}.path").read_text(),
-                                 f"{self.project}\n")
-                self.assertFalse(lock.exists())
-                sandbox.run.assert_not_called()  # exec would discard cleanup
-                self.assertIn(str(lock), err)
-                self.assertEqual("cannot determine filesystem type" in err, fstype is None)
-
-    def test_signal_guard_spans_setup_harness_and_export(self):
-        seen = []
-        sandbox = self.sandbox()
-        sandbox.run_setup.side_effect = lambda ctx: seen.append(signal.getsignal(signal.SIGTERM))
-        wait, capture = sandbox.wait.side_effect, sandbox.capture.side_effect
-
-        def record_wait(ctx, guard=None):
-            seen.append(signal.getsignal(signal.SIGTERM))
-            return wait(ctx, guard)
-
-        def record_capture(ctx, cmd, **kwargs):
-            seen.append(signal.getsignal(signal.SIGTERM))
-            return capture(ctx, cmd, **kwargs)
-
-        sandbox.wait.side_effect, sandbox.capture.side_effect = record_wait, record_capture
-        before = signal.getsignal(signal.SIGTERM)
-        self.launch(sandbox)
-        self.assertEqual(len(seen), 3)                      # setup, harness, export
-        self.assertTrue(all(h == seen[0] for h in seen))
-        self.assertIsInstance(seen[0].__self__, SignalGuard)
-        self.assertEqual(signal.getsignal(signal.SIGTERM), before)
 
     def test_different_projects_run_concurrently(self):
         other = self.home / "other"
@@ -319,158 +308,6 @@ class SharedStorage(unittest.TestCase):
         with launch_lock(lock, str(self.project)):
             code, _ = self.launch(self.sandbox(), self.context(link))
         self.assertIn("already locked", code)
-
-    def test_new_project_is_seeded_from_master_on_stdin(self):
-        store.write_master(self.hid, [CRED])
-        sandbox = self.sandbox()
-        self.launch(sandbox)
-        self.assertEqual(self.commands(sandbox), [["auth", "import"], ["auth", "export"]])
-        seed = sandbox.capture.call_args_list[0]
-        self.assertEqual(seed.args[1][1:], ["auth", "import", "--standalone"])
-        self.assertEqual(json.loads(seed.kwargs["stdin"]), [CRED])
-        self.assertEqual(seed.kwargs["timeout"], 60)
-        self.assertEqual([c[0] for c in sandbox.method_calls],
-                         ["run_setup", "capture", "wait", "capture"])
-
-    def test_existing_project_is_not_seeded(self):
-        store.write_master(self.hid, [CRED])
-        _, db, _ = self.files()
-        self.projects.mkdir(parents=True)
-        db.touch()
-        sandbox = self.sandbox()
-        self.launch(sandbox)
-        self.assertEqual(self.commands(sandbox), [["auth", "export"]])
-
-    def test_no_master_and_no_database_means_no_credential_commands(self):
-        sandbox = self.sandbox(creates_db=False)
-        code, err = self.launch(sandbox)
-        self.assertEqual(code, 0)
-        sandbox.capture.assert_not_called()
-        self.assertNotIn("warning", err)
-        self.assertFalse(self.files()[1].exists())
-
-    def test_failed_import_deletes_its_files_before_the_harness_and_is_not_retried(self):
-        store.write_master(self.hid, [CRED])
-        _, db, _ = self.files()
-        sandbox = self.sandbox(import_code=1)
-        harness_saw = []
-        wait = sandbox.wait.side_effect
-
-        def record(ctx, guard=None):
-            harness_saw.extend(Path(f"{db}{s}").exists() for s in ("", "-wal", "-shm"))
-            return wait(ctx, guard)
-
-        sandbox.wait.side_effect = record
-        code, err = self.launch(sandbox)
-        self.assertEqual(code, 0)
-        self.assertEqual(harness_saw, [False, False, False])  # deleted before the harness ran
-        self.assertIn("`opencode auth import` failed", err)
-        self.assertIn("log in", err)
-        self.assertNotIn("tries again", err)
-        self.assertTrue(db.exists())                          # the harness made a fresh one
-        again = self.sandbox()
-        self.launch(again)
-        self.assertEqual(self.commands(again), [["auth", "export"]])  # not re-seeded
-
-    def test_credential_command_spawn_failure_warns_and_keeps_exit_status(self):
-        store.write_master(self.hid, [CRED])
-        sandbox = self.sandbox(harness_code=6)
-        sandbox.capture.side_effect = OSError("cannot start podman")
-        code, err = self.launch(sandbox)
-        self.assertEqual(code, 6)
-        self.assertEqual(err.count("cannot start podman"), 2)  # seed and push-back
-        self.assertEqual(store.read_master(self.hid), [CRED])
-
-    def test_export_is_merged_into_master_after_nonzero_exit(self):
-        code, _ = self.launch(self.sandbox(exported=json.dumps([CRED]), harness_code=3))
-        self.assertEqual(code, 3)
-        self.assertEqual(store.read_master(self.hid), [CRED])
-
-    def test_empty_export_creates_no_master(self):
-        code, err = self.launch(self.sandbox(exported="[]"))
-        self.assertEqual(code, 0)
-        self.assertFalse(store.master_dir(self.hid).exists())
-        self.assertNotIn("warning", err)
-
-    def test_export_failure_or_bad_output_warns_and_keeps_master(self):
-        store.write_master(self.hid, [CRED])
-        _, db, _ = self.files()
-        self.projects.mkdir(parents=True)
-        db.touch()
-        for kwargs in ({"export_code": 1}, {"exported": "not json"}, {"export_code": 124}):
-            with self.subTest(**kwargs):
-                code, err = self.launch(self.sandbox(harness_code=4, **kwargs))
-                self.assertEqual(code, 4)
-                self.assertIn("Agent Box: warning:", err)
-                self.assertEqual(store.read_master(self.hid), [CRED])
-
-    def test_corrupt_master_warns_and_is_not_overwritten(self):
-        store.ensure_master_dir(self.hid)
-        store.master_path(self.hid).write_text("not json")
-        sandbox = self.sandbox(exported=json.dumps([CRED]), harness_code=2)
-        code, err = self.launch(sandbox)
-        self.assertEqual(code, 2)
-        self.assertEqual(self.commands(sandbox), [["auth", "export"]])  # no seed
-        self.assertIn("cannot read OpenCode master credentials", err)
-        self.assertIn("cannot update OpenCode master credentials", err)
-        self.assertEqual(store.master_path(self.hid).read_text(), "not json")
-
-    def test_held_master_lock_warns_and_keeps_exit_status(self):
-        store.ensure_master_dir(self.hid)
-        with launch_lock(store.master_lock_path(self.hid), "/other/project"):
-            code, err = self.launch(self.sandbox(exported=json.dumps([CRED]), harness_code=5))
-        self.assertEqual(code, 5)
-        self.assertIn("not saved", err)
-        self.assertIn("project /other/project", err)
-        self.assertIn(f"rm -- {shlex.quote(str(store.master_lock_path(self.hid)))}", err)
-        self.assertIsNone(store.read_master(self.hid))
-
-    def test_warnings_survive_a_dead_terminal(self):
-        sandbox = self.sandbox(export_code=1)
-        ctx = self.context()
-        stderr = mock.Mock()
-        stderr.write.side_effect = OSError(5, "Input/output error")
-        with mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="nfs"), \
-             mock.patch("agtbox.harnesses.opencode.sys.stderr", stderr), \
-             self.assertRaises(SystemExit) as result:
-            ctx.harness.run(sandbox, ctx)
-        self.assertEqual(result.exception.code, 0)
-
-    def test_netfs_override(self):
-        cases = (("1", "ext2/ext3", True, False), ("0", "nfs", False, False),
-                 ("yes", "nfs", True, True), ("yes", "xfs", False, True))
-        for value, fstype, network, warned in cases:
-            with self.subTest(value=value, fstype=fstype), \
-                 mock.patch.dict(os.environ, {"AGTBOX_OPENCODE_NETFS": value}), \
-                 mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value=fstype) as detect, \
-                 mock.patch("agtbox.harnesses.opencode.sys.stderr") as err:
-                ctx, sandbox = self.context(), self.sandbox()
-                try:
-                    ctx.harness.run(sandbox, ctx)
-                except SystemExit:
-                    pass
-                self.assertEqual(sandbox.wait.called, network)
-                self.assertEqual(sandbox.run.called, not network)
-                self.assertEqual(detect.called, value not in ("0", "1"))
-                text = "".join(c.args[0] for c in err.write.call_args_list)
-                self.assertEqual("AGTBOX_OPENCODE_NETFS" in text, warned)
-
-    def test_setup_or_launch_failure_releases_lock_without_modifying_database(self):
-        for name in ("opencode.db", "opencode.db-wal", "opencode.db-shm", "auth.json"):
-            (self.data / name).write_text("existing contents")
-        _, _, lock = self.files()
-        for stage in ("run_setup", "wait"):
-            with self.subTest(stage=stage), \
-                 mock.patch("agtbox.harnesses.opencode.filesystem_type", return_value="nfs"), \
-                 mock.patch("agtbox.harnesses.opencode.sys.stderr"):
-                ctx, sandbox = self.context(), self.sandbox()
-                getattr(sandbox, stage).side_effect = OSError("cannot launch")
-                with self.assertRaisesRegex(OSError, "cannot launch"):
-                    ctx.harness.run(sandbox, ctx)
-                self.assertFalse(lock.exists())
-        for file in self.data.iterdir():
-            if file.is_file():
-                self.assertEqual(file.read_text(), "existing contents")
 
 
 class LaunchLock(unittest.TestCase):
@@ -694,77 +531,6 @@ with launch_lock(Path(sys.argv[1]), '/project'):
                 except ProcessLookupError:
                     pass
                 launcher.wait(timeout=5)
-
-
-class NetworkLaunch(unittest.TestCase):
-    def test_sigterm_during_harness_still_saves_credentials_and_releases_lock(self):
-        script = """
-import sys
-from pathlib import Path
-from unittest import mock
-from agtbox import core
-home = Path(sys.argv[1])
-with mock.patch.multiple(core, HOME=str(home), AGENT_BOX=str(home / ".agent-box")):
-    from agtbox.harnesses.opencode import Opencode
-    from agtbox.context import RunContext
-    from agtbox.home import Home
-    box = Home(base=str(home / "box"), arch="x86_64", sandbox_home=str(home))
-    from agtbox.sandboxes.bwrap import Bwrap
-    harness_worker = '''
-import signal, sys, time
-from pathlib import Path
-Path(sys.argv[1]).touch()
-signal.signal(signal.SIGTERM, lambda s, f: sys.exit(42))
-print("ready", flush=True)
-deadline = time.time() + 10
-while time.time() < deadline:
-    time.sleep(0.05)
-sys.exit(1)
-'''
-    export = ('[{"id": "cred_1", "integrationID": "openai", "label": "API key", '
-              '"active": true, "value": {"type": "key", "key": "sk-test"}}]')
-
-    class Stub(Bwrap):
-        def build_run_argv(self, ctx, cmd=None, tty=None):
-            if cmd is None:
-                db = Path(box.root) / ".local/share/opencode" / dict(ctx.env)["OPENCODE_DB"]
-                return [sys.executable, "-c", harness_worker, str(db)]
-            return [sys.executable, "-c", f"print({export!r})"]
-
-        def run_setup(self, ctx):
-            pass
-
-    harness = Opencode()
-    ctx = RunContext(harness=harness, home=box, env=[], app_dir=str(home / "project"))
-    harness.run(Stub(), ctx)
-"""
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
-            (home / "project").mkdir()
-            (home / "box/x86_64").mkdir(parents=True)  # Home.prepare creates the root first
-            env = {**os.environ, "AGTBOX_OPENCODE_NETFS": "1"}
-            with subprocess.Popen([sys.executable, "-c", script, str(home)],
-                                  cwd=Path(__file__).resolve().parents[1], env=env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  text=True, start_new_session=True) as launcher:
-                try:
-                    self.assertTrue(select.select([launcher.stdout], [], [], 10)[0])
-                    self.assertEqual(launcher.stdout.readline(), "ready\n")
-                    launcher.terminate()
-                    _, stderr = launcher.communicate(timeout=20)
-                    self.assertEqual(launcher.returncode, 42, stderr)
-                finally:
-                    # Also clean up the harness if a regression leaves it running.
-                    try:
-                        os.killpg(launcher.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    launcher.wait(timeout=5)
-            hid = core.path_id(str(home / "box"), "_")
-            master = json.loads((home / ".agent-box/opencode" / hid / "credentials.json").read_text())
-            self.assertEqual([c["id"] for c in master], ["cred_1"])
-            self.assertEqual(list((home / "box/.local/share/opencode/projects").glob("*.lock")), [])
-
 
 
 if __name__ == "__main__":

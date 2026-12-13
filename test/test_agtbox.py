@@ -111,7 +111,6 @@ class LauncherTest(unittest.TestCase):
         env = dict(os.environ)
         env["PATH"] = path if path is not None else f"{self.stub}:{env['PATH']}"
         env["PYTHONPATH"] = str(REPO)          # make `-m agtbox` importable
-        env.pop("AGTBOX_OPENCODE_NETFS", None)  # tests choose the path via the stat stub
         env.pop("SKEL_FAIL", None)
         if drop_home:
             env.pop("HOME", None)
@@ -309,16 +308,21 @@ class PodmanArgv(LauncherTest):
 
 
 class Tools(LauncherTest):
-    @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
+    def set_opencode_db(self, value):
+        """Write `opencode_db` into the host config (~/.agent-box/config.json)."""
+        ab = self.home / ".agent-box"
+        ab.mkdir(mode=0o700, exist_ok=True)
+        (ab / "config.json").write_text(json.dumps({"opencode_db": value}))
+
     def test_opencode_storage_in_both_sandboxes(self):
-        from agtbox.opencode_store import project_id
+        from agtbox.harnesses.opencode import project_id
         data = self.root / ".local/share/opencode"
         projects = data / "projects"
         pid = project_id(str(self.app))
-        for fstype in ("ext2/ext3", "nfs"):
-            (self.stub / "stat").write_text(f"#!/bin/sh\nprintf '{fstype}\\n'\n")
+        for mode in ("shared", "per-project"):
+            self.set_opencode_db(mode)
             for engine in ("bwrap", "podman"):
-                with self.subTest(engine=engine, fstype=fstype):
+                with self.subTest(engine=engine, mode=mode):
                     rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "opencode")
                     self.assertEqual(rc, 0, err)
                     self.assertTrue(data.is_dir())
@@ -326,11 +330,11 @@ class Tools(LauncherTest):
                     self.assertFalse([a for a in argv if ".local/share/opencode" in a])
                     self.assertArg(argv, "--chdir" if engine == "bwrap" else "-w")
                     self.assertArg(argv, "--standalone")
-                    network = fstype == "nfs"
-                    self.assertEqual(any(f"projects/{pid}.db" in arg for arg in argv), network)
-                    self.assertEqual(any("OPENCODE_DB" in arg for arg in argv), network)
-                    self.assertEqual("OpenCode launch lock:" in err, network)
-                    if network:
+                    per_project = mode == "per-project"
+                    self.assertEqual(any(f"projects/{pid}.db" in arg for arg in argv), per_project)
+                    self.assertEqual(any("OPENCODE_DB" in arg for arg in argv), per_project)
+                    self.assertEqual("OpenCode launch lock:" in err, per_project)
+                    if per_project:
                         self.assertEqual((projects / f"{pid}.path").read_text(),
                                          f"{os.path.realpath(self.app)}\n")
                         self.assertEqual(list(projects.glob("*.lock")), [])
@@ -338,9 +342,18 @@ class Tools(LauncherTest):
                         self.assertFalse(projects.exists())
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
-    def test_opencode_nfs_lock_blocks_the_same_project_before_setup(self):
-        from agtbox.opencode_store import project_id
+    def test_opencode_unset_on_nfs_refuses_to_launch(self):
         (self.stub / "stat").write_text("#!/bin/sh\nprintf 'nfs\\n'\n")
+        for engine in ("bwrap", "podman"):
+            with self.subTest(engine=engine):
+                rc, argv, err = self.launch("-s", engine, "-a", str(self.app), "opencode")
+                self.assertEqual(rc, 1, err)
+                self.assertIn('"opencode_db": "per-project"', err)
+                self.assertNoArg(argv, self.sbin("opencode"))
+
+    def test_opencode_lock_blocks_the_same_project_before_setup(self):
+        from agtbox.harnesses.opencode import project_id
+        self.set_opencode_db("per-project")
         lock = (self.root / ".local/share/opencode/projects"
                 / f"{project_id(str(self.app))}.lock")
         lock.parent.mkdir(parents=True, exist_ok=True)

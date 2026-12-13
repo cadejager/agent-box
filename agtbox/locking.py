@@ -1,7 +1,6 @@
 """Filesystem detection and shared launch ownership; no host-local PID checks."""
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -10,37 +9,21 @@ from contextlib import contextmanager
 
 
 def filesystem_type(path):
-    """Return the backing filesystem type, or None when detection fails.
+    """Return the backing filesystem type on Linux, or None when detection fails
+    or the host isn't Linux.
 
-    The caller creates the data directory first, including triggering automounts.
-    stat follows its backing mount on Linux; macOS mount lists filesystem types
-    (BSD stat's format options differ). Resolve symlinks before matching mounts.
+    The caller creates the directory first, including triggering automounts.
+    `stat -f` follows its backing mount; resolve symlinks first.
     """
-    path = os.path.realpath(path)
-    if sys.platform.startswith("linux"):
-        command = ["stat", "-f", "-c", "%T", "--", path]
-    elif sys.platform == "darwin":
-        command = ["/sbin/mount"]
-    else:
+    if not sys.platform.startswith("linux"):
         return None
+    command = ["stat", "-f", "-c", "%T", "--", os.path.realpath(path)]
     try:
         output = subprocess.run(command, check=True, capture_output=True,
-                                text=True, timeout=5).stdout.strip()
+                                text=True, timeout=5).stdout.strip().lower()
     except (OSError, subprocess.SubprocessError):
         return None
-    if sys.platform.startswith("linux"):
-        output = output.lower()
-        return output if output and not output.startswith("unknown") else None
-
-    best, fstype = -1, None
-    for line in output.splitlines():
-        match = re.match(r"^.+? on (/.*) \(([^,)]+)[,)]", line)
-        if not match:
-            continue
-        mount, kind = match.groups()
-        if (path == mount or path.startswith(mount.rstrip("/") + "/")) and len(mount) > best:
-            best, fstype = len(mount), kind
-    return fstype
+    return output if output and not output.startswith("unknown") else None
 
 
 class LockHeld(Exception):
