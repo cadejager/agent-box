@@ -241,9 +241,11 @@ Mounted only for the launched harness (Chris). A new `Harness.skills_dir = ""`
 class attribute (home-relative; claude `.claude/skills`, codex/opencode/pi
 `.agents/skills`, bash none). If set, the launcher mounts the skill read-only
 at `<home>/<skills_dir>/agent-box`; harness files no longer build the mount and
-`core.skill_bind()` goes away. After this PR no harness needs `binds`; it
-stays on the base class (empty default) as an escape hatch for future harness
-plugins — *my call*.
+`core.skill_bind()` goes away. After this PR no harness needs `binds`, so the
+`Harness.binds` property is **removed** (Chris), along with the `Bind` kinds
+only it used. A harness declares its mount needs only through `skills_dir` and
+`per_arch_paths`; a future plugin that needs something else adds an attribute
+then.
 
 In the shared home this leaves an empty `agent-box` folder in other harnesses'
 skills dirs. Tested 2026-12-12 with OpenCode v2.5.1, which also reads
@@ -290,7 +292,7 @@ first, then the per-arch mounts, then everything else (project, skill binds,
 `README.md` (home, `-H`/`--home`, layout, per-arch paths, the manual
 migration table below, omos removal), `CLAUDE.md` (the "Four writable
 persistent dirs" and isolation sections, the harness-shares-Claude-login
-warnings, "Adding a harness" with `per_arch_paths`, env table),
+warnings, "Adding a harness" (`skills_dir`, `per_arch_paths`; no `binds`) and `agtbox/harnesses/README.md`, env table),
 `skills/agent-box/SKILL.md` (what persists, where), TODO.md (remove item 1;
 item 2's design gets re-checked against this layout).
 
@@ -323,7 +325,7 @@ item 2's design gets re-checked against this layout).
 - Empty mountpoint folders left in the home are accepted; the skill explains
   them.
 - The bundled skill is mounted only for the launched harness, at its
-  `skills_dir`.
+  `skills_dir`; `Harness.binds` is removed.
 - Skeleton from `/etc/skel` (host under bwrap, image under podman).
 - omos deprecated and removed.
 - No migration code.
@@ -336,7 +338,6 @@ item 2's design gets re-checked against this layout).
 - Home and `.ssh` created 0700; `/tmp` path ownership/permission checks.
 - `--home` outside `$HOME` refused on macOS podman.
 - node installed into `~/.local` with stale-file cleanup on upgrade.
-- `binds` kept on the base class, unused, as an escape hatch.
 - Minimal `$HOME`/ancestor and `~/.agent-box` host-only checks in this PR.
 
 ## Open questions
