@@ -78,12 +78,62 @@ projects. Its data lives in `~/.local/share/opencode` inside the home. The host'
 `OPENCODE_DB` is not forwarded. `-a` still sets the sandbox's working directory
 and primary writable project mount, even when launched from a subdirectory.
 
-**On local disks** nothing changes: every project uses the one shared
-`opencode.db` and launches run concurrently.
+**Servers and API keys** go in `~/.config/opencode/opencode.json` in the home
+(on the host: `~/.agent-box/home/<arch>/.config/opencode/opencode.json`; one per
+arch). Agent Box writes a commented starter there on the first OpenCode launch
+and never touches it again. OpenCode reads it on every launch, in every project,
+so a key you add there works everywhere at once. Several OpenAI-compatible
+servers (e.g. LiteLLM) side by side:
 
-**When the data directory is on a network filesystem** (NFS, Lustre, GPFS,
-CIFS/SMB, Ceph), or when detection fails (with a warning), each project gets its
-own database and lock, so different projects run at the same time from any host (paths inside the home):
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "litellm-a": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LiteLLM A",
+      "options": {
+        "baseURL": "https://litellm-a.example.com/v1",
+        "apiKey": "{file:~/.config/opencode/litellm-a.key}"
+      },
+      "models": { "gpt-x": { "name": "GPT X" } }
+    },
+    "litellm-b": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LiteLLM B",
+      "options": { "baseURL": "https://litellm-b.example.com/v1", "apiKey": "sk-…" },
+      "models": { "claude-y": { "name": "Claude Y" } }
+    }
+  }
+}
+```
+
+Keep keys in their own files (`chmod 600 ~/.config/opencode/*.key`) and point to
+them with `{file:…}`, or put them inline. Like every login in the home, they are
+readable by any agent that uses this home.
+
+**Browser logins** (`opencode auth login`, e.g. Anthropic or GitHub Copilot) are
+stored in OpenCode's database, so where they work depends on the database layout,
+set with `opencode_db` in `~/.agent-box/config.json` (or a project config file):
+
+- **unset (default)** — one shared `opencode.db` for every project, and launches
+  run concurrently; log in once and every project has it. On Linux, if the data
+  directory is on a network filesystem (NFS, Lustre, GPFS, CIFS/SMB, Ceph),
+  the launch is refused with a message saying which setting to choose: launches
+  on other nodes could corrupt a shared database there.
+- **`"shared"`** — the shared database, without that check.
+- **`"per-project"`** — one database and lock per project, so different projects
+  run at the same time from any node. Browser logins are then per project: log
+  in once in each project (API keys in `opencode.json` still work everywhere).
+
+In the host file that's one key (the rest stays as it is; see
+[Config files](#config-files)):
+
+```json
+"opencode_db": "per-project"
+```
+
+The per-project files, in the home:
 
 ```
 ~/.local/share/opencode/projects/<name>-<hash>.db    # the project's database
@@ -94,8 +144,8 @@ own database and lock, so different projects run at the same time from any host 
 `<name>` is the project directory's name and `<hash>` comes from its real path on
 the launching node. Moving or renaming a project starts a fresh database (the old
 one stays); a project reached through different mount paths on different nodes
-gets different databases. The old shared `opencode.db` is left untouched; its
-history is still readable on a local-disk host or with `AGTBOX_OPENCODE_NETFS=0`.
+gets different databases. The shared `opencode.db` is left untouched; its history
+is readable again with `"shared"`.
 
 A second launch of the **same project** is refused with the owner's host,
 launcher PID, start time, project, and an exact `rm -- …/<name>-<hash>.lock`
@@ -106,35 +156,14 @@ outside Agent Box ignores it) and it doesn't make SQLite's
 [WAL mode network-safe](https://sqlite.org/wal.html); it only keeps two Agent Box
 launches off one database.
 
-**Logins carry over to new projects.** When a session ends, Agent Box copies its
-stored credentials into `~/.agent-box/opencode/<home-id>/credentials.json`
-(private to you, one per home, shared by every CPU architecture, never mounted into a sandbox). A
-project's *first* launch starts with those credentials. Log in once in any
-project and every new project after it is authenticated that uses the same home. Limits:
-
-- Projects that already have a database don't pick up later logins; log in there
-  too if a key changes.
-- If copying the credentials into a new project fails, Agent Box warns and that
-  project starts without them (it isn't retried); log in there once.
-- Logging out in one project doesn't remove the credential from the master.
-- An old project with an outdated key can overwrite a newer one in the master
-  when it exits; log in again to fix it.
-- If two projects finish at the same moment, one of them warns that its changes
-  weren't saved to the master (its own database still has them).
-- Sign-in (OAuth) logins are copied too, but their refresh tokens rotate, so
-  copies in other projects can go stale.
-
-Set `AGTBOX_OPENCODE_NETFS=1` to use per-project databases on a local disk (for
-testing), or `0` to force the shared database.
-
 `./bin/agtbox.py -u claude` updates the toolchain and claude's npm package in place, then runs. Run with `-u` any time you want to pull the latest agent CLIs.
 
 ## How it works
 
 - **Package + shim.** The implementation lives in the `agtbox/` Python package (stdlib only). `bin/agtbox.py` is a thin shim — it adds the repo root to `sys.path` and calls `agtbox.cli.main()`. You can also run it as `python3 -m agtbox`.
 - **Harnesses and sandboxes are discovered at runtime.** `cli.main()` scans `agtbox/harnesses/` and `agtbox/sandboxes/` for subclasses of `Harness` and `Sandbox` — no hardcoded lists. The argparse `harness` choices and the `-s` sandbox choices are built from whatever is found. Fork the repo and drop a new file in either directory to add a plugin without touching any other code.
-- **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; on a network filesystem OpenCode's launcher stays alive instead: it takes the per-project lock, seeds a new project's database with the master credentials, forwards signals and waits for the sandbox to exit, then saves the session's credentials back to the master before releasing the lock. Harness plugins supply their binds and environment, using the same tables for both sandboxes.
-- **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only** (machine-specific dirs like `/opt` or `/uenv` come from your host config); `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `-w` dirs. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (OpenCode master credentials, bwrap identity files) stay outside.
+- **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; OpenCode with per-project databases stays alive instead: it takes the project's lock, forwards signals and waits for the sandbox to exit, then releases the lock. Harness plugins supply their binds and environment, using the same tables for both sandboxes.
+- **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only** (machine-specific dirs like `/opt` or `/uenv` come from your host config); `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `-w` dirs. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (config, bwrap identity files) stay outside.
 - **Container sandbox (podman).** When bwrap isn't available, the same dirs are bind-mounted (`-v`, with `:ro` for `-r`) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs live in the home, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `-b` rebuilds it.
 - **Toolchain at native paths.** node, `uv`/`uvx`, `gh`/`glab`, the harness CLIs and anything an agent installs globally (`npm -g`, `uv tool`, `uv python install 3.12` — which also puts `python3.12` on the PATH — and `pip install --user`) live in the home at their tools' default paths (`~/.local/bin`, `~/.local/lib`, `~/.local/share/uv`, …), with `PATH` starting at `~/.local/bin`. Installs persist across runs and are shared between harnesses, so they stick around and the CLIs can auto-update. Plain `pip install` targets the system Python, which is read-only in bwrap, so use `uv`, a venv, or `pip install --user`. Project dependencies still belong in the project (a `.venv`, `node_modules`, …).
 - **A bundled skill.** `skills/agent-box/SKILL.md` tells the agent what its sandbox provides (`uv`/`uvx`/`npm`/`npx`/`gh`/`glab`, how to get more software without asking, what persists). It's mounted read-only as a single `agent-box` directory inside the **launched** harness's skills dir (`~/.claude/skills` for Claude, `~/.agents/skills` for Codex, opencode, and pi), so your own skills are untouched; put them in the same dir in the home. Don't name your own skill `agent-box`: that name is the bundled mount point. An empty `agent-box` folder may be left in the skills dir of other harnesses (they ignore it).
@@ -148,7 +177,6 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 ```
 ~/.agent-box/                        host-only; never mounted into a sandbox
   home/<arch>/                       the default home for this arch (mounted at $HOME)
-  opencode/<home-id>/                OpenCode master credentials, per home
   passwd, group                      bwrap identity overlays
   config.json                        host config (skeleton created on first launch)
   config/<dir>_<hash>.json           per-project config, one per project dir
@@ -168,7 +196,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 /tmp/<USERNAME>/agent-box/<home-id>/  → the sandbox's /tmp
 ```
 
-`<home-id>` is the home folder's name + `_` + 12 hex of the SHA-256 of its real path (default home: `home_<hash>`). It names the home you configured, not its `<arch>` subdirectory, so `/tmp` and OpenCode's master credentials are shared by all of that home's arches.
+`<home-id>` is the home folder's name + `_` + 12 hex of the SHA-256 of its real path (default home: `home_<hash>`). It names the home you configured, not its `<arch>` subdirectory, so `/tmp` is shared by all of that home's arches.
 
 - **One home per arch.** The home you configure (`-H`, a config `home`, or the default `~/.agent-box/home`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Both the home you configure and its arch dir must be private to you (not a symlink, not owned by someone else, not group/world-writable).
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
@@ -184,17 +212,10 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 | `~/.config/agent-box/opencode/` | `.config/opencode/` |
 | `~/.local/state/agent-box/opencode/` | `.local/state/opencode/` |
 | `~/.local/share/agent-box/<arch>/opencode/` | `.local/share/opencode/` |
-| `~/.local/share/agent-box/opencode/credentials.json` | `~/.agent-box/opencode/<home-id>/credentials.json` |
 | `~/.config/agent-box/{git,gh,glab,ssh}/` | `.config/git/`, `.config/gh/`, `.config/glab-cli/`, `.ssh/` |
 | toolchain, caches | not migrated — reinstalled on first run |
 
-To find `<home-id>`, run this from the repo (swap `core.DEFAULT_HOME` for a quoted path to use another home):
-
-```bash
-python3 -c 'import sys; sys.path.insert(0, "."); from agtbox import core; print(core.path_id(core.DEFAULT_HOME, "_"))'
-```
-
-Or skip moving `credentials.json`: logging in to OpenCode again (on a network filesystem) recreates it.
+OpenCode's old master credentials (`credentials.json`) are no longer used: log in again, or put API keys in `opencode.json` (above).
 
 - **`omos` is gone.** That (deprecated) harness was removed; use a separate `--home` for a different opencode setup.
 
@@ -219,6 +240,7 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
 ```json
 {
   "home": "",
+  "opencode_db": "",
   "block": [],
   "mounts": {
     "rw": [],
@@ -229,6 +251,7 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
 ```
 
 - `home` — the Agent Box home (`""` = not set). The highest layer that sets it wins; `-H` beats every file.
+- `opencode_db` — OpenCode's database layout: `""` (not set: shared, refused on a network filesystem), `"shared"` or `"per-project"` (see above). The highest layer that sets it wins.
 - `mounts.rw`, `mounts.ro`, `mounts.hide` — like `-w`, `-r`, `-x`; the lists add up across layers.
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Paths must be absolute or start with `~/` (or be `~`). Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file.
@@ -238,6 +261,7 @@ A host file for an HPC system might be:
 ```json
 {
   "home": "",
+  "opencode_db": "per-project",
   "block": [],
   "mounts": {
     "rw": ["~/scratch"],
@@ -282,7 +306,6 @@ Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, 
 | `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
 | `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
-| `~/.agent-box/opencode/*` | every home's OpenCode master credentials |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
@@ -294,6 +317,7 @@ Serve the model yourself (e.g. LM Studio), then (these env vars are forwarded in
 - **Claude Code** — export `ANTHROPIC_BASE_URL` (and optionally `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_DEFAULT_SONNET_MODEL`).
 - **Codex** — set the endpoint in `~/.codex/config.toml` in the home (codex ignores `OPENAI_BASE_URL`), or `./bin/agtbox.py codex --oss --local-provider lmstudio`.
 - **pi** — add the endpoint to `~/.pi/agent/models.json` in the home.
+- **opencode** — add it as a provider in `~/.config/opencode/opencode.json` in the home (see above).
 
 ## Layout
 
