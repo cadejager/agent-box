@@ -3,6 +3,7 @@
 All three have the same shape; see SKELETON."""
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -80,13 +81,19 @@ def parse(text, path, home_dir):
 
 
 def _write_skeleton(path):
-    """Create `path` as the skeleton; a concurrent launch that wrote it first wins."""
+    """Create `path` as the skeleton, never visible half-written: write a temp
+    file, then hard-link it into place (fails if the name exists, so a
+    concurrent launch that got there first wins)."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".skeleton-")
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        return
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(SKELETON, indent=2) + "\n")
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(SKELETON, indent=2) + "\n")
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(tmp)
 
 
 def load(path, home_dir, create):

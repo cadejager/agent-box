@@ -124,7 +124,10 @@ def _same_layer_dupes(entries):
 
 
 def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
+    # Visibility is judged against what will actually be mounted at each path
+    # (the highest layer), so a user mount replacing a built-in one counts.
     binds = [e for e in entries if e.kind != "hide"]
+    visible = _highest_per_path(binds)
     out, errors = list(binds), []
     for h in (e for e in entries if e.kind == "hide"):
         cli = h.origin == "-x"
@@ -139,7 +142,7 @@ def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
             if cli:
                 warnings.append(f"-x {path} does not exist; nothing to hide")
             continue
-        if not _shows_host(_nearest(binds, path), path):
+        if not _shows_host(_nearest(visible, path), path):
             if cli:
                 warnings.append(f"-x {path} isn't visible in the sandbox; nothing to hide")
             continue

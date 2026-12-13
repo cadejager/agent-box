@@ -52,17 +52,40 @@ class Load(unittest.TestCase):
 
     def test_load_existing_file_raced_in_is_read(self):
         f = self.tmp / "c.json"
-        real_open = os.open
+        real_link = os.link
 
-        def racing_open(path, flags, *a):
-            if path == str(f):
+        def racing_link(src, dst, *a, **kw):
+            if dst == str(f):
                 f.write_text('{"home": "/z"}')
-                raise FileExistsError(path)
-            return real_open(path, flags, *a)
+                raise FileExistsError(dst)
+            return real_link(src, dst, *a, **kw)
 
-        with mock.patch("os.open", racing_open):
+        with mock.patch("os.link", racing_link):
             c = load(str(f), "/h", create=True)
         self.assertEqual(c.home, "/z")
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])  # temp file removed
+
+    def test_concurrent_skeleton_creation_never_reads_a_partial_file(self):
+        import threading
+        files = [str(self.tmp / f"c{i}.json") for i in range(150)]
+        errors = []
+
+        def worker(barrier):
+            barrier.wait()
+            for f in files:
+                try:
+                    load(f, "/h", create=True)
+                except SystemExit as e:
+                    errors.append(str(e.code))
+
+        barrier = threading.Barrier(6)
+        threads = [threading.Thread(target=worker, args=(barrier,)) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(os.path.basename(f) for f in files))
 
     def test_builtin_config_is_valid_and_has_spec_entries(self):
         c = load(BUILTIN_PATH, "/h", create=False)

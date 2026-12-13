@@ -125,6 +125,17 @@ class Planner(unittest.TestCase):
         self.assertEqual([(m.dst, m.kind, m.src) for m in self.hidden(p)],
                          [(f"{T}/src/client-x", "ro", self.HD)])
 
+    def test_hide_under_user_mount_replacing_a_builtin_one(self):
+        # -r ~/.cache over the built-in per-arch ~/.cache: the hide must see the
+        # user's (host) mount, not the built-in one it replaces.
+        T = self.T
+        os.makedirs(f"{T}/cache/foo")
+        p = self.plan([M(f"{T}/cache", "rw", src=self.OWN, layer=BUILTIN),
+                       M(f"{T}/cache", "ro", layer=USER, origin="-r"),
+                       M(f"{T}/cache/foo", "hide", layer=USER, origin="-x")])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cache/foo"])
+        self.assertEqual(p.warnings, [])
+
     def test_file_hide_uses_hidden_file(self):
         T = self.T
         p = self.plan([M(f"{T}/cfg", "ro", layer=USER),
