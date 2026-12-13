@@ -9,7 +9,6 @@ from unittest import mock
 
 from agtbox import core
 from agtbox.home import SKEL_CMD, Home, ensure_home_dir, ensure_private_tree, username
-
 from agtbox.mounts import BUILTIN
 
 
