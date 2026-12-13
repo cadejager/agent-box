@@ -5,7 +5,7 @@ import textwrap
 from agtbox import core, releases
 
 _SCRIPT = r'''set -euo pipefail
-mkdir -p "${AGT_TOOLS}/node" "${AGT_TOOLS}/bin"
+mkdir -p "${AGT_PREFIX}/bin" "$(dirname "${AGT_STAMP}")"
 WORK=$(mktemp -d)
 trap 'rm -rf "${WORK}"' EXIT
 
@@ -52,11 +52,16 @@ _download() {  # url  dest  [extra tar args...]
   curl -fsSL "$url" | tar "$taropt" "$@" -C "$dest"
 }
 
-_try_tree() {  # api where field url_tmpl dest
-  local ver url
+_try_tree() {  # api where field url_tmpl workdir dest keep clean
+  local ver url d k
   ver=$(resolve "$1" "$2" "$3") || return 1
   url=$(_subst "$4" "$ver") || return 1
-  _download "$url" "$5" --strip-components=1
+  _download "$url" "$5" --strip-components=1 || return 1
+  for d in $8; do rm -rf "${6:?}/${d}"; done
+  mkdir -p "$6"
+  for k in $7; do
+    if [ -e "${5}/${k}" ]; then cp -a "${5}/${k}" "${6}/" || return 1; fi
+  done
 }
 
 _try_bins() {  # api where field url_tmpl dir  src:dst...
@@ -68,7 +73,7 @@ _try_bins() {  # api where field url_tmpl dir  src:dst...
   for pair in "$@"; do
     src=$(_subst "${pair%%:*}" "$ver")
     dst=${pair##*:}
-    install -m755 "${dir}/${src}" "${AGT_TOOLS}/bin/${dst}" || return 1
+    install -m755 "${dir}/${src}" "${AGT_PREFIX}/bin/${dst}" || return 1
   done
 }
 
@@ -85,12 +90,13 @@ _fail() {  # name  url
   echo "Agent Box: ERROR -- $1 install failed (${host} unreachable?)." >&2
 }
 
-install_tree() {  # name required api where field url dest
+install_tree() {  # name required api where field url dest keep clean
   local name=$1 req=$2; shift 2
+  local api=$1 where=$2 field=$3 tmpl=$4 dest=$5 keep=$6 clean=$7
   echo "Agent Box: installing ${name}..." >&2
-  _try_tree "$@" && return 0
-  if [ "$req" = required ]; then _fail "$name" "${1:-$4}"; return 1; fi
-  _warn_skip "$name" "${1:-$4}"
+  _try_tree "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$dest" "$keep" "$clean" && return 0
+  if [ "$req" = required ]; then _fail "$name" "${api:-$tmpl}"; return 1; fi
+  _warn_skip "$name" "${api:-$tmpl}"
   return 0
 }
 
@@ -114,15 +120,15 @@ if [ "${AGT_DO_CORE}" = "1" ]; then
   # block, before the npm step -- so a failed harness `npm install` can't force a full
   # node re-download next run (the npm step is separately gated by the harness bin's
   # presence). With set -e, a failed core install aborts before this line.
-  date > "${AGT_TOOLS}/.stamp"
+  date > "${AGT_STAMP}"
 fi
 
 if [ -n "${AGT_NPM_PKGS}" ]; then
   if [ -n "${AGT_NPM_REMOVE:-}" ]; then
-    "${AGT_TOOLS}/node/bin/npm" uninstall -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_REMOVE}
+    "${AGT_PREFIX}/bin/npm" uninstall -g --prefix "${AGT_PREFIX}" --no-fund --no-audit ${AGT_NPM_REMOVE}
   fi
   echo 'Agent Box: installing the harness CLI...' >&2
-  "${AGT_TOOLS}/node/bin/npm" install -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_PKGS}
+  "${AGT_PREFIX}/bin/npm" install -g --prefix "${AGT_PREFIX}" --no-fund --no-audit ${AGT_NPM_PKGS}
 fi
 '''
 
@@ -139,7 +145,8 @@ def install_script(machine):
 
 def agt_env(harness, do_core):
     return [
-        ("AGT_TOOLS", core.AGENT_TOOLS),
+        ("AGT_PREFIX", f"{core.HOME}/.local"),
+        ("AGT_STAMP", core.STAMP),
         ("AGT_NPM_PKGS", " ".join(harness.packages)),
         ("AGT_NPM_REMOVE", " ".join(harness.obsolete_packages)),
         ("AGT_DO_CORE", "1" if do_core else "0"),

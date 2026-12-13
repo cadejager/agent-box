@@ -77,13 +77,15 @@ class Render(unittest.TestCase):
         for tool in ("uv", "gh", "glab"):
             self.assertIn(f"install_bins {tool} optional", calls)
 
-    def test_node_dest_is_a_bash_variable_reference(self):
-        # ${AGT_TOOLS} must reach the script intact -- nothing substitutes @AGT_TOOLS@,
-        # so a literal would extract node into a directory of that name and leave
-        # ${AGT_TOOLS}/node/bin/npm missing.
+    def test_node_tree_installs_into_prefix_with_keep_and_clean(self):
+        # ${AGT_PREFIX} must reach the script intact (a bash reference, not a literal).
         node = next(t for t in releases.TOOLS if t.name == "node")
-        self.assertEqual(node.dest, "${AGT_TOOLS}/node")
-        self.assertIn('"${AGT_TOOLS}/node"', releases.render("x86_64")[1])
+        self.assertEqual(node.dest, "${AGT_PREFIX}")
+        self.assertEqual(node.keep, ("bin", "include", "lib", "share"))
+        self.assertEqual(node.clean, ("lib/node_modules/npm", "include/node"))
+        _, calls = releases.render("aarch64")
+        self.assertIn('"${AGT_PREFIX}" "bin include lib share" "lib/node_modules/npm include/node"',
+                      calls)
 
 
 if __name__ == "__main__":

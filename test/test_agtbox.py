@@ -562,7 +562,7 @@ class InstallEnv(LauncherTest):
         r = self.launch_capture("-s", "podman", "-a", str(self.app), "claude")
         self.assertEqual(r.rc, 0, r.err)
         self.assertIn(f"HOME={self.home}", r.inst)            # AGENT_ENV routing
-        self.assertIn(f"AGT_TOOLS={self.tools}", r.inst)      # AGT_* inputs
+        self.assertIn(f"AGT_PREFIX={self.home}/.local", r.inst)      # AGT_* inputs
         self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1", r.inst)  # no harness vars
 
     def test_bwrap_install_env(self):
