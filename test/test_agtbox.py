@@ -21,8 +21,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from agtbox import core  # noqa: E402
-from agtbox.home import Home  # noqa: E402
+from agtbox import core
+from agtbox.home import Home
 
 ARCH = core.ARCH
 AGTBOX = REPO / "bin" / "agtbox.py"  # the shim entry point (see ShimEntryPoint)
