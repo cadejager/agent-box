@@ -7,6 +7,7 @@
     "~/.agent-box/config/*",
     "~/.agent-box/hidden-dir",
     "~/.agent-box/hidden-file",
+    "~/.agent-box/opencode/*",
     "/run/*",
     "/var/run/*",
     "/proc/*",

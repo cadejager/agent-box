@@ -288,6 +288,7 @@ Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, 
 | `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
 | `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
+| `~/.agent-box/opencode/*` | every home's OpenCode master credentials |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |

@@ -91,7 +91,7 @@ class Load(unittest.TestCase):
         c = load(BUILTIN_PATH, "/h", create=False)
         self.assertEqual(c.home, "/h/.agent-box/home")
         for b in ["/h", "/h/.agent-box", "/h/.agent-box/config.json", "/h/.agent-box/config/*",
-                  "/run/*", "/var/run/*", "/proc/*"]:
+                  "/h/.agent-box/opencode/*", "/run/*", "/var/run/*", "/proc/*"]:
             self.assertIn(b, c.block)
         for h in ["/h/.ssh", "/h/.config/gh", "/h/.config/google-chrome", "/h/.mozilla",
                   "/h/.local/share/keyrings", "/h/.lima"]:
