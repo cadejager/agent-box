@@ -12,8 +12,9 @@ from agtbox.home import ensure_private_tree
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
-SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}}
-TOP_KEYS = ("home", "block", "mounts")
+SKELETON = {"home": "", "opencode_db": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}}
+TOP_KEYS = ("home", "opencode_db", "block", "mounts")
+OPENCODE_DB_VALUES = ("", "shared", "per-project")
 MOUNT_KEYS = ("rw", "ro", "hide")
 
 
@@ -21,6 +22,7 @@ MOUNT_KEYS = ("rw", "ro", "hide")
 class ConfigFile:
     path: str
     home: Optional[str] = None
+    opencode_db: Optional[str] = None   # "shared" / "per-project"; None = not set here
     block: list = field(default_factory=list)
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
@@ -65,6 +67,11 @@ def parse(text, path, home_dir):
     if not isinstance(home, str):
         _fail(path, f"home: expected a path string, got {json.dumps(home)}")
     c.home = _expand(home, path, "home", home_dir) if home else None
+    opencode_db = data.get("opencode_db", "")
+    if not isinstance(opencode_db, str) or opencode_db not in OPENCODE_DB_VALUES:
+        _fail(path, 'opencode_db: expected "", "shared" or "per-project", '
+                    f"got {json.dumps(opencode_db)}")
+    c.opencode_db = opencode_db or None
     c.block = _paths(data.get("block", []), path, "block", home_dir)
     for b in c.block:
         if "*" in (b[:-2] if b.endswith("/*") else b):
@@ -134,3 +141,12 @@ def resolve_home(files, cli_home):
             if f.home is not None:
                 home = f.home
     return os.path.realpath(home)
+
+
+def resolve_opencode_db(files):
+    """The highest layer that sets `opencode_db`, else "" (unset)."""
+    value = ""
+    for f in files:
+        if f.opencode_db is not None:
+            value = f.opencode_db
+    return value

@@ -8,17 +8,40 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import config
-from agtbox.config import BUILTIN_PATH, SKELETON, ConfigFile, load, parse, project_path, resolve_home
+from agtbox.config import (BUILTIN_PATH, SKELETON, ConfigFile, load, parse, project_path,
+                           resolve_home, resolve_opencode_db)
 
 
 class Parse(unittest.TestCase):
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
         self.assertEqual((c.home, c.block, c.rw, c.ro, c.hide), (None, [], [], [], []))
+        self.assertIsNone(c.opencode_db)
 
     def test_skeleton_shape(self):
-        self.assertEqual(SKELETON, {"home": "", "block": [],
+        self.assertEqual(SKELETON, {"home": "", "opencode_db": "", "block": [],
                                     "mounts": {"rw": [], "ro": [], "hide": []}})
+
+    def test_opencode_db_values(self):
+        for value, want in (("", None), ("shared", "shared"), ("per-project", "per-project")):
+            with self.subTest(value=value):
+                c = parse(json.dumps({"opencode_db": value}), "f", "/h")
+                self.assertEqual(c.opencode_db, want)
+
+    def test_opencode_db_bad_values_name_the_file(self):
+        for text in ['{"opencode_db":"perproject"}', '{"opencode_db":1}', '{"opencode_db":null}']:
+            with self.subTest(text=text), self.assertRaises(SystemExit) as cm:
+                parse(text, "f.json", "/h")
+            self.assertTrue(str(cm.exception.code).startswith("Error: f.json: opencode_db"))
+
+    def test_resolve_opencode_db_highest_layer_wins(self):
+        def f(v):
+            return parse(json.dumps({"opencode_db": v}), "f", "/h")
+        self.assertEqual(resolve_opencode_db([f(""), f(""), f("")]), "")
+        self.assertEqual(resolve_opencode_db([f(""), f("shared"), f("")]), "shared")
+        self.assertEqual(resolve_opencode_db([f(""), f("shared"), f("per-project")]),
+                         "per-project")
+        self.assertEqual(resolve_opencode_db([f("per-project"), f(""), f("shared")]), "shared")
 
     def test_tilde_expands_and_star_kept(self):
         c = parse('{"home":"~/b","block":["~","~/x/*"],"mounts":{"ro":["/uenv"]}}', "f", "/h")

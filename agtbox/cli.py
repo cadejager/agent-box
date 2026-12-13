@@ -125,7 +125,8 @@ def main(argv=None):
 
     env = core.resolve_env(harness.env_forward, harness.env_literal)
     ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,
-                     install_mounts=install.mounts, extra_args=extra)
+                     install_mounts=install.mounts, extra_args=extra,
+                     opencode_db=config.resolve_opencode_db(files))
 
     if ns.rebuild:
         sandbox.rebuild()
