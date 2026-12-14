@@ -78,3 +78,17 @@ python3 relay — python3 is already in the image and needs no new dependency.)
 3. `codex login --device-auth` (not chosen): needs no ports at all and no
    code, but requires device-code sign-in enabled in ChatGPT security settings
    and changes the login flow the user wants to keep.
+
+## Outcome (2026-12-14)
+
+The plain publish was implemented, then tried on the Mac: the browser could not
+reach the callback (published ports target the container's interface, not the
+container's loopback — as the Open risk section anticipated). The relay
+fallback specified here is implemented instead: host port maps to container
+relay port (`port + 10000` → 11455/11457), `container/port-relay.py`
+(stdlib-only) is bind-mounted read-only into the container and pre-launched in
+a `/bin/bash -c 'python3 … & exec "$@"'` wrapper around the harness command;
+the publish probe and warning semantics are unchanged. Tests were updated for
+the relay mapping but not executed in this environment (see plan ledger —
+running the suite blocked the user's podman engine); end-to-end verification
+on the Mac is pending (`agtbox codex -- login`, open the printed URL).
