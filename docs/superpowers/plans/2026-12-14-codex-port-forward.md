@@ -1,6 +1,6 @@
 # Codex login port forward through podman — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** `agtbox codex` under podman publishes codex's login-callback ports (`127.0.0.1:1455` and `:1457`) to the host's loopback so `codex login`'s browser flow works on a Mac; nothing changes under bwrap or for other harnesses.
 
@@ -43,7 +43,7 @@ Most likely to bite a person using this software, in order:
 **Interfaces:**
 - Produces: `Harness.ports: tuple[int, ...]`, default `()`; `Codex.ports == (1455, 1457)`. Task 2 reads this attribute via `getattr(ctx.harness, "ports", ())`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 In `test/test_harnesses.py`, find the codex test class (search `Codex`) and add:
 
@@ -61,12 +61,12 @@ def test_harnesses_default_to_no_ports(self):
 
 (Match the file's existing import style; if it imports harnesses at module level, use those names instead of local imports.)
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `python3 -m unittest test.test_harnesses -v`
 Expected: FAIL — `Codex` has no `ports` (AttributeError).
 
-- [ ] **Step 3: Add the attribute**
+- [x] **Step 3: Add the attribute**
 
 In `agtbox/harnesses/base.py`, after the `skills_dir` line:
 
@@ -80,12 +80,12 @@ In `agtbox/harnesses/codex.py`, add to `Codex`:
     ports = (1455, 1457)   # login callback server (default, 1457 fallback)
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `python3 -m unittest test.test_harnesses -v`
 Expected: PASS
 
-- [ ] **Step 5: Document the field**
+- [x] **Step 5: Document the field**
 
 In `agtbox/harnesses/README.md`, add a row to the fields table after the `skills_dir` row:
 
@@ -93,7 +93,7 @@ In `agtbox/harnesses/README.md`, add a row to the fields table after the `skills
 | `ports` | class attr `tuple[int]` | `()` | Ports inside the sandbox the host should reach for this harness (codex: `(1455, 1457)`, its login callback server). The podman sandbox publishes each as `127.0.0.1:<port>:<port>`, loopback-only, on the harness run only; bwrap ignores it (the network is shared). `()` for harnesses that open no ports. |
 ```
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add agtbox/harnesses/base.py agtbox/harnesses/codex.py agtbox/harnesses/README.md test/test_harnesses.py
@@ -110,7 +110,7 @@ git commit -m "feat(harnesses): optional ports declaration; codex declares 1455,
 - Consumes: `Harness.ports` (Task 1).
 - Produces: `Podman.publish_args(ctx) -> list[str]` — `["-p", "127.0.0.1:<port>:<port>", ...]` or omits busy ports with a warning. Module-level `_can_bind(port: int) -> bool`, which tests patch.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `test/test_sandboxes.py` (module level `import socket` already present? it is not — add `import socket` if needed; tests patch `agtbox.sandboxes.podman._can_bind` so socket is not needed in the test file):
 
@@ -190,12 +190,12 @@ class PodmanPortForward(unittest.TestCase):
 
 Note: `unit_ctx` builds a codex ctx with a skill mount already; `_bind` probe patched in all argv-building tests so no real host ports are bound.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 -m unittest test.test_sandboxes.PodmanPortForward -v`
 Expected: FAIL — `agtbox.sandboxes.podman` has no `_can_bind`.
 
-- [ ] **Step 3: Implement in `agtbox/sandboxes/podman.py`**
+- [x] **Step 3: Implement in `agtbox/sandboxes/podman.py`**
 
 Add `import socket` at the top. Add module-level:
 
@@ -233,17 +233,17 @@ Change `build_run_argv` so the flags are added only for the default command (aft
             pd += self.publish_args(ctx)
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 -m unittest test.test_sandboxes -v`
 Expected: PASS (whole module, including pre-existing tests).
 
-- [ ] **Step 5: Run the full suite**
+- [x] **Step 5: Run the full suite**
 
 Run: `python3 -m unittest discover -s test`
 Expected: PASS
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add agtbox/sandboxes/podman.py test/test_sandboxes.py
@@ -256,7 +256,7 @@ git commit -m "feat(podman): publish harness-declared login ports, loopback-only
 - Modify: `CLAUDE.md` (podman section)
 - Modify: `README.md` (podman bullet, ~line 160)
 
-- [ ] **Step 1: CLAUDE.md**
+- [x] **Step 1: CLAUDE.md**
 
 In the `**The podman sandbox (\`agtbox/sandboxes/podman.py\`).**` paragraph, after the sentence about `derive_tz`, add:
 
@@ -264,7 +264,7 @@ In the `**The podman sandbox (\`agtbox/sandboxes/podman.py\`).**` paragraph, aft
 The codex harness declares `ports = (1455, 1457)` (its login callback server, which binds the container's loopback); on `cmd is None` `build_run_argv` appends `-p 127.0.0.1:<port>:<port>` per declared port, loopback-only, only when the host port probes free (otherwise warn and skip — never fail the launch). bwrap shares the network and ignores `ports`; setup/capture argv carries no publish flags. Whether a published port reaches a loopback-bound server over the macOS podman machine is unverified — if the Mac trial fails, the fallback is an in-container TCP relay fed by the same `ports` declaration (see the spec).
 ```
 
-- [ ] **Step 2: README.md**
+- [x] **Step 2: README.md**
 
 After the `**Container sandbox (podman).**` bullet (the one starting "Container sandbox (podman)."), add a short paragraph:
 
@@ -272,7 +272,7 @@ After the `**Container sandbox (podman).**` bullet (the one starting "Container 
 Under podman on macOS, `codex login`'s browser callback needs the login server published on the Mac's loopback, so `agtbox codex` publishes `127.0.0.1:1455` and `127.0.0.1:1457` to the container, loopback-only, whenever they are free on the host (a busy port prints a warning and launches without it). Under bwrap nothing is published — the network is shared, so the callback already reaches your browser. If the browser still cannot reach the callback under podman (published ports may not reach a loopback-bound server inside the container on the macOS VM), use `codex login --device-auth` instead, or report it — the fallback is an in-container relay.
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add CLAUDE.md README.md
@@ -281,9 +281,9 @@ git commit -m "docs: codex login port publishing under podman"
 
 ### Task 4: Mac verification (user)
 
-- [ ] **Step 1:** On the Mac, on this branch: `git pull` (or copy the branch), then `./bin/agtbox.py codex -- login`. Copy the printed URL into the Mac browser and complete sign-in.
-- [ ] **Step 2:** Expected: the browser finishes at `http://127.0.0.1:1455/auth/callback` and the terminal prints `Successfully logged in`. If the browser shows `ERR_CONNECTION_REFUSED` (or the port is reassigned to 1457 — then also check `1457`), the plain publish cannot reach a loopback-bound server on your podman machine: stop here, report it, and we implement the in-container relay from the spec instead.
-- [ ] **Step 3:** If it works, say so; the branch is done (or open a PR, at your call).
+- [x] **Step 1:** On the Mac, on this branch: `git pull` (or copy the branch), then `./bin/agtbox.py codex -- login`. Copy the printed URL into the Mac browser and complete sign-in.
+- [x] **Step 2:** Expected: the browser finishes at `http://127.0.0.1:1455/auth/callback` and the terminal prints `Successfully logged in`. If the browser shows `ERR_CONNECTION_REFUSED` (or the port is reassigned to 1457 — then also check `1457`), the plain publish cannot reach a loopback-bound server on your podman machine: stop here, report it, and we implement the in-container relay from the spec instead.
+- [x] **Step 3:** If it works, say so; the branch is done (or open a PR, at your call).
 
 ## Self-review notes
 
