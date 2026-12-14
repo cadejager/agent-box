@@ -39,23 +39,73 @@ user on a shared host (HPC login nodes) can read it with `ps` or
 ## 2. Network layer  *(largest; last; expect to iterate)*
 
 **Goal:** allow and/or block by port and by hostname, including wildcard
-hostnames (`*.github.com`).
+hostnames (`*.github.com`). **Optional**, at least at first: with no
+`network` rules configured, the network stays shared as today.
 
-**Found / notes for the design:**
-- Today network is fully shared in both sandboxes (no `--unshare-net`, no
-  `--network`), so host `127.0.0.1` services are reachable too.
-- Wildcard hostname rules are only practical at a **proxy** (filter on the
-  HTTP `Host` / TLS SNI / `CONNECT` target). IP-level rules from DNS lookups
-  break on CDNs and shared IPs.
-- Likely shape: unshare the network (bwrap `--unshare-net`, podman
-  `--network none` or a private network), run a filtering proxy on the host,
-  expose it inside via a bound Unix socket or a single allowed port, and set
-  `HTTP(S)_PROXY`. Needs real investigation: pasta / slirp4netns, and how each
-  harness honours proxy env vars.
-- Non-HTTP traffic: `git` over SSH (we bind `~/.ssh` so agents can push) needs
-  its own path, e.g. an ssh `ProxyCommand` through the proxy, or port rules.
-- Telling the agent its rules saves it probing. Rules go in a `network` section of the JSON config files (`~/.agent-box/config.json`, `~/.agent-box/config/<dir>_<hash>.json`), beside `mounts`; the agent can't read those today (`~/.agent-box/` is never mounted), so exposing them read-only is part of this item.
-- Must keep working behind corporate TLS-intercepting proxies and on HPC hosts
-  (see the CA/proxy notes in `CLAUDE.md`), and on macOS podman.
-- Stdlib-only Python constrains writing our own proxy; an external one is a new
-  dependency. **Open.**
+**What each sandbox offers (brainstormed 2026-12-13):**
+- **bwrap:** only `--unshare-net` (its own network namespace, loopback only).
+  No NAT, port forwarding or rules. Anything more comes from outside: a bound
+  Unix socket, or user-mode networking (`pasta`/`slirp4netns`, probably not
+  installed on clusters). `--seccomp` can also block internet sockets as a
+  second layer (optional).
+- **Rootless podman:** `--network none` (= `--unshare-net`); default `pasta`
+  networking (full outbound NAT, port forwards, no outbound filtering);
+  `podman network create --internal` (no route out) + a proxy container on
+  both networks as the only exit (works rootless, but two containers and
+  netavark to audit); firewall rules inside the rootless netns (messy, still no
+  hostnames). Podman has more mechanisms, but not hostname rules, so it isn't
+  the network layer by itself.
+- **Neither filters by hostname:** that needs a proxy, whichever sandbox.
+
+**Cluster findings:**
+- Container options there: bwrap (what we use), Apptainer, podman only through
+  [pseudopod](https://github.com/LLNL/pseudopod), and Charliecloud (ruled
+  out: no read-only mounts).
+- `bwrap --unshare-net` works unprivileged on the cluster (2026-12-13:
+  `bwrap --unshare-net --dev-bind / / true` → ok; `ip -br link` inside shows
+  only `lo`, UP). So the bwrap design below covers the clusters; podman via
+  pseudopod or Apptainer isn't needed for networking.
+- Apptainer (not verified): supports `--bind src:dst:ro`; unprivileged users
+  can probably use `--net --network none`, while real networks need admin
+  settings in `apptainer.conf` (`allow net users/networks`). Only worth a look
+  if bwrap stops being available somewhere.
+
+**Likely shape:**
+- One filtering proxy on the host, the same for both sandboxes, and per
+  sandbox "no network + one path to the proxy": bwrap `--unshare-net` /
+  podman `--network none`, the proxy's Unix socket bound in, and a small
+  forwarder inside listening on `127.0.0.1:<port>` and relaying to the socket;
+  `HTTP(S)_PROXY` points at that port. Prior art: Anthropic's open-source
+  sandbox-runtime does this with bwrap on Linux (check its design before
+  starting).
+- A CONNECT proxy filters HTTPS on the CONNECT host (or TLS SNI): no TLS
+  interception, no extra CA. Plain HTTP filters on `Host`. IP-level rules from
+  DNS lookups break on CDNs and shared IPs.
+- It fails closed: a tool that ignores the proxy env, or an agent that kills
+  the forwarder (same uid inside), gets no network rather than a leak.
+- No DNS inside the sandbox: the proxy resolves names, which also closes DNS
+  exfiltration.
+- Stdlib Python looks feasible for both pieces (a CONNECT-only proxy with an
+  allowlist plus the forwarder, a few hundred lines); `python3` is on the hosts
+  and in the image. Avoids a new dependency. **Open:** confirm when designing.
+- Behind a corporate proxy, ours must chain to it (forward CONNECT to the
+  host's `HTTPS_PROXY`). The host trust store and the podman cert bake-in
+  don't change: we don't intercept TLS.
+
+**Known gaps / to check:**
+- `git` over SSH (keys in the home's `~/.ssh`) needs its own path: an ssh
+  `ProxyCommand` through the proxy, or a port rule.
+- Domain fronting can get around hostname rules.
+- Proxy env support per harness: Claude Code and most CLIs honour
+  `HTTPS_PROXY`; Node's built-in `fetch` only with `NODE_USE_ENV_PROXY=1`.
+  Failing closed makes this breakage, not a leak, but test each harness.
+- Today host `127.0.0.1` services are reachable; a cut-off sandbox fixes that.
+- **macOS podman (open, to test on a Mac):** podman runs in a VM, so a host
+  Unix socket bound through the VM's shared dirs may not work. Options: run
+  the proxy inside the VM, or the `--internal` network + proxy container
+  pattern on macOS only.
+- Telling the agent its rules saves it probing. Rules go in a `network`
+  section of the JSON config files (`~/.agent-box/config.json`,
+  `~/.agent-box/config/<dir>_<hash>.json`), beside `mounts`; the agent can't
+  read those today (`~/.agent-box/` is never mounted), so exposing them
+  read-only is part of this item.
