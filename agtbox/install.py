@@ -153,16 +153,11 @@ def agt_env(harness, do_core):
     ]
 
 
-def install_env(harness, do_core):
-    """Resolve the install env once, here (not in the sandbox). The same for every
-    sandbox: AGENT_ENV (HOME/PATH, so npm/pip/uv use their native paths in the
-    home) + the generic proxy/locale vars WHEN set on the host -- so the install's
-    downloads work behind a proxy on either sandbox -- plus the AGT_* inputs.
-    `resolve_env([])` (no harness env, no config files) is exactly that: the
-    config layers' `env` (API keys, endpoints) never reaches the install, which
-    downloads node + npm packages and doesn't run the harness. An unset var is
-    omitted, so this is a no-op on a machine with no proxy exported."""
-    return list(core.resolve_env([])) + agt_env(harness, do_core)
+def install_env(ctx, do_core):
+    """The run's own env (AGENT_ENV routing + the config layers' `env`, so a
+    configured proxy reaches the downloads) plus the AGT_* inputs. The same for
+    every sandbox."""
+    return list(ctx.env) + agt_env(ctx.harness, do_core)
 
 
 def ensure_tools(ctx, sandbox, force):
@@ -179,5 +174,5 @@ def ensure_tools(ctx, sandbox, force):
     print(f"Agent Box: setting up the toolchain in {home.root} (one-time)...", file=sys.stderr)
     do_core = force or not stamp
     machine = sandbox.install_machine()
-    pairs = install_env(harness, do_core)
+    pairs = install_env(ctx, do_core)
     sandbox.install(ctx, install_script(machine), pairs)

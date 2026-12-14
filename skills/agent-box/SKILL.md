@@ -23,7 +23,7 @@ Examples that work: `uvx ruff check .`, `uvx cmake --version`, `uvx --from shell
 | `gh`, `glab` | GitHub / GitLab CLIs |
 | `git`, `python3`, `curl`, compilers, `jq`, … | Come from the host (bwrap) or a Debian image (podman), so they **vary** — `command -v X` first. Host `python3` can be old (3.6 on some hosts) and may lack pip/venv; use uv. If `rg` is missing, use `git grep` / `grep -rn` |
 
-Network is available. Proxy settings are passed only if the user's host had them set. Other env vars (API keys, endpoints, models) reach you only if the user listed them in their Agent Box config's `env`; you can't change that config from inside — ask the user.
+Network is available. Proxy settings and other env vars (API keys, endpoints, models) reach you only if the user listed them in their Agent Box config's `env`; you can't change that config from inside — ask the user.
 
 ## Python: prefer uv
 - Project: `uv sync` (uv project), or `uv venv && uv pip install -r requirements.txt`

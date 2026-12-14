@@ -36,8 +36,10 @@ class Parse(unittest.TestCase):
     def test_no_env_key_is_empty(self):
         self.assertEqual(parse('{}', "f", "/h").env, [])
 
-    def test_builtin_config_env_empty(self):
-        self.assertEqual(load(BUILTIN_PATH, "/h", create=False).env, [])
+    def test_builtin_config_env_terminal_and_locale_only(self):
+        # No proxies and nothing harness-specific: the user configures those.
+        self.assertEqual(load(BUILTIN_PATH, "/h", create=False).env,
+                         ["TERM", "COLORTERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE"])
 
     def test_tilde_expands_and_star_kept(self):
         c = parse('{"home":"~/b","block":["~","~/x/*"],"mounts":{"ro":["/uenv"]}}', "f", "/h")

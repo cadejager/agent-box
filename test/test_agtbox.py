@@ -815,10 +815,8 @@ class InstallTrigger(LauncherTest):
 
 
 class InstallEnv(LauncherTest):
-    """The install env is the same for every sandbox: AGENT_ENV (npm/uv routing)
-    + the generic proxy/locale forwards when set + the AGT_* inputs. The
-    harness-specific API/config vars are NOT passed to install -- it never runs the
-    harness, only downloads node + the npm package."""
+    """The install env is the run's env (AGENT_ENV routing + config `env`) + the
+    AGT_* inputs, the same for every sandbox."""
 
     def setUp(self):
         super().setUp()
@@ -829,13 +827,11 @@ class InstallEnv(LauncherTest):
         self.assertEqual(r.rc, 0, r.err)
         self.assertIn(f"HOME={self.home}", r.inst)            # AGENT_ENV routing
         self.assertIn(f"AGT_PREFIX={self.home}/.local", r.inst)      # AGT_* inputs
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1", r.inst)  # no harness vars
 
     def test_bwrap_install_env(self):
         r = self.launch_capture("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(r.rc, 0, r.err)
         self.assertIn("AGT_NPM_PKGS", r.inst)                 # AGT_* inputs
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", r.inst)   # no harness vars
 
     def test_install_mounts_the_home_and_arch_binds_but_no_project(self):
         for sb in ("bwrap", "podman"):
@@ -855,16 +851,24 @@ class InstallEnv(LauncherTest):
                     self.assertNotIn(str(self.rw), word)
                     self.assertNotIn("skills/agent-box", word)
 
-    def test_proxy_forwarded_to_install_on_both_sandboxes(self):
-        # The fix: a host proxy reaches the install for BOTH sandboxes (podman used
-        # to get AGENT_ENV only). Engine formats env differently (bwrap `--setenv K V`,
-        # podman `-e K=V`), so match on the key prefix.
+    def test_configured_proxy_reaches_install_on_both_sandboxes(self):
+        # Engine formats env differently (bwrap `--setenv K V`, podman `-e K=V`),
+        # so match on the key prefix.
+        ab = self.home / ".agent-box"
+        ab.mkdir(exist_ok=True)
+        (ab / "config.json").write_text(json.dumps({"env": ["HTTPS_PROXY"]}))
         for sb in ("bwrap", "podman"):
             r = self.launch_capture("-s", sb, "-a", str(self.app), "claude",
                                     env_add={"HTTPS_PROXY": "http://proxy:8080"})
             self.assertEqual(r.rc, 0, r.err)
             self.assertTrue(any(a.startswith("HTTPS_PROXY") for a in r.inst),
                             f"{sb}: proxy must reach the install env; got {r.inst}")
+
+    def test_unconfigured_proxy_is_not_passed(self):
+        r = self.launch_capture("-s", "podman", "-a", str(self.app), "claude",
+                                env_add={"HTTPS_PROXY": "http://proxy:8080"})
+        self.assertEqual(r.rc, 0, r.err)
+        self.assertFalse([a for a in r.inst + r.argv if "HTTPS_PROXY" in a])
 
 
 class Env(LauncherTest):
@@ -907,13 +911,18 @@ class Env(LauncherTest):
         self.assertEqual(rc, 0, err)
         self.assertNoArg(argv, "ANTHROPIC_API_KEY")
 
-    def test_config_env_never_reaches_the_install(self):
-        self.write_host(["ANTHROPIC_API_KEY", "SECRET_FLAG=1"])
+    def test_config_env_reaches_the_install(self):
+        self.write_host(["SOME_FLAG=1"])
         self.stamp.unlink()   # force the install to run
-        r = self.launch_capture("-s", "podman", "-a", str(self.app), "claude",
-                                env_add={"ANTHROPIC_API_KEY": "sek"})
+        r = self.launch_capture("-s", "podman", "-a", str(self.app), "claude")
         self.assertEqual(r.rc, 0, r.err)
-        self.assertFalse([a for a in r.inst if "ANTHROPIC_API_KEY" in a or "SECRET_FLAG" in a])
+        self.assertIn("SOME_FLAG=1", r.inst)
+
+    def test_terminal_passed_by_default(self):
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "claude",
+                                    env_add={"TERM": "xterm-256color"})
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "TERM=xterm-256color")
 
     def test_protected_name_refused(self):
         self.write_host(["PATH=/evil"])

@@ -51,5 +51,12 @@
       "~/.lima"
     ]
   },
-  "env": []
+  "env": [
+    "TERM",
+    "COLORTERM",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE"
+  ]
 }

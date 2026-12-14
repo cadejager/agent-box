@@ -84,13 +84,6 @@ AGENT_ENV = [
     f"PATH={HOME}/.local/bin:/usr/bin:/bin",
     "PIP_BREAK_SYSTEM_PACKAGES=1",
 ]
-# Generic (non-harness) env, passed for every harness and the install when set on
-# the host. Harness-specific vars (API keys, endpoints, models, feature flags) come
-# from the config layers' `env` lists.
-ENV_PASS_GENERIC = [
-    "TERM", "COLORTERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-]
 # Set by Agent Box itself (AGENT_ENV, OpenCode's per-project database, podman's
 # TZ): a config `env` entry may not name them.
 ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES", "OPENCODE_DB", "TZ"})
@@ -116,11 +109,11 @@ def _kv(entry):
 
 def resolve_env(harness_env, files=()):
     """Resolve the env to (key, value) pairs: AGENT_ENV, then the `env` entries of
-    ENV_PASS_GENERIC < the harness < each config file (lowest first); for one name
-    the highest entry wins. `NAME=VALUE` is always set; a bare `NAME` is passed only
+    the harness < each config file (lowest first: built-in, host, project); for one
+    name the highest entry wins. `NAME=VALUE` is always set; a bare `NAME` is passed only
     when set on the host (an unset var must not shadow config in the home)."""
     entries = {}
-    for entry in [*ENV_PASS_GENERIC, *harness_env, *(e for f in files for e in f.env)]:
+    for entry in [*harness_env, *(e for f in files for e in f.env)]:
         entries[entry.partition("=")[0]] = entry
     pairs = [_kv(e) for e in AGENT_ENV]
     for name, entry in entries.items():

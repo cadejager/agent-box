@@ -79,33 +79,17 @@ class AgtEnv(unittest.TestCase):
 
 
 class InstallEnvContents(unittest.TestCase):
-    """The install env is sandbox-independent: AGENT_ENV routing + the generic
-    proxy/locale forwards WHEN set + the AGT_* inputs -- never the harness-specific
-    API/config vars (install doesn't run the harness)."""
+    """The install gets the run's own env (the same resolve_env result: config
+    `env` included) plus the AGT_* inputs."""
 
-    def test_routing_and_proxy_forward_but_no_harness_vars(self):
-        import os
-        from unittest import mock
+    def test_run_env_plus_agt_inputs(self):
+        from types import SimpleNamespace
 
         from agtbox.harnesses.claude import Claude
-        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://p",   # no leak into later tests
-                                          "ANTHROPIC_API_KEY": "sek"}):
-            pairs = dict(install.install_env(Claude(), True))
-        self.assertIn("HOME", pairs)                                 # AGENT_ENV routing
-        self.assertEqual(pairs["HTTPS_PROXY"], "http://p")           # generic forward, when set
-        self.assertEqual(pairs["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
-        self.assertNotIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", pairs)  # no harness vars
-        self.assertNotIn("ANTHROPIC_API_KEY", pairs)
-
-    def test_unset_proxy_is_omitted(self):
-        import os
-        from unittest import mock
-
-        from agtbox.harnesses.claude import Claude
-        env = {k: v for k, v in os.environ.items() if k not in ("HTTPS_PROXY", "HTTP_PROXY")}
-        with mock.patch.dict(os.environ, env, clear=True):
-            pairs = dict(install.install_env(Claude(), True))
-        self.assertNotIn("HTTPS_PROXY", pairs)                       # unset -> not forwarded
+        ctx = SimpleNamespace(harness=Claude(), env=[("HOME", "/h"), ("HTTPS_PROXY", "http://p")])
+        pairs = install.install_env(ctx, True)
+        self.assertEqual(pairs[:2], ctx.env)
+        self.assertEqual(dict(pairs)["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
 
 
 class ResolveRedirect(unittest.TestCase):

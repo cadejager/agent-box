@@ -110,8 +110,10 @@ class ResolveEnv(unittest.TestCase):
 
     def test_harness_pass_only_when_set(self):
         pairs = dict(self.resolve(["ANTHROPIC_API_KEY", "X=1"],
-                                  host={"ANTHROPIC_API_KEY": None, "LANG": "en_US.UTF-8"}))
-        self.assertEqual(pairs["LANG"], "en_US.UTF-8")   # generic pass, set
+                                  host={"ANTHROPIC_API_KEY": None, "LANG": "en_US.UTF-8",
+                                        "HTTPS_PROXY": "http://p"}))
+        self.assertNotIn("LANG", pairs)                   # no generic list in code
+        self.assertNotIn("HTTPS_PROXY", pairs)
         self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # harness pass, unset
         self.assertEqual(pairs["X"], "1")                 # harness set
         pairs = dict(self.resolve(["ANTHROPIC_API_KEY"], host={"ANTHROPIC_API_KEY": "sek"}))
@@ -126,8 +128,8 @@ class ResolveEnv(unittest.TestCase):
         self.assertNotIn("X", dict(self.resolve((), ["X=1"], ["X"], host={"X": None})))
         self.assertEqual(dict(self.resolve(["X=h"], ["X=1"]))["X"], "1")  # config > harness
 
-    def test_config_overrides_generic(self):
-        pairs = dict(self.resolve((), ["LANG=C"], host={"LANG": "en_US.UTF-8"}))
+    def test_project_overrides_builtin(self):
+        pairs = dict(self.resolve((), ["LANG"], ["LANG=C"], host={"LANG": "en_US.UTF-8"}))
         self.assertEqual(pairs["LANG"], "C")
 
     def test_empty_value_and_equals_in_value(self):

@@ -40,9 +40,14 @@ them. The config layers already separate host from project, so env goes there.
   emptied; nothing harness-specific is built in.
 - Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `OPENCODE_DB`,
   `TZ` — naming one in config is an error (they're set by Agent Box itself).
-- The generic terminal/locale/proxy pass list stays in code and still feeds the
-  toolchain install. The install never sees config `env` (so API keys can't
-  reach it); a proxy set only via config therefore won't reach the install.
+- No env list in code: the built-in `config.json` `env` passes terminal/locale
+  (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`); proxies are
+  the user's to add. (Revised after review: the generic list and proxies first
+  stayed in code.)
+- The toolchain install uses the run's own env plus its `AGT_*` inputs — one
+  rule, less code; configured proxies reach the downloads. Config API keys reach
+  the install too, which runs the same npm package that later runs with them.
+- Config entries with a null byte are refused.
 - Docs: README "Moving from before" note with a host-config snippet restoring the
   old `ANTHROPIC_*`/`OPENAI_*`/`CODEX_API_KEY` forwards; local-models section,
   CLAUDE.md and skeleton updated.
