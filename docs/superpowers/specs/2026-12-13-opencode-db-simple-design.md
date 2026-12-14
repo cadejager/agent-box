@@ -19,6 +19,11 @@ locally and over the network keeps two separate sets of history. The sections
 below describe the original design; where they mention `opencode_db` or the
 refusal message, this revision wins.
 
+The starter `opencode.json` was dropped too: writing it could fail (quota, a
+read-only dir) or leave a truncated file that was never repaired, and many users
+bring their own `opencode.json` from a config repo. The bundled skill carries a
+commented provider example instead.
+
 ## Why
 
 The current OpenCode database handling works, but it is too complicated to audit.

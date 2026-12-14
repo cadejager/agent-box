@@ -217,6 +217,28 @@ class Wait(unittest.TestCase):
         self.assertEqual(len(timeouts), 2)
         self.assertTrue(all(t is not None for t in timeouts))  # never blocks unbounded
 
+    def test_signal_before_the_child_exists_ends_the_launch(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                handlers = {}
+
+                def set_handler(sig, handler):
+                    old = handlers.get(sig, signal.SIG_DFL)
+                    handlers[sig] = handler
+                    return old
+
+                def popen(argv):
+                    handlers[signum](signum, None)  # lands before Popen returns
+                    self.fail("the sandbox started after a SIGTERM/SIGHUP")
+
+                with mock.patch("agtbox.sandboxes.base.subprocess.Popen", side_effect=popen), \
+                     mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
+                     mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]), \
+                     self.assertRaises(SystemExit) as cm:
+                    FakeSandbox().wait(None)
+                self.assertEqual(cm.exception.code, 128 + signum)
+                self.assertEqual(handlers[signum], signal.SIG_DFL)  # restored
+
     def test_spawn_failure_restores_signal_handlers(self):
         signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
         before = [signal.getsignal(s) for s in signals]

@@ -13,8 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.harnesses.opencode import (NETWORK_FSTYPES, STARTER_CONFIG, Opencode,
-                                       lock_held_exit, project_id, write_starter_config)
+from agtbox.harnesses.opencode import NETWORK_FSTYPES, Opencode, lock_held_exit, project_id
 from agtbox.context import RunContext
 from agtbox.home import Home
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
@@ -22,7 +21,7 @@ from agtbox.locking import LockHeld, filesystem_type, launch_lock
 
 class FilesystemType(unittest.TestCase):
     def test_linux_types_and_unrecognized_type(self):
-        for output, expected in (("nfs\n", "nfs"), ("nfs4\n", "nfs4"),
+        for output, expected in (("nfs\n", "nfs"), ("fuse\n", "fuse"),
                                  ("ext2/ext3\n", "ext2/ext3"), ("tmpfs\n", "tmpfs"),
                                  ("", None), ("UNKNOWN (0x1234)", None)):
             with self.subTest(output=output), \
@@ -181,8 +180,8 @@ class Layouts(unittest.TestCase):
 
     def test_network_fstypes(self):
         self.assertEqual(NETWORK_FSTYPES, frozenset(
-            {"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph",
-             "fhgfs", "panfs", "afs"}))
+            {"nfs", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph", "fuse",
+             "fhgfs", "panfs", "afs", "k-afs", "snfs"}))
 
     def test_per_project_holds_the_lock_while_opencode_runs(self):
         pid, db, lock = self.files()
@@ -319,78 +318,42 @@ class Layouts(unittest.TestCase):
         self.assertIn("already locked", code)
 
 
-
-    def test_run_writes_starter_in_every_layout(self):
-        config = Path(self.box.root) / ".config/opencode/opencode.json"
-        for fstype in ("ext4", "nfs"):
-            with self.subTest(fstype=fstype):
-                config.unlink(missing_ok=True)
-                self.run_harness(self.sandbox(), self.context(), fstype)
-                self.assertEqual(config.read_text(), STARTER_CONFIG)
-
-
-class StarterConfig(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name).resolve() / "home"
-        self.root.mkdir(mode=0o700)
-        self.config = self.root / ".config/opencode/opencode.json"
-
-    def outside(self):
-        out = Path(self.tmp.name).resolve() / "outside"
-        out.mkdir()
-        (out / "marker").write_text("keep\n")
-        return out
-
-    def test_written_once_0600_and_valid_after_stripping_comments(self):
-        write_starter_config(str(self.root))
-        self.assertEqual(self.config.read_text(), STARTER_CONFIG)
-        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
-        plain = "\n".join(line for line in STARTER_CONFIG.splitlines()
-                          if not line.lstrip().startswith("//"))
-        self.assertEqual(json.loads(plain),
-                         {"$schema": "https://opencode.ai/config.json", "provider": {}})
-        self.assertIn('"apiKey": "{file:~/.config/opencode/litellm.key}"', STARTER_CONFIG)
-
-    def test_existing_file_is_never_touched(self):
-        self.config.parent.mkdir(parents=True)
-        self.config.write_text("x")
-        self.config.chmod(0o644)
-        write_starter_config(str(self.root))
-        self.assertEqual(self.config.read_text(), "x")
-        self.assertEqual(self.config.stat().st_mode & 0o777, 0o644)
-
-    def test_planted_symlink_file_is_not_followed(self):
-        out = self.outside()
-        self.config.parent.mkdir(parents=True)
-        for target in (out / "marker", out / "missing"):
-            with self.subTest(target=target.name):
-                self.config.unlink(missing_ok=True)
-                self.config.symlink_to(target)
-                write_starter_config(str(self.root))
-                self.assertTrue(self.config.is_symlink())
-                self.assertEqual(sorted(os.listdir(out)), ["marker"])
-                self.assertEqual((out / "marker").read_text(), "keep\n")
-
-    def test_symlinked_config_dir_is_skipped_with_a_warning(self):
-        out = self.outside()
-        (self.root / ".config").mkdir()
-        self.config.parent.symlink_to(out)
-        with mock.patch("agtbox.harnesses.opencode.sys.stderr") as err:
-            write_starter_config(str(self.root))  # no SystemExit: the starter is optional
-        self.assertEqual(sorted(os.listdir(out)), ["marker"])
-        written = "".join(c.args[0] for c in err.write.call_args_list)
-        self.assertIn("starter opencode.json", written)
-        self.assertIn("symlink", written)
-
-
 class LaunchLock(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.lock = self.root / "launch.lock"
+
+    def test_planted_lock_is_refused_without_following_or_blocking(self):
+        """An agent can plant anything at the lock path; reading the owner for
+        the message must not follow a symlink, block on a FIFO or read forever."""
+        big = self.root / "big"
+        owner = '{"host":"h","pid":1,"started":"s","project":"/secret"}'
+        big.write_text(" " * (1 << 20) + owner)  # valid JSON, but only past 1 MiB
+        target = self.root / "outside"
+        target.write_text(owner)
+        def timed_out(signum, frame):
+            raise self.failureException("reading the planted lock blocked")
+
+        plants = {"symlink to a file": lambda: self.lock.symlink_to(target),
+                  "fifo": lambda: os.mkfifo(self.lock),
+                  "huge file": lambda: os.link(big, self.lock)}
+        for name, plant in plants.items():
+            with self.subTest(plant=name):
+                plant()
+                self.addCleanup(self.lock.unlink, missing_ok=True)
+                previous = signal.signal(signal.SIGALRM, timed_out)
+                signal.alarm(5)
+                try:
+                    with self.assertRaises(LockHeld) as failure, \
+                         launch_lock(self.lock, "/project"):
+                        self.fail("entered a planted lock")
+                finally:
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, previous)
+                    self.lock.unlink(missing_ok=True)
+                self.assertEqual(failure.exception.details, "owner information unavailable")
 
     def test_duplicate_launch_reports_owner_and_recovery(self):
         with mock.patch("agtbox.locking.socket.gethostname", return_value="frontend-1"), \

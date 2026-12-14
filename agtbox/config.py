@@ -134,4 +134,3 @@ def resolve_home(files, cli_home):
             if f.home is not None:
                 home = f.home
     return os.path.realpath(home)
-

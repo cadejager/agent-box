@@ -80,8 +80,7 @@ and primary writable project mount, even when launched from a subdirectory.
 
 **Servers and API keys** go in `~/.config/opencode/opencode.json` in the home
 (on the host: `~/.agent-box/home/<arch>/.config/opencode/opencode.json`; one per
-arch). Agent Box writes a commented starter there whenever the file is missing
-(so on the first OpenCode launch) and never changes an existing one. OpenCode reads it on every launch, in every project,
+arch). Agent Box never writes or changes it. OpenCode reads it on every launch, in every project,
 so a key you add there works everywhere at once. Several OpenAI-compatible
 servers (e.g. LiteLLM) side by side:
 
@@ -119,7 +118,7 @@ Agent Box picks the database layout itself:
 - **Local filesystem (or one it can't identify)** — one shared `opencode.db` for
   every project, and launches run concurrently; log in once and every project has it.
 - **Network filesystem** (on Linux: NFS, Lustre, GPFS, CIFS/SMB, Ceph, BeeGFS,
-  Panasas, AFS) — one database and lock per project, because launches on other
+  Panasas, AFS, StorNext, and any FUSE mount such as sshfs) — one database and lock per project, because launches on other
   nodes could corrupt a shared SQLite database there. Different projects run at
   the same time from any node. Browser logins are then per project: log in once
   in each project. API keys in `opencode.json` still work everywhere, so on a

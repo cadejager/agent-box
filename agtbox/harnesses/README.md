@@ -35,7 +35,7 @@ Subclass `agtbox.harnesses.base.Harness` and set what you need. Everything excep
 | `bin` | property `str` | `f"{core.HOME}/.local/bin/{name}"` | Path to the executable **inside the sandbox**. The default points at where `npm -g` installs binaries (npm's default prefix is `~/.local`). Override only for a system binary (`bash` → `/usr/bin/bash`). |
 | `env_forward` | class attr `tuple[str]` | `()` | Env var **names** forwarded from the host **only when set** — API keys, base URLs, model overrides. An unset var is never passed (so it can't shadow mounted config). |
 | `env_literal` | class attr `tuple[str]` | `()` | `"KEY=VALUE"` strings **always** set for this harness (feature flags, etc.). |
-| `run(sandbox, ctx)` | method | setup, then exec | Launch the harness after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup, credential seeding, `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status) and the credential push-back. |
+| `run(sandbox, ctx)` | method | setup, then exec | Launch the harness after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup and `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status). |
 
 Use **tuples** (not lists) for `packages`/`obsolete_packages`/`default_args`/`setup_args`/`env_forward`/`env_literal` so the
 shared class-level default can never be mutated in place and leak between harnesses.

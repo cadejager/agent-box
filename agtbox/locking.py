@@ -35,6 +35,17 @@ class LockHeld(Exception):
         self.details = details
 
 
+def read_owner(path, limit=4096):
+    """The lock's text, for the contention message only. The lock sits in the
+    agent-writable home: don't follow a symlink, block on a FIFO or read more
+    than `limit` bytes."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        return os.read(fd, limit).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def launch_lock(path, project):
     """An exclusive-create lock file, usable on NFSv3+ as well as local disks.
@@ -47,7 +58,7 @@ def launch_lock(path, project):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         try:
-            owner = json.loads(path.read_text())
+            owner = json.loads(read_owner(path))
             details = (f"host {owner['host']}, launcher PID {owner['pid']}, "
                        f"since {owner['started']}, project {owner['project']}")
         except (OSError, ValueError, KeyError, TypeError):

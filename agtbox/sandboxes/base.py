@@ -58,15 +58,17 @@ class Sandbox(ABC):
         """Run without exec so the caller can clean up; returns the exit status.
 
         SIGTERM/SIGHUP are forwarded to the sandbox (a terminal hangup can signal
-        only the launcher as session leader). SIGINT gets a Python no-op: terminal
+        only the launcher as session leader); one arriving before the sandbox
+        starts ends the launch with 128 + signum. SIGINT gets a Python no-op: terminal
         Ctrl-C already reaches the foreground process group, and unlike SIG_IGN a
         Python handler resets on exec, so the sandbox keeps default Ctrl-C handling.
         """
         child = None
 
         def forward(signum, frame):
-            if child is not None:
-                child.send_signal(signum)
+            if child is None:  # not started yet: end the launch instead
+                raise SystemExit(128 + signum)
+            child.send_signal(signum)
 
         handlers = {signal.SIGTERM: forward, signal.SIGHUP: forward,
                     signal.SIGINT: lambda signum, frame: None}

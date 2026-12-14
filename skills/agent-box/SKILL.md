@@ -46,10 +46,27 @@ Network is available. Proxy settings are forwarded only if the user's host had t
 - If a token is invalid or expired you can't fix it. Ask the user to run `gh auth login` / `glab auth login` in an Agent Box shell (`agtbox.py bash`).
 - Prefer `gh` / `glab` (`gh pr create`, `gh api`, `glab mr create`, `glab api`) over scraping web pages.
 
-## OpenCode: logins per project
-When the Agent Box home is on a network filesystem (NFS, Lustre, GPFS, …), each project gets its own OpenCode database, because several nodes writing one SQLite file can corrupt it. Browser logins are stored in that database, so the user has to log in again in each new project. API keys in `~/.config/opencode/opencode.json` work in every project.
+## OpenCode: logins and API keys
+Only for OpenCode. If `$OPENCODE_DB` is set (e.g. `projects/<name>-<hash>.db`), the home is on a network filesystem and each project has its own OpenCode database, because several nodes writing one SQLite file can corrupt it. Browser logins are stored in that database, so the user has to log in again in each project. API keys in `~/.config/opencode/opencode.json` work in every project. If `$OPENCODE_DB` is not set, the database is shared, and a login that doesn't persist is a different problem.
 
-If the user asks why OpenCode keeps asking them to log in, explain this, and offer to move API-key providers into `opencode.json`. Put each key in its own `chmod 600` file and point to it with `"apiKey": "{file:~/.config/opencode/NAME.key}"`; don't write the key into `opencode.json` itself. Browser-only logins (e.g. a subscription account) can't be shared this way and stay per project.
+If the user asks why OpenCode keeps asking them to log in, explain this and offer to move API-key providers into `opencode.json`:
+- If `opencode.json` exists (it may come from the user's config repo), edit it in place; never replace or overwrite it. If it doesn't exist, create it.
+- Point each key to its own file. Never put a key in `opencode.json`, and never ask for it in the chat:
+  ```jsonc
+  "provider": {
+    "litellm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LiteLLM",
+      "options": {
+        "baseURL": "https://litellm.example.com/v1",
+        "apiKey": "{file:~/.config/opencode/litellm.key}"
+      },
+      "models": { "model-name": { "name": "Model name" } }
+    }
+  }
+  ```
+- Tell the user to create the key file themselves, in a separate Agent Box shell (`agtbox.py bash`), not with OpenCode's `!` shell, whose commands go into the conversation: run `(umask 077; read -rs k && printf '%s' "$k" > ~/.config/opencode/litellm.key)`, then paste the key and press Enter (it isn't shown, and no newline is stored).
+- Browser-only logins (e.g. a subscription account) can't be shared this way and stay per project.
 
 ## Gotchas
 - "could not resolve host" or TLS errors usually mean the network or proxy blocks that host — report the host rather than retrying repeatedly.
