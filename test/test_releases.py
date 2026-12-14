@@ -74,9 +74,9 @@ class Render(unittest.TestCase):
 
     def test_calls_use_the_right_mode_per_tool(self):
         calls = releases.render("x86_64")[1]
-        self.assertIn("install_tree node required", calls)
+        self.assertIn("install_tool node required tree", calls)
         for tool in ("uv", "gh", "glab"):
-            self.assertIn(f"install_bins {tool} optional", calls)
+            self.assertIn(f"install_tool {tool} optional bins", calls)
 
     def test_node_tree_installs_into_prefix_with_keep_and_clean(self):
         # ${AGT_PREFIX} must reach the script intact (a bash reference, not a literal).

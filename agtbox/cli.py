@@ -70,13 +70,12 @@ def layer_entries(files, home, sandbox, harness, app_dir, ns):
     entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
                 for v in ns.hides]
     if harness.skills_dir:
-        entries.append(core.skill_mount(harness.skills_dir))
+        entries.append(mounts.skill_mount(harness.skills_dir))
     return entries
 
 
 def main(argv=None):
-    """Ctrl-C before the harness takes over (e.g. during the skeleton copy or an
-    install) ends the launch with the shell's status 130, not a traceback."""
+    """Ctrl-C before the harness takes over ends the launch with status 130."""
     try:
         _main(argv)
     except KeyboardInterrupt:
@@ -125,14 +124,14 @@ def _main(argv):
     install = mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
                            and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
 
-    core.ensure_agent_box()  # host-only, private under every sandbox (may hold the home)
+    core.ensure_agent_box()
     config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
     for d in plan.create:
         os.makedirs(d, exist_ok=True)
 
-    env = core.resolve_env(harness.env, files)
+    env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,
                      install_mounts=install.mounts, extra_args=extra)
 

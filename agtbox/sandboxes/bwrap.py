@@ -1,7 +1,6 @@
 import grp
 import os
 import subprocess
-import tempfile
 
 from agtbox import core
 from agtbox.mounts import SANDBOX, Mount
@@ -9,45 +8,25 @@ from agtbox.sandboxes.base import Sandbox
 
 
 def ensure_identity_files():
-    """Generate synthetic passwd/group files in the host-only AGENT_BOX dir for LDAP-backed users,
-    which bwrap binds over /etc/passwd and /etc/group so the sandbox can resolve the
-    invoking user/groups. Only appends the current user/groups when missing from the
-    host files. bwrap-only -- podman resolves identity from the image/host mapping."""
+    """Write ~/.agent-box/{passwd,group}: the host's files plus the current user
+    and groups when missing (e.g. LDAP users), bound over /etc/{passwd,group}."""
     core.ensure_agent_box()
 
     def sync_file(filename, host_path, current_lines):
-        dst = f"{core.AGENT_BOX}/{filename}"
         try:
             with open(host_path, "r") as f:
                 content = f.read().splitlines()
         except OSError:
             content = []
-
         for line, marker in current_lines:
             if not any(existing.startswith(f"{marker}:") for existing in content):
                 content.append(line)
-
-        # Temp file + rename: a concurrent launch's bind keeps the old, complete
-        # file instead of seeing it truncated mid-rewrite.
-        fd, tmp = tempfile.mkstemp(dir=core.AGENT_BOX, prefix=f".{filename}-")
-        try:
-            os.close(fd)
-            os.chmod(tmp, 0o644)  # mkstemp makes it 0600; bwrap binds it as /etc/{passwd,group}
-            with open(tmp, "w") as f:
-                f.write("\n".join(content) + "\n")
-            os.replace(tmp, dst)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
-            raise
+        core.replace_file(core.AGENT_BOX, filename, "\n".join(content) + "\n")
 
     username = os.environ.get("USER") or str(os.getuid())
     shell = os.environ.get("SHELL") or "/bin/bash"
 
     passwd_lines = [
-        # core.HOME is the module constant (os.environ["HOME"], validated at import).
         (f"{username}:x:{os.getuid()}:{os.getgid()}::{core.HOME}:{shell}", username),
     ]
 
@@ -78,9 +57,8 @@ class Bwrap(Sandbox):
         return out
 
     def mount_entries(self):
-        """System mounts every Linux needs; machine-specific ones (/opt, /uenv,
-        ...) go in the host config. The resolv.conf and CA-store entries fix
-        symlinks into /run and /var (see CLAUDE.md)."""
+        """The system dirs, read-only; resolv.conf's real path and the SLES CA store
+        so the /etc symlinks into /run and /var resolve."""
         def ro(path, src=None, optional=False):
             return Mount(path, "ro", src or path, SANDBOX, self.name, optional)
         out = [ro("/usr"), ro("/etc")]
@@ -113,22 +91,14 @@ class Bwrap(Sandbox):
         bw += self.fmt_env(env_pairs)
         return bw
 
-    def build_run_argv(self, ctx, cmd=None, tty=None):
-        # tty is accepted for interface parity: bwrap never allocates a terminal.
-        # ctx.mounts is planned parent-before-child (bwrap mounts in argv order).
+    def build_run_argv(self, ctx, cmd=None, tty=None):  # bwrap never allocates a TTY
         bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.app_dir]
         return ["bwrap", *bw, "--", *(cmd or self.command(ctx))]
 
     def install_machine(self):
-        return os.uname().machine        # bwrap is Linux-only: host arch == run arch
+        return os.uname().machine
 
     def install(self, ctx, script, pairs):
-        # Run the install in a nested bwrap with the SAME locked-down base as a real
-        # run, over a minimal env, with only the built-in and sandbox mounts
-        # (node is staged in /tmp, so /tmp must be the host dir). `pairs` is
-        # the fully resolved install env from ensure_tools, so no env assembly here.
-        # Generate the identity files ourselves so install never depends on
-        # prepare() first -- base_args binds AGENT_BOX/passwd, which must exist.
         ensure_identity_files()
         bw = self.base_args(list(pairs), ctx.install_mounts)
         subprocess.run(["bwrap", *bw, "--", "/usr/bin/bash", "-c", script], check=True)

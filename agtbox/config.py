@@ -13,8 +13,8 @@ from agtbox.home import ensure_private_tree
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
 SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}, "env": []}
-TOP_KEYS = ("home", "block", "mounts", "env")
-MOUNT_KEYS = ("rw", "ro", "hide")
+TOP_KEYS = tuple(SKELETON)
+MOUNT_KEYS = tuple(SKELETON["mounts"])
 
 
 @dataclass
@@ -59,7 +59,7 @@ def _env(value, path):
     for entry in value:
         if not isinstance(entry, str):
             _fail(path, f"env: expected a string, got {json.dumps(entry)}")
-        if "\0" in entry:  # exec would fail with a traceback, not this message
+        if "\0" in entry:
             _fail(path, f"env: {entry!r} contains a null byte")
         name = entry.partition("=")[0]
         if not core.ENV_NAME.fullmatch(name):

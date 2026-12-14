@@ -11,12 +11,7 @@ trap 'rm -rf "${WORK}"' EXIT
 
 @CONSTS@
 
-# One resolver for every tool (modes documented on releases.Release). In redirect
-# mode the tag must look like a version, so a landing page that isn't a release
-# (e.g. a repo with no releases) fails here rather than as a confusing 404 later.
-# JSON mode: rows may be a dict or a list; `where` optionally names a key the
-# chosen row must have truthy (node's "lts"). python3 stderr is dropped so a
-# blocked host yields our warning, not a traceback.
+# Print a tool's version (modes documented on releases.Release).
 resolve() {  # api  where_key  field
   [ -z "$1" ] && return 0
   if [ -z "$3" ]; then
@@ -77,37 +72,20 @@ _try_bins() {  # api where field url_tmpl dir  src:dst...
   done
 }
 
-# The blocked-host hint is derived from the first URL fetched (the API, else the
-# download URL) so it cannot drift from the URL it describes.
-_warn_skip() {  # name  url
-  local host=${2#https://}; host=${host%%/*}
-  echo "Agent Box: WARNING -- $1 install failed (${host} blocked?); skipping." >&2
-  skipped="${skipped} $1"
-}
-
-_fail() {  # name  url
-  local host=${2#https://}; host=${host%%/*}
-  echo "Agent Box: ERROR -- $1 install failed (${host} unreachable?)." >&2
-}
-
-install_tree() {  # name required api where field url dest keep clean
-  local name=$1 req=$2; shift 2
-  local api=$1 where=$2 field=$3 tmpl=$4 dest=$5 keep=$6 clean=$7
+# Install one tool with `_try_tree` or `_try_bins`. A failure stops the install
+# when the tool is required; otherwise it warns and skips the tool. The hint names
+# the host of the first URL fetched (the API, else the download URL).
+install_tool() {  # name required tree|bins api where field url args...
+  local name=$1 req=$2 mode=$3 api=$4 where=$5 field=$6 tmpl=$7; shift 7
   echo "Agent Box: installing ${name}..." >&2
-  _try_tree "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$dest" "$keep" "$clean" && return 0
-  if [ "$req" = required ]; then _fail "$name" "${api:-$tmpl}"; return 1; fi
-  _warn_skip "$name" "${api:-$tmpl}"
-  return 0
-}
-
-install_bins() {  # name required api where field url src:dst...
-  local name=$1 req=$2; shift 2
-  local api=$1 where=$2 field=$3 tmpl=$4; shift 4
-  echo "Agent Box: installing ${name}..." >&2
-  _try_bins "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$@" && return 0
-  if [ "$req" = required ]; then _fail "$name" "${api:-$tmpl}"; return 1; fi
-  _warn_skip "$name" "${api:-$tmpl}"
-  return 0
+  "_try_${mode}" "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$@" && return 0
+  local host=${api:-$tmpl}; host=${host#https://}; host=${host%%/*}
+  if [ "$req" = required ]; then
+    echo "Agent Box: ERROR -- ${name} install failed (${host} unreachable?)." >&2
+    return 1
+  fi
+  echo "Agent Box: WARNING -- ${name} install failed (${host} blocked?); skipping." >&2
+  skipped="${skipped} ${name}"
 }
 
 if [ "${AGT_DO_CORE}" = "1" ]; then
@@ -116,17 +94,10 @@ if [ "${AGT_DO_CORE}" = "1" ]; then
   if [ -n "${skipped}" ]; then
     echo "Agent Box: core toolchain ready; skipped:${skipped} (retry later with -u)." >&2
   fi
-  # .stamp marks the core toolchain as installed. Written here -- after the core
-  # block, before the npm step -- so a failed harness `npm install` can't force a full
-  # node re-download next run (the npm step is separately gated by the harness bin's
-  # presence). With set -e, a failed core install aborts before this line.
-  date > "${AGT_STAMP}"
+  date > "${AGT_STAMP}"  # the core toolchain is installed
 fi
 
 if [ -n "${AGT_NPM_PKGS}" ]; then
-  if [ -n "${AGT_NPM_REMOVE:-}" ]; then
-    "${AGT_PREFIX}/bin/npm" uninstall -g --prefix "${AGT_PREFIX}" --no-fund --no-audit ${AGT_NPM_REMOVE}
-  fi
   echo 'Agent Box: installing the harness CLI...' >&2
   "${AGT_PREFIX}/bin/npm" install -g --prefix "${AGT_PREFIX}" --no-fund --no-audit ${AGT_NPM_PKGS}
 fi
@@ -134,9 +105,7 @@ fi
 
 
 def install_script(machine):
-    """The install script for `machine`, assembled from the releases table. Arch is
-    substituted here, so no arch env var crosses into the sandbox; only @VER@ and
-    @VERNOV@ are left for bash, since the version is resolved inside the sandbox."""
+    """The install script for `machine`, assembled from the releases table."""
     consts, calls = releases.render(machine)
     return (_SCRIPT
             .replace("@CONSTS@", consts)
@@ -148,31 +117,19 @@ def agt_env(harness, do_core):
         ("AGT_PREFIX", f"{core.HOME}/.local"),
         ("AGT_STAMP", core.STAMP),
         ("AGT_NPM_PKGS", " ".join(harness.packages)),
-        ("AGT_NPM_REMOVE", " ".join(harness.obsolete_packages)),
         ("AGT_DO_CORE", "1" if do_core else "0"),
     ]
 
 
-def install_env(ctx, do_core):
-    """The run's own env (AGENT_ENV routing + the config layers' `env`, so a
-    configured proxy reaches the downloads) plus the AGT_* inputs. The same for
-    every sandbox."""
-    return list(ctx.env) + agt_env(ctx.harness, do_core)
-
-
 def ensure_tools(ctx, sandbox, force):
-    """Install on first use (or -u). Core toolchain gated by the stamp; the
-    launched harness's packages gated by its bin presence (lexists -- presence
-    only). Both are checked at their host paths in this arch's home, so another
-    arch's install never counts as ours. The sandbox supplies
-    the run arch and runs the install; this fn owns the env."""
+    """Install the core toolchain if its stamp is missing, and the harness's
+    packages if its binary is missing; both with -u (`force`). The install gets
+    the run's env plus the AGT_* inputs."""
     home, harness = ctx.home, ctx.harness
     stamp = os.path.exists(home.host_path(core.STAMP))
     bin_present = os.path.lexists(home.host_path(harness.bin))
-    if not (force or not stamp or not bin_present):
+    if stamp and bin_present and not force:
         return
     print(f"Agent Box: setting up the toolchain in {home.root} (one-time)...", file=sys.stderr)
-    do_core = force or not stamp
-    machine = sandbox.install_machine()
-    pairs = install_env(ctx, do_core)
-    sandbox.install(ctx, install_script(machine), pairs)
+    pairs = list(ctx.env) + agt_env(harness, do_core=force or not stamp)
+    sandbox.install(ctx, install_script(sandbox.install_machine()), pairs)

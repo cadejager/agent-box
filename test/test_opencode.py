@@ -14,14 +14,13 @@ from unittest import mock
 
 from agtbox import core
 from agtbox.context import RunContext
-from agtbox.harnesses.opencode import (
-    NETWORK_FSTYPES,
-    Opencode,
-    lock_held_exit,
-    project_id,
-)
+from agtbox.harnesses.opencode import NETWORK_FSTYPES, Opencode
 from agtbox.home import Home
-from agtbox.locking import LockHeld, filesystem_type, launch_lock
+from agtbox.locking import filesystem_type, launch_lock
+
+
+def project_id(path):
+    return core.path_id(path, "-")
 
 
 class FilesystemType(unittest.TestCase):
@@ -111,7 +110,7 @@ class Layouts(unittest.TestCase):
     def context(self, path=None):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
-                          env=core.resolve_env(harness.env),
+                          env=core.resolve_env([]),
                           app_dir=str(path or self.project))
 
     def files(self, path=None):
@@ -202,7 +201,7 @@ class Layouts(unittest.TestCase):
 
         def while_locked(ctx):
             self.assertTrue(lock.exists())
-            with self.assertRaises(LockHeld), launch_lock(lock, "/other/project"):
+            with self.assertRaises(SystemExit), launch_lock(lock, "/other/project"):
                 self.fail("same project entered twice")
             db.touch()
             return 7
@@ -360,14 +359,14 @@ class LaunchLock(unittest.TestCase):
                 previous = signal.signal(signal.SIGALRM, timed_out)
                 signal.alarm(5)
                 try:
-                    with self.assertRaises(LockHeld) as failure, \
+                    with self.assertRaises(SystemExit) as failure, \
                          launch_lock(self.lock, "/project"):
                         self.fail("entered a planted lock")
                 finally:
                     signal.alarm(0)
                     signal.signal(signal.SIGALRM, previous)
                     self.lock.unlink(missing_ok=True)
-                self.assertEqual(failure.exception.details, "owner information unavailable")
+                self.assertIn("Owner: owner information unavailable", str(failure.exception))
 
     def test_duplicate_launch_reports_owner_and_recovery(self):
         with mock.patch("agtbox.locking.socket.gethostname", return_value="frontend-1"), \
@@ -376,11 +375,9 @@ class LaunchLock(unittest.TestCase):
             self.assertEqual(owner["host"], "frontend-1")
             self.assertEqual(owner["pid"], os.getpid())
             self.assertEqual(self.lock.stat().st_mode & 0o777, 0o600)
-            with self.assertRaises(LockHeld) as failure, launch_lock(self.lock, "/other-project"):
+            with self.assertRaises(SystemExit) as failure, launch_lock(self.lock, "/other-project"):
                 self.fail("second owner entered")
-            self.assertEqual(failure.exception.path, self.lock)
-            self.assertIn("frontend-1", failure.exception.details)
-            message = str(lock_held_exit(failure.exception))
+            message = str(failure.exception)
             self.assertIn("Agent Box: OpenCode is already locked by another launch.", message)
             self.assertIn("frontend-1", message)
             self.assertIn("project /project", message)
@@ -393,7 +390,7 @@ class LaunchLock(unittest.TestCase):
 
     def test_partial_owner_file_still_blocks_launch(self):
         self.lock.write_text('{"host":')
-        with self.assertRaisesRegex(LockHeld, "owner information unavailable"), \
+        with self.assertRaisesRegex(SystemExit, "owner information unavailable"), \
              launch_lock(self.lock, "/project"):
             self.fail("incomplete lock was ignored")
         self.assertTrue(self.lock.exists())
@@ -426,13 +423,13 @@ with launch_lock(Path(sys.argv[1]), '/project'):
                 # Wait for the child to acquire ownership, without a timing race.
                 self.assertTrue(select.select([child.stdout], [], [], 5)[0])
                 self.assertEqual(child.stdout.readline(), "locked\n")
-                with self.assertRaises(LockHeld), launch_lock(self.lock, "/project"):
+                with self.assertRaises(SystemExit), launch_lock(self.lock, "/project"):
                     self.fail("another process already owns this lock")
                 child.send_signal(signal.SIGKILL)
                 child.wait(timeout=5)
-                with self.assertRaises(LockHeld) as stale, launch_lock(self.lock, "/project"):
+                with self.assertRaises(SystemExit) as stale, launch_lock(self.lock, "/project"):
                     self.fail("stale lock was automatically broken")
-                self.assertIn("node is down", str(lock_held_exit(stale.exception)))
+                self.assertIn("node is down", str(stale.exception))
             finally:
                 if child.poll() is None:
                     child.kill()

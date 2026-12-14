@@ -11,10 +11,10 @@ tables — drop the file and it appears in `--help` and as a launch target.
 ## How to add a harness
 
 1. Create `agtbox/harnesses/<name>.py`. **The file name must equal the harness's
-   `name`** (`claude.py` → `name = "claude"`); discovery and a test enforce this.
+   `name`** (`claude.py` → `name = "claude"`); a test enforces this.
 2. Define a class subclassing `Harness` (from `agtbox.harnesses.base`) and set the
    fields below.
-3. Add a test to `test/test_harnesses.py` asserting its `bin`/`packages`/`skills_dir`/env.
+3. Add a test to `test/test_harnesses.py` asserting its `bin`/`packages`/`skills_dir`.
 4. Run `python3 -m unittest discover -s test`.
 
 That's it — no registry to update.
@@ -28,15 +28,13 @@ Subclass `agtbox.harnesses.base.Harness` and set what you need. Everything excep
 |--------|------|---------|---------|
 | `name` | class attr `str` | `""` (**required**) | The CLI name, the argparse choice, the discovery key. Must match the file name. |
 | `packages` | class attr `tuple[str]` | `()` | **npm** package names, installed with `npm install -g` into the home's toolchain (`~/.local`) the first time this harness is launched. `()` if the harness ships no npm package (e.g. `bash`). |
-| `obsolete_packages` | class attr `tuple[str]` | `()` | npm packages `npm uninstall -g`'d right before `packages` are installed — for a renamed package that ships the same binary (opencode: `opencode-ai` → `@opencode/cli`). |
 | `default_args` | class attr `tuple[str]` | `()` | Args always passed to `bin`, **before** the user's args after `--` (opencode: `--standalone`). |
 | `setup_args` | class attr `tuple[str]` | `()` | If set, `bin *setup_args` runs in the harness's normal sandbox (same binds/env) before every launch; a failure warns and the launch continues (opencode: `service set disabled true`). |
 | `skills_dir` | class attr `str` | `""` | Home-relative dir the bundled `agent-box` skill is mounted into, read-only, at `<home>/<skills_dir>/agent-box`, for this harness only (claude `.claude/skills`; codex, opencode, pi `.agents/skills`). `""` = no skill (`bash`). |
 | `bin` | property `str` | `f"{core.HOME}/.local/bin/{name}"` | Path to the executable **inside the sandbox**. The default points at where `npm -g` installs binaries (npm's default prefix is `~/.local`). Override only for a system binary (`bash` → `/usr/bin/bash`). |
-| `env` | class attr `tuple[str]` | `()` | Env entries this harness **needs to work in the sandbox**: `"NAME"` (passed from the host only when set) or `"NAME=VALUE"` (always set). The config files' `env` overrides them by name. API keys, endpoints, models and other per-user choices go in the config files instead; no harness sets any today. |
 | `run(sandbox, ctx)` | method | setup, then exec | Launch the harness after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup and `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status). |
 
-Use **tuples** (not lists) for `packages`/`obsolete_packages`/`default_args`/`setup_args`/`env` so the
+Use **tuples** (not lists) for `packages`/`default_args`/`setup_args` so the
 shared class-level default can never be mutated in place and leak between harnesses.
 
 ### Config lives in the home
@@ -71,5 +69,5 @@ Launch it with `./bin/agtbox.py gemini` — its npm package installs on first ru
 its config persists in the home (`~/.gemini`), the bundled skill is mounted in `~/.gemini/skills`, and `GEMINI_API_KEY` is
 passed when you have it exported and listed in a config file's `env`.
 
-See `claude.py` (skills dir), `opencode.py` (per-project databases and locks on network filesystems), `codex.py` (minimal), `pi.py` (signs in with its own `/login`), and `bash.py` (degenerate: a system
-binary, no packages/skill/env) for real examples.
+See `claude.py` (skills dir), `opencode.py` (per-project databases and locks on network filesystems), `codex.py` (minimal), `pi.py` (minimal), and `bash.py` (degenerate: a system
+binary, no packages or skill) for real examples.

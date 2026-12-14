@@ -1,7 +1,6 @@
 """Runtime discovery of the in-repo sandbox/harness plugins."""
 import importlib
 import pkgutil
-import sys
 
 from agtbox import harnesses as harnesses_pkg
 from agtbox import sandboxes as sandboxes_pkg
@@ -16,17 +15,10 @@ def _discover(package, base):
             continue
         mod = importlib.import_module(f"{package.__name__}.{info.name}")
         for obj in vars(mod).values():
-            # `obj.__module__ == mod.__name__` so a plugin that *imports* another
-            # plugin's class (e.g. to subclass it) doesn't re-register it here.
-            if not (isinstance(obj, type) and issubclass(obj, base) and obj is not base
+            # Only classes defined in this module, not ones it imports.
+            if (isinstance(obj, type) and issubclass(obj, base) and obj is not base
                     and obj.__module__ == mod.__name__):
-                continue
-            if not obj.name:
-                sys.exit(f"Error: plugin {info.name} ({obj.__name__}) has an empty name.")
-            if obj.name in found:
-                sys.exit(f"Error: two plugins claim the name '{obj.name}' "
-                         f"({found[obj.name].__module__}, {obj.__module__}).")
-            found[obj.name] = obj
+                found[obj.name] = obj
     return dict(sorted(found.items()))
 
 

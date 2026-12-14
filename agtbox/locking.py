@@ -1,6 +1,7 @@
-"""Filesystem detection and shared launch ownership; no host-local PID checks."""
+"""Filesystem detection and the project launch lock."""
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -9,12 +10,8 @@ from contextlib import contextmanager
 
 
 def filesystem_type(path):
-    """Return the backing filesystem type on Linux, or None when detection fails
-    or the host isn't Linux.
-
-    The caller creates the directory first, including triggering automounts.
-    `stat -f` follows its backing mount; resolve symlinks first.
-    """
+    """The filesystem type of an existing `path` on Linux; None when detection
+    fails or the host isn't Linux."""
     if not sys.platform.startswith("linux"):
         return None
     command = ["stat", "-f", "-c", "%T", "--", os.path.realpath(path)]
@@ -26,19 +23,9 @@ def filesystem_type(path):
     return output if output and not output.startswith("unknown") else None
 
 
-class LockHeld(Exception):
-    """Another owner holds a launch lock. Callers decide whether that is fatal."""
-
-    def __init__(self, path, details):
-        super().__init__(f"{path} is held: {details}")
-        self.path = path
-        self.details = details
-
-
 def read_owner(path, limit=4096):
-    """The lock's text, for the contention message only. The lock sits in the
-    agent-writable home: don't follow a symlink, block on a FIFO or read more
-    than `limit` bytes."""
+    """The lock's text, for the contention message only: never follows a symlink,
+    blocks on a FIFO or reads more than `limit` bytes."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         return os.read(fd, limit).decode("utf-8")
@@ -48,12 +35,9 @@ def read_owner(path, limit=4096):
 
 @contextmanager
 def launch_lock(path, project):
-    """An exclusive-create lock file, usable on NFSv3+ as well as local disks.
-
-    Never guess that another host is dead. A crashed launcher leaves a lock for
-    manual recovery. Keep the inode open so cleanup can recognize a replacement
-    lock after somebody explicitly removes ours.
-    """
+    """Hold an exclusive-create lock file at `path` (a Path) for the block's
+    lifetime; removed on exit unless someone replaced it. Exits with the owner's
+    details if it is already held."""
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -63,7 +47,12 @@ def launch_lock(path, project):
                        f"since {owner['started']}, project {owner['project']}")
         except (OSError, ValueError, KeyError, TypeError):
             details = "owner information unavailable"
-        raise LockHeld(path, details) from None
+        raise SystemExit(
+            "Agent Box: OpenCode is already locked by another launch.\n"
+            f"Owner: {details}\nLock file: {path}\n"
+            "If the original run has stopped or its node is down, remove the lock "
+            "and retry:\n"
+            f"  rm -- {shlex.quote(str(path))}") from None
 
     with os.fdopen(fd, "w") as owner:
         try:

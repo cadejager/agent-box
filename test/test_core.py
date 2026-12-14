@@ -98,7 +98,7 @@ class Helpers(unittest.TestCase):
 
 
 class ResolveEnv(unittest.TestCase):
-    def resolve(self, harness_env=(), *layers, host=None):
+    def resolve(self, *layers, host=None):
         from agtbox import core
         from agtbox.config import ConfigFile
         files = [ConfigFile(path=f"f{i}", env=list(e)) for i, e in enumerate(layers)]
@@ -106,39 +106,39 @@ class ResolveEnv(unittest.TestCase):
         with mock.patch.dict(os.environ, {k: v for k, v in host.items() if v is not None}):
             for k in [k for k, v in host.items() if v is None]:
                 os.environ.pop(k, None)   # None = unset on the host
-            return core.resolve_env(harness_env, files)
+            return core.resolve_env(files)
 
-    def test_harness_pass_only_when_set(self):
+    def test_pass_only_when_set(self):
         pairs = dict(self.resolve(["ANTHROPIC_API_KEY", "X=1"],
                                   host={"ANTHROPIC_API_KEY": None, "LANG": "en_US.UTF-8",
                                         "HTTPS_PROXY": "http://p"}))
         self.assertNotIn("LANG", pairs)                   # no generic list in code
         self.assertNotIn("HTTPS_PROXY", pairs)
-        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # harness pass, unset
-        self.assertEqual(pairs["X"], "1")                 # harness set
+        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # pass, unset
+        self.assertEqual(pairs["X"], "1")                 # set
         pairs = dict(self.resolve(["ANTHROPIC_API_KEY"], host={"ANTHROPIC_API_KEY": "sek"}))
         self.assertEqual(pairs["ANTHROPIC_API_KEY"], "sek")
+        self.assertNotIn("E", dict(self.resolve(["E"], host={"E": ""})))  # empty = unset
 
     def test_config_entries(self):
-        pairs = dict(self.resolve((), [], ["X=1"], ["Y"], host={"Y": "v"}))
+        pairs = dict(self.resolve([], ["X=1"], ["Y"], host={"Y": "v"}))
         self.assertEqual((pairs["X"], pairs["Y"]), ("1", "v"))
 
     def test_higher_layer_wins(self):
-        self.assertEqual(dict(self.resolve((), ["X=1"], ["X=2"]))["X"], "2")
-        self.assertNotIn("X", dict(self.resolve((), ["X=1"], ["X"], host={"X": None})))
-        self.assertEqual(dict(self.resolve(["X=h"], ["X=1"]))["X"], "1")  # config > harness
+        self.assertEqual(dict(self.resolve(["X=1"], ["X=2"]))["X"], "2")
+        self.assertNotIn("X", dict(self.resolve(["X=1"], ["X"], host={"X": None})))
 
     def test_project_overrides_builtin(self):
-        pairs = dict(self.resolve((), ["LANG"], ["LANG=C"], host={"LANG": "en_US.UTF-8"}))
+        pairs = dict(self.resolve(["LANG"], ["LANG=C"], host={"LANG": "en_US.UTF-8"}))
         self.assertEqual(pairs["LANG"], "C")
 
     def test_empty_value_and_equals_in_value(self):
-        pairs = dict(self.resolve((), ["X=", "Y=a=b"]))
+        pairs = dict(self.resolve(["X=", "Y=a=b"]))
         self.assertEqual((pairs["X"], pairs["Y"]), ("", "a=b"))
 
     def test_agent_env_first_no_dupes(self):
         from agtbox import core
-        pairs = self.resolve(["A=1"], ["LANG=C", "B"], host={"B": "2"})
+        pairs = self.resolve(["A=1"], ["LANG=C", "B", "A=2"], host={"B": "2"})
         self.assertEqual(pairs[:len(core.AGENT_ENV)], [core._kv(e) for e in core.AGENT_ENV])
         names = [k for k, _ in pairs]
         self.assertEqual(len(names), len(set(names)))
@@ -206,9 +206,9 @@ class AgentEnv(unittest.TestCase):
 
 class SkillMount(_HomeCase):
     def test_skill_mount_shape_and_source_exists(self):
-        b = _canon_core.skill_mount(".claude/skills")
+        from agtbox.mounts import SKILL, skill_mount
+        b = skill_mount(".claude/skills")
         self.assertEqual(b.dst, f"{_canon_core.HOME}/.claude/skills/agent-box")
-        from agtbox.mounts import SKILL
         self.assertEqual((b.kind, b.layer), ("ro", SKILL))
         self.assertEqual(b.src, _canon_core.SKILL_SRC)
         self.assertTrue(os.path.isfile(os.path.join(b.src, "SKILL.md")))

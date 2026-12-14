@@ -314,10 +314,9 @@ class Tools(LauncherTest):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
     def test_opencode_storage_in_both_sandboxes(self):
-        from agtbox.harnesses.opencode import project_id
         data = self.root / ".local/share/opencode"
         projects = data / "projects"
-        pid = project_id(str(self.app))
+        pid = core.path_id(str(self.app), "-")
         for fstype in ("ext2/ext3", "nfs"):
             self.set_fstype(fstype)
             for engine in ("bwrap", "podman"):
@@ -342,10 +341,9 @@ class Tools(LauncherTest):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "uses GNU stat stub")
     def test_opencode_lock_blocks_the_same_project_before_setup(self):
-        from agtbox.harnesses.opencode import project_id
         self.set_fstype("nfs")
         lock = (self.root / ".local/share/opencode/projects"
-                / f"{project_id(str(self.app))}.lock")
+                / f"{core.path_id(str(self.app), '-')}.lock")
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text('{"host":"frontend-1","pid":123,"started":"earlier","project":"/other"}')
         for engine in ("bwrap", "podman"):

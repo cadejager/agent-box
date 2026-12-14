@@ -40,17 +40,10 @@ class AgentContract(unittest.TestCase):
             self.assertFalse(hasattr(cls(), "binds"), cls.__name__)
 
     def test_no_built_in_env(self):
-        # Harness-specific vars come from the config layers' `env`, not from code.
+        # Env comes from the config layers' `env`, not from code.
         for cls in ALL:
-            self.assertEqual(cls().env, (), cls.__name__)
-            self.assertFalse(hasattr(cls(), "env_forward"), cls.__name__)
-            self.assertFalse(hasattr(cls(), "env_literal"), cls.__name__)
-
-    def test_harness_env_names_no_protected_var(self):
-        # Agent Box sets these itself (AGENT_ENV): a harness entry would fight them.
-        for cls in ALL:
-            for entry in cls().env:
-                self.assertNotIn(entry.partition("=")[0], core.ENV_PROTECTED, cls.__name__)
+            for attr in ("env", "env_forward", "env_literal"):
+                self.assertFalse(hasattr(cls(), attr), (cls.__name__, attr))
 
     def test_pi(self):
         a = Pi()
@@ -63,11 +56,6 @@ class AgentContract(unittest.TestCase):
     def test_opencode_v2_package(self):
         a = Opencode()
         self.assertEqual(a.packages, ("@opencode/cli",))
-        self.assertEqual(a.obsolete_packages, ("opencode-ai",))
-
-    def test_obsolete_packages_default_empty(self):
-        for cls in (Claude, Codex, Bash):
-            self.assertEqual(cls().obsolete_packages, ())
 
     def test_opencode_disables_service(self):
         self.assertEqual(Opencode().setup_args, ("service", "set", "disabled", "true"))

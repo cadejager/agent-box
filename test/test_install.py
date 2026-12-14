@@ -1,9 +1,11 @@
+import io
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agtbox import install
 
@@ -22,9 +24,9 @@ class InstallScript(unittest.TestCase):
     def test_aux_tools_best_effort_and_stamp_last(self):
         s = install.install_script("x86_64")
         for tool in ("uv", "gh", "glab"):
-            self.assertIn(f"install_bins {tool} optional", s)
-        self.assertIn("install_tree node required", s)
-        self.assertLess(s.index("install_bins glab"),
+            self.assertIn(f"install_tool {tool} optional bins", s)
+        self.assertIn("install_tool node required tree", s)
+        self.assertLess(s.index("install_tool glab"),
                         s.index('date > "${AGT_STAMP}"'))
 
     def test_core_block_is_gated_and_npm_always_runs(self):
@@ -33,13 +35,6 @@ class InstallScript(unittest.TestCase):
         self.assertIn("npm", s)
         # npm install references AGT_NPM_PKGS unconditionally (outside the core gate)
         self.assertIn("${AGT_NPM_PKGS}", s)
-
-    def test_obsolete_packages_uninstalled_before_install(self):
-        s = install.install_script("x86_64")
-        self.assertIn('uninstall -g --prefix "${AGT_PREFIX}"', s)
-        self.assertIn("${AGT_NPM_REMOVE:-}", s)     # :- so set -u tolerates it unset
-        self.assertLess(s.index("uninstall -g"), s.index("install -g --prefix"))
-
 
     def test_script_uses_prefix_and_stamp_not_tools(self):
         s = install.install_script("aarch64")
@@ -63,13 +58,6 @@ class AgtEnv(unittest.TestCase):
         self.assertEqual(pairs["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
         self.assertEqual(pairs["AGT_DO_CORE"], "1")
 
-    def test_carries_obsolete_packages(self):
-        from agtbox.harnesses.claude import Claude
-        from agtbox.harnesses.opencode import Opencode
-        self.assertEqual(dict(install.agt_env(Opencode(), do_core=False))["AGT_NPM_REMOVE"],
-                         "opencode-ai")
-        self.assertEqual(dict(install.agt_env(Claude(), do_core=False))["AGT_NPM_REMOVE"], "")
-
     def test_arch_vars_no_longer_cross_the_boundary(self):
         # Arch is substituted in Python and baked into the script literals.
         from agtbox.harnesses.claude import Claude
@@ -86,10 +74,17 @@ class InstallEnvContents(unittest.TestCase):
         from types import SimpleNamespace
 
         from agtbox.harnesses.claude import Claude
-        ctx = SimpleNamespace(harness=Claude(), env=[("HOME", "/h"), ("HTTPS_PROXY", "http://p")])
-        pairs = install.install_env(ctx, True)
+        home = SimpleNamespace(root="/nope", host_path=lambda p: "/nope/missing")
+        ctx = SimpleNamespace(harness=Claude(), home=home,
+                              env=[("HOME", "/h"), ("HTTPS_PROXY", "http://p")])
+        sandbox = mock.Mock()
+        sandbox.install_machine.return_value = "x86_64"
+        with mock.patch("sys.stderr", io.StringIO()):
+            install.ensure_tools(ctx, sandbox, force=False)
+        pairs = sandbox.install.call_args.args[2]
         self.assertEqual(pairs[:2], ctx.env)
         self.assertEqual(dict(pairs)["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
+        self.assertEqual(dict(pairs)["AGT_DO_CORE"], "1")
 
 
 class ResolveRedirect(unittest.TestCase):

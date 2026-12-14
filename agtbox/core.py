@@ -2,6 +2,7 @@
 import hashlib
 import os
 import re
+import secrets
 import stat
 import sys
 
@@ -9,7 +10,6 @@ HOME = os.environ.get("HOME")
 if not HOME:
     print("Error: HOME is not set.", file=sys.stderr)
     sys.exit(1)
-
 
 
 def normalize_arch(machine):
@@ -27,22 +27,38 @@ def path_id(path, sep):
 ARCH = normalize_arch(os.uname().machine)
 AGENT_BOX = f"{HOME}/.agent-box"
 DEFAULT_HOME = f"{AGENT_BOX}/home"
-# Host-only Agent Box files: never mounted into a sandbox.
-STAMP = f"{HOME}/.local/lib/agent-box.stamp"
+STAMP = f"{HOME}/.local/lib/agent-box.stamp"  # sandbox path: in the home
 IMAGE = "agent-box"
-# Skill shipped with the launcher, mounted read-only into the launched harness's
-# skills dir so it sits beside (never replaces) the skills already there.
+# The bundled skill, mounted read-only into the launched harness's skills dir.
 SKILL_NAME = "agent-box"
 SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "skills", SKILL_NAME)
 
 
 def ensure_agent_box():
-    """Create the host-only ~/.agent-box and make it 0700 even if it existed
-    (makedirs' mode is umask-dependent and leaves an existing dir alone)."""
+    """Create the host-only ~/.agent-box and make it 0700 even if it existed."""
     os.makedirs(AGENT_BOX, mode=0o700, exist_ok=True)
     os.chmod(AGENT_BOX, 0o700)
     return AGENT_BOX
+
+
+def replace_file(directory, name, text, mode=0o644):
+    """Write `directory/name` via a fresh temp file + rename: readers see the old
+    or the new file, never a partial one. O_EXCL|O_NOFOLLOW never opens a planted
+    file or symlink, and the rename replaces a planted `name` itself."""
+    tmp = os.path.join(directory, f".{name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        os.fchmod(fd, mode)  # defeat umask
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 HIDDEN_DIR = f"{AGENT_BOX}/hidden-dir"     # mounted ro over a hidden dir
@@ -50,9 +66,7 @@ HIDDEN_FILE = f"{AGENT_BOX}/hidden-file"   # mounted ro over a hidden file
 
 
 def ensure_placeholders():
-    """Create the hide placeholders if missing and force them to mode 0000:
-    under bwrap a hidden path then denies every access; podman's container root
-    bypasses the mode and sees them empty (and read-only)."""
+    """Create the hide placeholders if missing and force them to mode 0000."""
     try:
         os.mkdir(HIDDEN_DIR, 0)
     except FileExistsError:
@@ -72,22 +86,12 @@ def ensure_placeholders():
         os.chmod(path, 0)
 
 
-def skill_mount(skills_dir):
-    """The bundled skill, read-only at <HOME>/<skills_dir>/<SKILL_NAME>, on top of
-    every other layer so it always makes it in."""
-    from agtbox.mounts import SKILL, Mount
-    return Mount(f"{HOME}/{skills_dir}/{SKILL_NAME}", "ro", SKILL_SRC, SKILL, "skill")
-
-
 AGENT_ENV = [
     f"HOME={HOME}",
     f"PATH={HOME}/.local/bin:/usr/bin:/bin",
     "PIP_BREAK_SYSTEM_PACKAGES=1",
 ]
-# A config `env` entry may not name these: AGENT_ENV's names, and npm's global
-# prefix (both spellings: npm reads its env case-insensitively), which would move
-# the harness away from Harness.bin and reinstall it on every launch. Plugin-owned
-# vars (podman's TZ, OpenCode's OPENCODE_DB) are the plugins' to reconcile.
+# Names a config `env` entry may not set: AGENT_ENV's and npm's global prefix.
 ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES",
                            "npm_config_prefix", "NPM_CONFIG_PREFIX"})
 ENV_RESERVED_PREFIX = "AGT_"  # the install's own inputs (install.agt_env)
@@ -96,8 +100,7 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 def arch_names(machine):
     """The per-tool spellings of the CPU arch, keyed by the placeholder that uses
-    them. A dict rather than a tuple so a future tool with a fourth spelling adds a
-    key instead of renumbering every unpack site."""
+    them."""
     if machine == "aarch64":
         return {"narch": "arm64", "goarch": "arm64", "uvarch": "aarch64"}
     if machine == "x86_64":
@@ -111,13 +114,12 @@ def _kv(entry):
     return key, val
 
 
-def resolve_env(harness_env, files=()):
-    """Resolve the env to (key, value) pairs: AGENT_ENV, then the `env` entries of
-    the harness < each config file (lowest first: built-in, host, project); for one
-    name the highest entry wins. `NAME=VALUE` is always set; a bare `NAME` is passed only
-    when set on the host (an unset var must not shadow config in the home)."""
+def resolve_env(files):
+    """The env as (key, value) pairs: AGENT_ENV, then the config files' `env`
+    entries (lowest file first; for one name the highest entry wins).
+    `NAME=VALUE` is always set; a bare `NAME` only when set and non-empty on the host."""
     entries = {}
-    for entry in [*harness_env, *(e for f in files for e in f.env)]:
+    for entry in (e for f in files for e in f.env):
         entries[entry.partition("=")[0]] = entry
     pairs = [_kv(e) for e in AGENT_ENV]
     for name, entry in entries.items():

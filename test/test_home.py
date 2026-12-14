@@ -46,14 +46,14 @@ class HomeCase(unittest.TestCase):
         self.assertRegex(self.h.id, r"^home_[0-9a-f]{12}$")
 
     def test_prepare_creates_layout(self):
-        with mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock) as td:
-            td.return_value = str(self.tmp / "t" / "agent-box" / "id")
+        with mock.patch.object(Home, "tmp_base", new_callable=mock.PropertyMock) as tb:
+            tb.return_value = str(self.tmp)
             self.h.prepare(".claude/skills")
             for d in (self.base, self.root, f"{self.root}/.ssh"):
                 self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700, d)
             self.assertTrue(os.path.isdir(f"{self.root}/.claude/skills/agent-box"))
             self.assertEqual([p for p, _, _ in os.walk(self.base) if p.endswith("_aarch64")], [])
-            self.assertTrue(os.path.isdir(td.return_value))
+            self.assertTrue(os.path.isdir(self.h.tmp_dir))
             self.h.prepare()  # idempotent
 
     def test_prepare_old_layout_base(self):
@@ -62,8 +62,8 @@ class HomeCase(unittest.TestCase):
         Path(f"{self.base}/.local/bin_aarch64/claude").write_text("old")
         os.makedirs(f"{self.base}/.claude")
         Path(f"{self.base}/.claude/settings.json").write_text("{}")
-        with mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock) as td:
-            td.return_value = str(self.tmp / "t" / "agent-box" / "id")
+        with mock.patch.object(Home, "tmp_base", new_callable=mock.PropertyMock) as tb:
+            tb.return_value = str(self.tmp)
             self.h.prepare()
         self.assertTrue(os.path.isdir(self.root))
         self.assertEqual(Path(f"{self.base}/.local/bin_aarch64/claude").read_text(), "old")
@@ -114,10 +114,10 @@ class HomeSymlinks(unittest.TestCase):
         self.outside.mkdir()
         (self.outside / "marker").write_text("x")
         self.h = Home(base=str(self.base), arch="aarch64", sandbox_home="/home/u")
-        td = mock.patch.object(Home, "tmp_dir", new_callable=mock.PropertyMock,
-                               return_value=str(self.tmp / "t" / "agent-box" / "id"))
-        td.start()
-        self.addCleanup(td.stop)
+        tb = mock.patch.object(Home, "tmp_base", new_callable=mock.PropertyMock,
+                               return_value=str(self.tmp))
+        tb.start()
+        self.addCleanup(tb.stop)
 
     def refused(self, planted, skills_dir=""):
         with self.assertRaises(SystemExit) as cm:

@@ -23,7 +23,7 @@ user on a shared host (HPC login nodes) can read it with `ps` or
 - Today both sandboxes get every env pair as argv: bwrap `--setenv NAME VALUE`
   (`Bwrap.fmt_env`), podman `-e NAME=VALUE` (`Podman.fmt_env`). This covers the
   harness run, the setup step, the skeleton copy and the toolchain install
-  (`install_env` passes the whole run env, config `env` included).
+  (`ensure_tools` passes the whole run env, config `env` included).
 - Config `env` invites literal secrets (`"ANTHROPIC_AUTH_TOKEN=sk-…"`), and
   bare names pass exported keys the same way, so both forms are exposed.
 - Likely shape: podman takes a bare `-e NAME` and reads the value from the

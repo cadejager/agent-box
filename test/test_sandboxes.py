@@ -495,23 +495,23 @@ class RefreshCerts(unittest.TestCase):
         self.addCleanup(setattr, podman, "PROJ_DIR", podman.PROJ_DIR)  # never touch the real repo
         podman.PROJ_DIR = str(self.tmp / "proj")
         self.dst = self.tmp / "proj/container/certs"
-        self.addCleanup(os.environ.pop, "AGENT_CERTS_DIR", None)
+        home = mock.patch("agtbox.core.HOME", str(self.tmp))
+        home.start()
+        self.addCleanup(home.stop)
 
     def test_copies_crt_skips_dotfiles_and_dirs(self):
         from agtbox.sandboxes.podman import Podman
-        src = self.tmp / "src"
+        src = self.tmp / ".local/share/certs"
         (src / "sub").mkdir(parents=True)
         (src / "company.crt").write_text("x")
         (src / ".hidden.crt").write_text("x")
         (src / "sub/nested.crt").write_text("x")
-        os.environ["AGENT_CERTS_DIR"] = str(src)
         Podman().refresh_certs()
         self.assertEqual(sorted(p.name for p in self.dst.iterdir()), ["company.crt"])
 
     def test_missing_source_is_fine(self):
         from agtbox.sandboxes.podman import Podman
-        os.environ["AGENT_CERTS_DIR"] = str(self.tmp / "nope")
-        Podman().refresh_certs()   # must not raise
+        Podman().refresh_certs()   # no ~/.local/share/certs: must not raise
         self.assertTrue(self.dst.is_dir())
         self.assertEqual(list(self.dst.iterdir()), [])
 
@@ -523,8 +523,9 @@ class BuildImage(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.addCleanup(setattr, podman, "PROJ_DIR", podman.PROJ_DIR)
         podman.PROJ_DIR = str(self.tmp)                 # refresh_certs writes here, not the repo
-        self.addCleanup(os.environ.pop, "AGENT_CERTS_DIR", None)
-        os.environ["AGENT_CERTS_DIR"] = str(self.tmp / "nocerts")
+        home = mock.patch("agtbox.core.HOME", str(self.tmp / "nohome"))  # no certs
+        home.start()
+        self.addCleanup(home.stop)
         quiet = mock.patch("sys.stderr", io.StringIO())   # the one-time build notice
         quiet.start()
         self.addCleanup(quiet.stop)

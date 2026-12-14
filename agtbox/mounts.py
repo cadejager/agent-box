@@ -5,6 +5,8 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
+from agtbox import core
+
 BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, USER, SKILL = range(1, 8)
 LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
                PROJECT_DIR: "project dir", PROJECT: "project", USER: "user", SKILL: "skill"}
@@ -124,8 +126,8 @@ def _same_layer_dupes(entries):
 
 
 def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
-    # Visibility is judged against what will actually be mounted at each path
-    # (the highest layer), so a user mount replacing a built-in one counts.
+    """A hide applies only where the host's own path is visible in the sandbox,
+    judged against the highest-layer bind at or above it."""
     binds = [e for e in entries if e.kind != "hide"]
     visible = _highest_per_path(binds)
     out, errors = list(binds), []
@@ -177,7 +179,7 @@ def _missing_sources(entries, own_roots, warnings):
         if e.src is None or os.path.exists(e.src):
             kept.append(e)
         elif _under(e.src, own_roots):
-            kept.append(e)  # Agent Box's own: Home.prepare & co. create it
+            kept.append(e)  # Agent Box's own: created before launch
         elif e.optional:
             pass
         elif e.kind == "rw":
@@ -198,7 +200,7 @@ def _missing_mountpoints(entries, own_roots, create):
         if os.path.lexists(mp):
             continue
         if _under(mp, own_roots):
-            continue  # inside Agent Box's rw dirs: the sandbox creates it, as before
+            continue  # inside Agent Box's own dirs: the sandbox creates it
         if e.layer in (BUILTIN, SKILL):
             create.append(mp)  # always mounted, even inside a host tree
         else:
@@ -207,17 +209,16 @@ def _missing_mountpoints(entries, own_roots, create):
     _fail(errors)
 
 
-def _sort_key(m):
-    return [p for p in os.path.normpath(m.dst).split("/") if p]
-
-
 def sort_mounts(entries):
     """Stable sort by path components: a parent precedes its descendants."""
-    return sorted(entries, key=_sort_key)
+    return sorted(entries, key=lambda m: [p for p in os.path.normpath(m.dst).split("/") if p])
 
 
 def plan(entries, own_roots, hidden_dir, hidden_file):
-    """Rules 1-6 of the design (blocks are checked separately, by check_blocks)."""
+    """Resolve the entries into the mounts to render: refuse same-layer duplicates,
+    turn hides into placeholder binds, keep the highest layer per path, refuse
+    entries inside a hide, drop or refuse missing sources, and list mountpoints
+    to create. Blocks are checked separately (check_blocks)."""
     warnings, create = [], []
     _same_layer_dupes(entries)
     entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
@@ -253,3 +254,8 @@ def print_tree(p, home_dir, out):
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
     for c in p.create:
         print(f"create: {_tilde(c, home_dir)}", file=out)
+
+
+def skill_mount(skills_dir):
+    """The bundled skill, read-only at <HOME>/<skills_dir>/<SKILL_NAME>, in the top layer."""
+    return Mount(f"{core.HOME}/{skills_dir}/{core.SKILL_NAME}", "ro", core.SKILL_SRC, SKILL, "skill")

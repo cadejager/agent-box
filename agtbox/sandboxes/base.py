@@ -47,22 +47,15 @@ class Sandbox(ABC):
             args += self.fmt_mount(m)
         return args
 
-    def env_args(self, ctx):
-        return self.fmt_env(ctx.env)
-
     def run(self, ctx):
         argv = self.build_run_argv(ctx)
         os.execvp(argv[0], argv)
 
     def wait(self, ctx):
         """Run without exec so the caller can clean up; returns the exit status.
-
-        SIGTERM/SIGHUP are forwarded to the sandbox (a terminal hangup can signal
-        only the launcher as session leader); one arriving before the sandbox
-        starts ends the launch with 128 + signum. SIGINT gets a Python no-op: terminal
-        Ctrl-C already reaches the foreground process group, and unlike SIG_IGN a
-        Python handler resets on exec, so the sandbox keeps default Ctrl-C handling.
-        """
+        SIGTERM/SIGHUP are forwarded to the sandbox (before it starts they end the
+        launch with 128 + signum); SIGINT is ignored here, since Ctrl-C already
+        reaches the sandbox through the terminal."""
         child = None
 
         def forward(signum, frame):
@@ -70,14 +63,13 @@ class Sandbox(ABC):
                 raise SystemExit(128 + signum)
             child.send_signal(signum)
 
+        # A Python no-op, not SIG_IGN: the sandbox must not inherit an ignored SIGINT.
         handlers = {signal.SIGTERM: forward, signal.SIGHUP: forward,
                     signal.SIGINT: lambda signum, frame: None}
         previous = {s: signal.signal(s, h) for s, h in handlers.items()}
         try:
             with subprocess.Popen(self.build_run_argv(ctx)) as child:
-                # Poll: a signal landing just before a blocking waitpid would
-                # defer its Python handler (the forward) until the child exits.
-                while True:
+                while True:  # poll, so a forward is never held up by a blocking wait
                     try:
                         code = child.wait(timeout=0.5)
                         break

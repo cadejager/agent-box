@@ -6,9 +6,9 @@ import sys
 from dataclasses import dataclass
 
 from agtbox import core
+from agtbox.mounts import BUILTIN, Mount
 
-# Run on every launch: -n never overwrites, so it only fills in what's missing
-# (a fresh home, or one whose first launch died before the copy).
+# Fills in what /etc/skel has and the home lacks; -n never overwrites.
 SKEL_CMD = ["/bin/sh", "-c", 'if [ -d /etc/skel ]; then cp -an /etc/skel/. "$HOME"/; fi']
 
 
@@ -43,9 +43,7 @@ def ensure_private_tree(base, levels):
         except FileNotFoundError:
             try:
                 os.mkdir(path, 0o700)
-            except FileExistsError:
-                # A concurrent launch (e.g. a Slurm array) made it first:
-                # validate theirs like any existing level.
+            except FileExistsError:  # a concurrent launch made it first
                 st = os.lstat(path)
             else:
                 os.chmod(path, 0o700)  # defeat umask
@@ -56,9 +54,8 @@ def ensure_private_tree(base, levels):
 
 def ensure_home_dir(root, rel, mode=0o777):
     """Walk the home-relative `rel` from `root` one component at a time with lstat,
-    creating missing ones (`mode` on creation, umask applies). The home is
-    agent-writable, so refuse any component that is a symlink or not a directory:
-    following one would mount, or create, host paths outside the home."""
+    creating missing ones (`mode` on creation, umask applies). Refuse any component
+    that is a symlink or not a directory."""
     path = root
     for part in [p for p in rel.split("/") if p]:
         path = os.path.join(path, part)
@@ -91,7 +88,7 @@ class Home:
 
     @property
     def id(self):
-        """From the base: /tmp is host-local, so it only ever sees one arch."""
+        """Keyed on the base, so all of its arches share one /tmp dir."""
         return core.path_id(self.base, "_")
 
     @property
@@ -102,23 +99,18 @@ class Home:
         return "/tmp"
 
     @property
-    def tmp_dir(self):
+    def tmp_levels(self):
+        """The dirs under tmp_base that make up the sandbox's /tmp dir."""
         if sys.platform == "darwin":
-            return f"{self.tmp_base}/agent-box/{self.id}"
-        return f"{self.tmp_base}/{username()}/agent-box/{self.id}"
+            return ["agent-box", self.id]
+        return [username(), "agent-box", self.id]
 
-    def _tmp_split(self):
-        """(base, levels) of tmp_dir. A tmp_dir outside tmp_base (tests) is
-        validated from its last two levels down."""
-        rel = os.path.relpath(self.tmp_dir, self.tmp_base)
-        if rel.startswith(".."):
-            base = os.path.dirname(os.path.dirname(self.tmp_dir))
-            return base, [os.path.basename(os.path.dirname(self.tmp_dir)), self.id]
-        return self.tmp_base, rel.split("/")
+    @property
+    def tmp_dir(self):
+        return "/".join([self.tmp_base, *self.tmp_levels])
 
     def mount_entries(self):
         """The built-in layer: the home's /tmp dir and the home at $HOME."""
-        from agtbox.mounts import BUILTIN, Mount
         return [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"),
                 Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]
 
@@ -129,16 +121,12 @@ class Home:
         return f"{self.root}/{sandbox_path[len(prefix):]}"
 
     def prepare(self, skills_dir=""):
-        """Create the home layout."""
-        new = not os.path.exists(self.base)
-        os.makedirs(self.base, mode=0o700, exist_ok=True)
-        if new:
-            os.chmod(self.base, 0o700)
-        # Whoever can write the base or the arch dir could plant symlinks or swap
-        # the arch dir; the inner dirs are ours alone once both levels are.
-        check_private_dir(self.base, os.lstat(self.base))
-        ensure_private_tree(self.base, [self.arch])
+        """Create the home layout: the base and arch dirs private, then the
+        mountpoints inside the home and the /tmp dir."""
+        parent, name = os.path.split(self.base)
+        os.makedirs(parent, exist_ok=True)
+        ensure_private_tree(parent, [name, self.arch])
         ensure_home_dir(self.root, ".ssh", mode=0o700)
         if skills_dir:
             ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
-        ensure_private_tree(*self._tmp_split())
+        ensure_private_tree(self.tmp_base, self.tmp_levels)
