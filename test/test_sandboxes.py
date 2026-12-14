@@ -472,6 +472,17 @@ class PodmanArgv(unittest.TestCase):
             Podman().derive_tz(ctx)
         self.assertIn(("TZ", "America/New_York"), ctx.env)
 
+    def test_derive_tz_keeps_a_configured_tz(self):
+        from unittest import mock
+
+        from agtbox.sandboxes.podman import Podman
+        ctx = self._ctx()
+        ctx.env.append(("TZ", "UTC"))
+        with mock.patch("agtbox.sandboxes.podman.os.readlink",
+                        return_value="../usr/share/zoneinfo/America/New_York"):
+            Podman().derive_tz(ctx)
+        self.assertEqual([v for k, v in ctx.env if k == "TZ"], ["UTC"])
+
 
 # Migrated from test_agtbox.py, retargeted to Podman. Requires these imports at the
 # top of test/test_sandboxes.py: `import os, shutil, tempfile, types`,

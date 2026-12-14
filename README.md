@@ -267,12 +267,12 @@ A host file for an HPC system might be:
 
 ### Environment
 
-The sandbox starts with an empty environment. Agent Box sets `HOME`, `PATH` and `PIP_BREAK_SYSTEM_PACKAGES` (plus `TZ` under podman; OpenCode on a network filesystem sets `OPENCODE_DB`, replacing any you configure). Everything else comes from `env` in the config files, the same convention as `podman run -e` and Docker Compose's `environment:` list:
+The sandbox starts with an empty environment. Agent Box sets `HOME`, `PATH` and `PIP_BREAK_SYSTEM_PACKAGES` (plus `TZ` under podman, from the host's zone unless you configure one; OpenCode on a network filesystem sets `OPENCODE_DB`, replacing any you configure). Everything else comes from `env` in the config files, the same convention as `podman run -e` and Docker Compose's `environment:` list:
 
 - `"NAME"` passes your shell's value, only when it's set (and not empty).
 - `"NAME=VALUE"` always sets it (`"NAME="` sets it empty).
 
-The built-in file passes only your terminal and locale (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`). Proxies, API keys, endpoints, model names and feature flags are yours to add. For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, a null byte, or a name Agent Box sets itself (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `TZ`) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell, and so does the toolchain install (so a configured proxy reaches its downloads).
+The built-in file passes only your terminal and locale (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`). Proxies, API keys, endpoints, model names and feature flags are yours to add. For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, a null byte, or a name Agent Box sets itself (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell, and so does the toolchain install (so a configured proxy reaches its downloads).
 
 A work host file might be:
 

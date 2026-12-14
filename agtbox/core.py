@@ -84,9 +84,9 @@ AGENT_ENV = [
     f"PATH={HOME}/.local/bin:/usr/bin:/bin",
     "PIP_BREAK_SYSTEM_PACKAGES=1",
 ]
-# Set by Agent Box itself (AGENT_ENV, podman's TZ): a config `env` entry may not
-# name them.
-ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES", "TZ"})
+# AGENT_ENV's names: a config `env` entry may not name them. Plugin-owned vars
+# (podman's TZ, OpenCode's OPENCODE_DB) are the plugins' to reconcile.
+ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES"})
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 

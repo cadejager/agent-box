@@ -35,6 +35,8 @@ class Podman(Sandbox):
         self.derive_tz(ctx)
 
     def derive_tz(self, ctx):
+        if any(k == "TZ" for k, _ in ctx.env):
+            return  # a configured TZ wins
         try:
             link = os.readlink("/etc/localtime")
         except OSError:

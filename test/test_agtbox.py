@@ -931,6 +931,12 @@ class Env(LauncherTest):
         self.assertIn("PATH", err)
         self.assertEqual(argv, [])
 
+    def test_configured_tz_wins_under_podman(self):
+        self.write_host(["TZ=UTC"])
+        rc, pd, err = self.launch("-s", "podman", "-a", str(self.app), "claude")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([a for a in pd if a.startswith("TZ=")], ["TZ=UTC"])
+
     def test_tz_in_podman_argv_not_bwrap(self):
         # bwrap never sets TZ (it inherits host time via the /etc bind).
         _, bw, _ = self.launch("-s", "bwrap", "-a", str(self.app), "claude")

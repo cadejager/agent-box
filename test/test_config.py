@@ -34,8 +34,9 @@ class Parse(unittest.TestCase):
         self.assertEqual(c.env, ["A_1", "B=x=y", "C="])
 
     def test_plugin_vars_not_protected_by_core(self):
-        # OPENCODE_DB belongs to the OpenCode plugin, not the core.
-        self.assertEqual(parse('{"env":["OPENCODE_DB=x.db"]}', "f", "/h").env, ["OPENCODE_DB=x.db"])
+        # OPENCODE_DB belongs to the OpenCode plugin, TZ to podman: not the core.
+        self.assertEqual(parse('{"env":["OPENCODE_DB=x.db", "TZ=UTC"]}', "f", "/h").env,
+                         ["OPENCODE_DB=x.db", "TZ=UTC"])
 
     def test_no_env_key_is_empty(self):
         self.assertEqual(parse('{}', "f", "/h").env, [])

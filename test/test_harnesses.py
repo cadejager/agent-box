@@ -47,8 +47,7 @@ class AgentContract(unittest.TestCase):
             self.assertFalse(hasattr(cls(), "env_literal"), cls.__name__)
 
     def test_harness_env_names_no_protected_var(self):
-        # Agent Box sets these itself (podman appends TZ): a harness entry would
-        # duplicate or fight them.
+        # Agent Box sets these itself (AGENT_ENV): a harness entry would fight them.
         for cls in ALL:
             for entry in cls().env:
                 self.assertNotIn(entry.partition("=")[0], core.ENV_PROTECTED, cls.__name__)
