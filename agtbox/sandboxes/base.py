@@ -54,8 +54,8 @@ class Sandbox(ABC):
     def wait(self, ctx):
         """Run without exec so the caller can clean up; returns the exit status.
         SIGTERM/SIGHUP are forwarded to the sandbox (before it starts they end the
-        launch with 128 + signum); SIGINT is ignored here, since Ctrl-C already
-        reaches the sandbox through the terminal."""
+        launch with 128 + signum); SIGINT gets a no-op handler, since Ctrl-C
+        already reaches the sandbox through the terminal."""
         child = None
 
         def forward(signum, frame):
