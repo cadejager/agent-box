@@ -45,6 +45,15 @@ class AgentContract(unittest.TestCase):
             for attr in ("env", "env_forward", "env_literal"):
                 self.assertFalse(hasattr(cls(), attr), (cls.__name__, attr))
 
+    def test_codex_declares_login_ports(self):
+        self.assertEqual(Codex().ports, (1455, 1457))
+
+    def test_harnesses_default_to_no_ports(self):
+        self.assertEqual(Bash().ports, ())
+        self.assertEqual(Claude().ports, ())
+        self.assertEqual(Opencode().ports, ())
+        self.assertEqual(Pi().ports, ())
+
     def test_pi(self):
         a = Pi()
         self.assertEqual(a.packages, ("@earendil-works/pi-coding-agent",))
