@@ -132,7 +132,7 @@ def _main(argv):
     for d in plan.create:
         os.makedirs(d, exist_ok=True)
 
-    env = core.resolve_env(harness.env_forward, harness.env_literal)
+    env = core.resolve_env(harness.env, files)
     ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,
                      install_mounts=install.mounts, extra_args=extra)
 

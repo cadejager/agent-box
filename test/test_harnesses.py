@@ -16,8 +16,6 @@ class AgentContract(unittest.TestCase):
         a = Claude()
         self.assertEqual(a.name, "claude")
         self.assertIn("@anthropic-ai/claude-code", a.packages)
-        self.assertIn("ANTHROPIC_API_KEY", a.env_forward)
-        self.assertIn("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1", a.env_literal)
 
     def test_bin_is_in_the_home_local_bin(self):
         for cls in (Claude, Codex, Opencode, Pi):
@@ -41,18 +39,20 @@ class AgentContract(unittest.TestCase):
         for cls in ALL:
             self.assertFalse(hasattr(cls(), "binds"), cls.__name__)
 
-    def test_codex(self):
-        self.assertIn("OPENAI_API_KEY", Codex().env_forward)
+    def test_no_built_in_env(self):
+        # Harness-specific vars come from the config layers' `env`, not from code.
+        for cls in ALL:
+            self.assertEqual(cls().env, (), cls.__name__)
+            self.assertFalse(hasattr(cls(), "env_forward"), cls.__name__)
+            self.assertFalse(hasattr(cls(), "env_literal"), cls.__name__)
 
     def test_pi(self):
         a = Pi()
         self.assertEqual(a.packages, ("@earendil-works/pi-coding-agent",))
-        self.assertEqual(a.env_forward, ())  # credentials come from /login
 
     def test_bash_is_degenerate(self):
         a = Bash()
         self.assertEqual(a.packages, ())                  # immutable default
-        self.assertEqual(a.env_forward + a.env_literal, ())
 
     def test_opencode_v2_package(self):
         a = Opencode()

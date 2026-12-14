@@ -156,13 +156,13 @@ def agt_env(harness, do_core):
 def install_env(harness, do_core):
     """Resolve the install env once, here (not in the sandbox). The same for every
     sandbox: AGENT_ENV (HOME/PATH, so npm/pip/uv use their native paths in the
-    home) + the generic proxy/locale forwards WHEN set on the host -- so the
-    install's downloads work behind a proxy on either sandbox -- plus the AGT_*
-    inputs. `resolve_env([], [])` is exactly that: no harness-specific API/config
-    vars, which the install never needs (it downloads node + npm packages, it
-    doesn't run the harness). An unset forward is omitted, so this is a no-op on a
-    machine with no proxy exported."""
-    return list(core.resolve_env([], [])) + agt_env(harness, do_core)
+    home) + the generic proxy/locale vars WHEN set on the host -- so the install's
+    downloads work behind a proxy on either sandbox -- plus the AGT_* inputs.
+    `resolve_env([])` (no harness env, no config files) is exactly that: the
+    config layers' `env` (API keys, endpoints) never reaches the install, which
+    downloads node + npm packages and doesn't run the harness. An unset var is
+    omitted, so this is a no-op on a machine with no proxy exported."""
+    return list(core.resolve_env([])) + agt_env(harness, do_core)
 
 
 def ensure_tools(ctx, sandbox, force):

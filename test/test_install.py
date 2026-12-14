@@ -88,7 +88,8 @@ class InstallEnvContents(unittest.TestCase):
         from unittest import mock
 
         from agtbox.harnesses.claude import Claude
-        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://p"}):   # no leak into later tests
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://p",   # no leak into later tests
+                                          "ANTHROPIC_API_KEY": "sek"}):
             pairs = dict(install.install_env(Claude(), True))
         self.assertIn("HOME", pairs)                                 # AGENT_ENV routing
         self.assertEqual(pairs["HTTPS_PROXY"], "http://p")           # generic forward, when set

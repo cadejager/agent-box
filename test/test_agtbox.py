@@ -185,7 +185,7 @@ class BwrapArgv(LauncherTest):
         self.assertFalse([a for a in argv if f"_{ARCH}" in a])
         # env allowlist via --setenv: the short base, no routing vars
         self.assertArg(argv, "--setenv")
-        self.assertArg(argv, "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")
+        self.assertNoArg(argv, "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")  # none built in
         self.assertArg(argv, f"{self.home}/.local/bin:/usr/bin:/bin")
         for gone in ("npm_config_prefix", "PYTHONUSERBASE", "UV_TOOL_DIR", "npm_config_cache"):
             self.assertNoArg(argv, gone)
@@ -867,27 +867,60 @@ class InstallEnv(LauncherTest):
                             f"{sb}: proxy must reach the install env; got {r.inst}")
 
 
-class EnvForward(LauncherTest):
-    """ENV_FORWARD is forwarded only for vars actually set on the host."""
+class Env(LauncherTest):
+    """`env` entries from the config layers: `NAME` passed only when set on the
+    host, `NAME=VALUE` always; nothing harness-specific is built in; the install
+    never sees them."""
 
-    def test_set_var_forwarded_bwrap(self):
+    def write_host(self, env):
+        ab = self.home / ".agent-box"
+        ab.mkdir(exist_ok=True)
+        (ab / "config.json").write_text(json.dumps({"env": env}))
+
+    def test_nothing_harness_specific_by_default(self):
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude",
+                                    env_add={"ANTHROPIC_API_KEY": "sek"})
+        self.assertEqual(rc, 0, err)
+        self.assertNoArg(argv, "ANTHROPIC_API_KEY")
+        self.assertNoArg(argv, "sek")
+
+    def test_host_config_pass_bwrap(self):
+        self.write_host(["ANTHROPIC_API_KEY"])
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude",
                                     env_add={"ANTHROPIC_API_KEY": "sek"})
         self.assertEqual(rc, 0, err)
         self.assertArg(argv, "ANTHROPIC_API_KEY")   # --setenv key
         self.assertArg(argv, "sek")
 
-    def test_set_var_forwarded_podman(self):
+    def test_host_config_pass_and_set_podman(self):
+        self.write_host(["ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1"])
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "claude",
                                     env_add={"ANTHROPIC_API_KEY": "sek"})
         self.assertEqual(rc, 0, err)
         self.assertArg(argv, "ANTHROPIC_API_KEY=sek")
+        self.assertArg(argv, "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1")
 
-    def test_unset_var_not_forwarded(self):
+    def test_unset_var_not_passed(self):
+        self.write_host(["ANTHROPIC_API_KEY"])
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude",
                                     env_add={"ANTHROPIC_API_KEY": None})  # ensure unset
         self.assertEqual(rc, 0, err)
         self.assertNoArg(argv, "ANTHROPIC_API_KEY")
+
+    def test_config_env_never_reaches_the_install(self):
+        self.write_host(["ANTHROPIC_API_KEY", "SECRET_FLAG=1"])
+        self.stamp.unlink()   # force the install to run
+        r = self.launch_capture("-s", "podman", "-a", str(self.app), "claude",
+                                env_add={"ANTHROPIC_API_KEY": "sek"})
+        self.assertEqual(r.rc, 0, r.err)
+        self.assertFalse([a for a in r.inst if "ANTHROPIC_API_KEY" in a or "SECRET_FLAG" in a])
+
+    def test_protected_name_refused(self):
+        self.write_host(["PATH=/evil"])
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("PATH", err)
+        self.assertEqual(argv, [])
 
     def test_tz_in_podman_argv_not_bwrap(self):
         # bwrap never sets TZ (it inherits host time via the /etc bind).

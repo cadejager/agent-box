@@ -12,8 +12,10 @@ class Harness(ABC):
     obsolete_packages = ()
     default_args = ()
     setup_args = ()
-    env_forward = ()
-    env_literal = ()
+    # Env entries this harness needs to work in the sandbox: "NAME" (passed when
+    # set on the host) or "NAME=VALUE" (always set). User-specific vars (API keys,
+    # endpoints, models) belong in the config layers' `env` instead.
+    env = ()
     # Home-relative dir the bundled skill is mounted into ("" = none).
     skills_dir = ""
 

@@ -111,7 +111,7 @@ class Layouts(unittest.TestCase):
     def context(self, path=None):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
-                          env=core.resolve_env(harness.env_forward, harness.env_literal),
+                          env=core.resolve_env(harness.env),
                           app_dir=str(path or self.project))
 
     def files(self, path=None):
