@@ -91,7 +91,7 @@ a `/bin/bash -c 'python3 … & exec "$@"'` wrapper around the harness command;
 the publish probe and warning semantics are unchanged. Tests were updated for
 the relay mapping but not executed in this environment (see plan ledger —
 running the suite blocked the user's podman engine); end-to-end verification
-on the Mac is pending (`agtbox codex -- login`, open the printed URL).
+on the Mac passed 2026-12-14 (`agtbox codex -- login`, browser completed sign-in).
 
 ## Review outcome (2026-12-14)
 
