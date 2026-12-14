@@ -1,8 +1,8 @@
 # TODO — roadmap
 
-One piece of work left (the harnesses rename, the Agent Box home dir, and mount
-ordering + hide + block + JSON config layers are done). It's its own
-design → plan → PR. The section records what was already decided or found, so a
+Two pieces of work left (the harnesses rename, the Agent Box home dir, mount
+ordering + hide + block + JSON config layers, and env in the config layers are
+done). Each is its own design → plan → PR. The section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
 **open** still needs a decision with Chris before planning. Check the code
 before trusting a file/line reference here — it may have moved.
@@ -13,7 +13,30 @@ PR that lands it.
 
 ---
 
-## 1. Network layer  *(largest; last; expect to iterate)*
+## 1. Keep env values out of process argv
+
+**Goal:** no env value (API keys, tokens) appears on a command line, where any
+user on a shared host (HPC login nodes) can read it with `ps` or
+`/proc/<pid>/cmdline` while the sandbox runs.
+
+**Found / notes for the design:**
+- Today both sandboxes get every env pair as argv: bwrap `--setenv NAME VALUE`
+  (`Bwrap.fmt_env`), podman `-e NAME=VALUE` (`Podman.fmt_env`). This covers the
+  harness run, the setup step, the skeleton copy and the toolchain install
+  (`install_env` passes the whole run env, config `env` included).
+- Config `env` invites literal secrets (`"ANTHROPIC_AUTH_TOKEN=sk-…"`), and
+  bare names pass exported keys the same way, so both forms are exposed.
+- Likely shape: podman takes a bare `-e NAME` and reads the value from the
+  podman process's own env; bwrap inherits its process env unless
+  `--clearenv`, so exec it with a clean, built env instead of `--clearenv` +
+  `--setenv`. Check that `/proc/<pid>/environ` is owner-only on the target
+  hosts (it is on Linux), and that `os.execvpe` / `subprocess(env=…)` reach
+  every launch path.
+- A failed install's `CalledProcessError` traceback prints the argv, secrets
+  included; deliberately left as is (the full command helps debugging). Moving
+  values out of argv fixes that too.
+
+## 2. Network layer  *(largest; last; expect to iterate)*
 
 **Goal:** allow and/or block by port and by hostname, including wildcard
 hostnames (`*.github.com`).
