@@ -22,11 +22,22 @@ from agtbox.config import (
 class Parse(unittest.TestCase):
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
-        self.assertEqual((c.home, c.block, c.rw, c.ro, c.hide), (None, [], [], [], []))
+        self.assertEqual((c.home, c.block, c.rw, c.ro, c.hide, c.env),
+                         (None, [], [], [], [], []))
 
     def test_skeleton_shape(self):
         self.assertEqual(SKELETON, {"home": "", "block": [],
-                                    "mounts": {"rw": [], "ro": [], "hide": []}})
+                                    "mounts": {"rw": [], "ro": [], "hide": []}, "env": []})
+
+    def test_env_parsed(self):
+        c = parse('{"env":["A_1","B=x=y","C="]}', "f", "/h")
+        self.assertEqual(c.env, ["A_1", "B=x=y", "C="])
+
+    def test_no_env_key_is_empty(self):
+        self.assertEqual(parse('{}', "f", "/h").env, [])
+
+    def test_builtin_config_env_empty(self):
+        self.assertEqual(load(BUILTIN_PATH, "/h", create=False).env, [])
 
     def test_tilde_expands_and_star_kept(self):
         c = parse('{"home":"~/b","block":["~","~/x/*"],"mounts":{"ro":["/uenv"]}}', "f", "/h")
@@ -36,7 +47,10 @@ class Parse(unittest.TestCase):
         for text in ['{', '{"hom":""}', '{"mounts":{"block":[]}}', '{"mounts":{"rw":"x"}}',
                      '{"mounts":{"ro":["rel/path"]}}', '{"block":["/a*b"]}',
                      '{"block":["/a/*/b"]}', '{"home":3}', '[]', '{"mounts":[]}',
-                     '{"mounts":{"hide":[true]}}', '{"home":"rel"}', '{"block":["~user/x"]}']:
+                     '{"mounts":{"hide":[true]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
+                     '{"env":{}}', '{"env":"A"}', '{"env":[1]}', '{"env":["=x"]}',
+                     '{"env":["1A"]}', '{"env":["A-B"]}', '{"env":["HOME"]}',
+                     '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}']:
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as cm:
                     parse(text, "f.json", "/h")

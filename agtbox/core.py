@@ -91,6 +91,10 @@ ENV_FORWARD_GENERIC = [
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 ]
 ENV_LITERAL_GENERIC = []
+# Set by Agent Box itself (AGENT_ENV, OpenCode's per-project database, podman's
+# TZ): a config `env` entry may not name them.
+ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES", "OPENCODE_DB", "TZ"})
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def arch_names(machine):

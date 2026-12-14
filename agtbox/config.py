@@ -12,8 +12,8 @@ from agtbox.home import ensure_private_tree
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
-SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}}
-TOP_KEYS = ("home", "block", "mounts")
+SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}, "env": []}
+TOP_KEYS = ("home", "block", "mounts", "env")
 MOUNT_KEYS = ("rw", "ro", "hide")
 
 
@@ -25,6 +25,7 @@ class ConfigFile:
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
     hide: list = field(default_factory=list)
+    env: list = field(default_factory=list)
 
 
 def _fail(path, msg):
@@ -48,6 +49,25 @@ def _paths(value, path, key, home_dir):
     if not isinstance(value, list):
         _fail(path, f"{key}: expected a list of paths")
     return [_expand(v, path, key, home_dir) for v in value]
+
+
+def _env(value, path):
+    """`NAME` (pass the host's value when set) or `NAME=VALUE` (always set)."""
+    if not isinstance(value, list):
+        _fail(path, 'env: expected a list of "NAME" or "NAME=VALUE" strings')
+    seen = set()
+    for entry in value:
+        if not isinstance(entry, str):
+            _fail(path, f"env: expected a string, got {json.dumps(entry)}")
+        name = entry.partition("=")[0]
+        if not core.ENV_NAME.fullmatch(name):
+            _fail(path, f"env: {entry!r}: {name!r} is not a valid variable name")
+        if name in core.ENV_PROTECTED:
+            _fail(path, f"env: {name} is set by Agent Box and can't be changed")
+        if name in seen:
+            _fail(path, f"env: {name} is listed twice")
+        seen.add(name)
+    return value
 
 
 def parse(text, path, home_dir):
@@ -77,6 +97,7 @@ def parse(text, path, home_dir):
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
     for k in MOUNT_KEYS:
         setattr(c, k, _paths(mounts.get(k, []), path, f"mounts.{k}", home_dir))
+    c.env = _env(data.get("env", []), path)
     return c
 
 
