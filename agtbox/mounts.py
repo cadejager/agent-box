@@ -15,7 +15,8 @@ LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
 @dataclass(frozen=True)
 class Mount:
     """One mount. kind: rw, ro, hide (planned into a ro bind of a placeholder,
-    hidden=True), dev, proc. origin: the config file or flag it came from."""
+    hidden=True), symlink (src is the link text), dev, proc.
+    origin: the config file or flag it came from."""
     dst: str
     kind: str
     src: Optional[str] = None
@@ -30,6 +31,22 @@ class Block:
     path: str
     subtree: bool
     origin: str
+
+
+def requested_mount(path, kind, layer, origin):
+    """Stop at the first symlink component and preserve its literal target."""
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
+    dst = "/"
+    for part in path.split("/"):
+        dst = os.path.normpath(os.path.join(dst, part))
+        if os.path.islink(dst):
+            try:
+                target = os.readlink(dst)
+            except OSError as e:
+                raise SystemExit(f"Error: cannot read symlink {dst} ({origin}): {e}") from None
+            return Mount(dst, "symlink", target, layer, origin)
+    return Mount(dst, kind, dst, layer, origin)
 
 
 def is_within(path, parent):
@@ -55,21 +72,23 @@ def _forms(path):
     return {os.path.normpath(path), os.path.realpath(path)}
 
 
-def _refuses(block, path):
-    for r in _forms(path):
+def _refuses(block, paths):
+    for r in paths:
         for b in _forms(block.path):
             if r == b or is_within(b, r) or (block.subtree and is_within(r, b)):
                 return True
     return False
 
 
-def check_blocks(requests, blocks):
+def check_blocks(requests, blocks, *, links=()):
     """Refuse every (path, origin) that is, contains, or (for a /* block) is
-    inside a blocked path."""
+    inside a blocked path. Link copies only expose the link at its own path."""
     errors = []
-    for path, origin in requests:
+    checks = [(path, origin, _forms(path)) for path, origin in requests]
+    checks += [(m.dst, m.origin, {m.dst}) for m in links]
+    for path, origin, paths in checks:
         for b in blocks:
-            if _refuses(b, path):
+            if _refuses(b, paths):
                 errors.append(f"refusing to mount {path} ({origin}): it is or contains "
                               f"blocked {b.path}{'/*' if b.subtree else ''} ({b.origin})")
                 break
@@ -82,6 +101,7 @@ class Plan:
     mounts: list        # sorted, ready to render
     create: list        # host dirs to create before launch
     warnings: list      # message bodies; the caller prefixes and prints them
+    home_links: tuple = ()  # (symlink entry, backing mount) in private storage
 
 
 def _fail(errors):
@@ -176,7 +196,7 @@ def _nothing_inside_hides(entries):
 def _missing_sources(entries, own_roots, warnings):
     kept, errors = [], []
     for e in entries:
-        if e.src is None or os.path.exists(e.src):
+        if e.kind == "symlink" or e.src is None or os.path.exists(e.src):
             kept.append(e)
         elif _under(e.src, own_roots):
             kept.append(e)  # Agent Box's own: created before launch
@@ -196,7 +216,13 @@ def _missing_mountpoints(entries, own_roots, create):
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
         if parent is None or parent.kind not in ("rw", "ro"):
             continue
-        mp = os.path.normpath(os.path.join(parent.src, os.path.relpath(e.dst, parent.dst)))
+        relative = os.path.relpath(e.dst, parent.dst)
+        mp = os.path.join(parent.src, relative)
+        if (parent.src in own_roots
+                and os.path.realpath(mp) != os.path.join(os.path.realpath(parent.src), relative)):
+            errors.append(f"{e.dst} ({_who(e)}) would mount through a symlink "
+                          f"inside {parent.dst} ({_who(parent)})")
+            continue
         if os.path.lexists(mp):
             continue
         if _under(mp, own_roots):
@@ -209,24 +235,52 @@ def _missing_mountpoints(entries, own_roots, create):
     _fail(errors)
 
 
+def _plan_links(entries, link_roots):
+    """Only create links in the sandbox root or its own persistent directories."""
+    rendered, stored, errors = [], [], []
+    for link in (e for e in entries if e.kind == "symlink"):
+        if any(is_within(e.dst, link.dst) for e in entries):
+            errors.append(f"{link.dst} ({_who(link)}) has mounts beneath it; "
+                          "mount those paths at their real locations")
+            continue
+        parent = _nearest([e for e in entries if e.dst != link.dst], link.dst)
+        if parent is None:
+            rendered.append(link)
+        elif _shows_host(parent, link.dst):
+            continue  # the parent bind already contains exactly this link
+        elif parent.kind == "rw" and parent.layer == BUILTIN and parent.src in link_roots:
+            stored.append((link, parent))
+        else:
+            errors.append(f"{link.dst} ({_who(link)}) would require writing a symlink "
+                          f"inside {parent.dst} ({_who(parent)})")
+    _fail(errors)
+    return rendered, tuple(stored)
+
+
 def sort_mounts(entries):
     """Stable sort by path components: a parent precedes its descendants."""
     return sorted(entries, key=lambda m: [p for p in os.path.normpath(m.dst).split("/") if p])
 
 
-def plan(entries, own_roots, hidden_dir, hidden_file):
+def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
     turn hides into placeholder binds, keep the highest layer per path, refuse
     entries inside a hide, drop or refuse missing sources, and list mountpoints
     to create. Blocks are checked separately (check_blocks)."""
     warnings, create = [], []
     _same_layer_dupes(entries)
+    protected = {e.dst for e in entries if e.layer == BUILTIN and e.src in link_roots}
+    _fail([f"{e.dst} ({_who(e)}) cannot replace an Agent Box storage mount with a symlink"
+           for e in entries if e.kind == "symlink" and e.dst in protected])
     entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
     entries = _highest_per_path(entries)
     _nothing_inside_hides(entries)
     entries = _missing_sources(entries, own_roots, warnings)
-    _missing_mountpoints(entries, own_roots, create)
-    return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings)
+    links, stored = _plan_links(entries, link_roots)
+    binds = [e for e in entries if e.kind != "symlink"]
+    _missing_mountpoints(binds, own_roots, create)
+    return Plan(mounts=sort_mounts(binds + links), create=create, warnings=warnings,
+                home_links=stored)
 
 
 def _tilde(path, home_dir):
@@ -238,12 +292,15 @@ def _tilde(path, home_dir):
 def print_tree(p, home_dir, out):
     """One line per mount, indented under its nearest ancestor entry."""
     rows, stack = [], []
-    for m in p.mounts:
+    stored = [link for link, _ in p.home_links]
+    for m in sort_mounts(p.mounts + stored):
         while stack and not is_within(m.dst, stack[-1].dst):
             stack.pop()
         name = os.path.relpath(m.dst, stack[-1].dst) if stack else m.dst
         if m.hidden:
             kind, src = f"hide ({'dir' if m.src.endswith('-dir') else 'file'})", ""
+        elif m.kind == "symlink":
+            kind, src = m.kind, repr(m.src)
         else:
             kind = m.kind
             src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""

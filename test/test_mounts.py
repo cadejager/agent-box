@@ -23,7 +23,9 @@ from agtbox.mounts import (
     is_within,
     plan,
     print_tree,
+    requested_mount,
 )
+from agtbox.symlinks import place
 
 
 def M(dst, kind, src=None, **kw):
@@ -74,6 +76,14 @@ class Blocks(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check_blocks([(str(self.t / "link"), "-a")], [Block(str(real), False, "c")])
 
+    def test_link_copy_checks_its_name_and_leaves_its_target_to_bind_checks(self):
+        root = self.t.resolve()
+        (root / "link").symlink_to("blocked")
+        link = requested_mount(str(root / "link"), "ro", USER, "-r")
+        check_blocks([], [Block(str(root / "blocked"), True, "c")], links=[link])
+        with self.assertRaises(SystemExit):
+            check_blocks([], [Block(str(root / "link"), False, "c")], links=[link])
+
     def test_symlinked_block_entry_is_matched_resolved(self):
         real = self.t / "home"
         real.mkdir()
@@ -118,6 +128,39 @@ class Planner(unittest.TestCase):
         self.assertEqual(sorted(m.dst for m in p.mounts), sorted(["/dev", f"{T}/src", f"{T}/src/proj"]))
         dsts = [m.dst for m in p.mounts]
         self.assertLess(dsts.index(f"{T}/src"), dsts.index(f"{T}/src/proj"))
+
+    def test_mount_through_symlink_plans_only_the_first_link(self):
+        T = self.T
+        os.symlink("missing", f"{T}/alias")
+        link = requested_mount(f"{T}/alias/subdir", "rw", USER, "-w")
+        self.assertEqual(link, Mount(f"{T}/alias", "symlink", "missing", USER, "-w"))
+        self.assertEqual(self.plan([link]).mounts, [link])
+
+    def test_link_already_visible_through_a_parent_bind(self):
+        parent = M(self.T, "ro", layer=HOST)
+        link = requested_mount(f"{self.T}/lnk", "ro", USER, "-r")
+        self.assertEqual(self.plan([parent, link]).mounts, [parent])
+
+    def test_symlink_in_private_storage_is_planned_without_a_bind(self):
+        parent = M(self.T, "rw", src=self.OWN, layer=BUILTIN)
+        link = requested_mount(f"{self.T}/lnk", "ro", USER, "-r")
+        p = plan([parent, link], [self.OWN], self.HD, self.HF, link_roots=[self.OWN])
+        self.assertEqual(p.mounts, [parent])
+        self.assertEqual(p.home_links, ((link, parent),))
+        self.assertFalse(os.path.lexists(f"{self.OWN}/lnk"))
+
+    def test_private_symlink_destination_does_not_follow_an_existing_parent_link(self):
+        os.symlink(f"{self.T}/cfg", f"{self.OWN}/parent")
+        with self.assertRaises(OSError):
+            place(self.OWN, "parent/alias", "missing")
+        self.assertFalse(os.path.lexists(f"{self.T}/cfg/alias"))
+
+    def test_cannot_bind_through_a_previously_copied_private_symlink(self):
+        place(self.OWN, "alias", f"{self.T}/cfg")
+        parent = M(self.T, "rw", src=self.OWN, layer=BUILTIN)
+        child = M(f"{self.T}/alias/gh", "ro", src=f"{self.T}/cfg/gh", layer=USER)
+        with self.assertRaisesRegex(SystemExit, "would mount through a symlink"):
+            self.plan([parent, child])
 
     def test_same_path_same_layer_errors(self):
         T = self.T

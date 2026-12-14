@@ -58,7 +58,7 @@ class LauncherTest(unittest.TestCase):
     the default Agent Box home."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.stub = self.tmp / "stub"
@@ -264,6 +264,17 @@ class BwrapArgv(LauncherTest):
 
 
 class PodmanArgv(LauncherTest):
+    def test_configured_symlink_is_copied_into_the_private_home(self):
+        link = self.home / "alias"
+        link.symlink_to(self.ro)
+        (self.home / ".agent-box/config.json").write_text(json.dumps({
+            "mounts": {"ro": ["~/alias"]},
+        }))
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(os.readlink(self.root / "alias"), str(self.ro))
+        self.assertNoArg(argv, f"{self.ro}:{self.ro}:ro")
+
     def test_run_argv(self):
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app),
                                     "-r", str(self.ro), "opencode", "--", "--session", "Y")

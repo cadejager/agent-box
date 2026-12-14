@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import config, core, mounts
+from agtbox import config, core, mounts, symlinks
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
@@ -57,16 +57,15 @@ def layer_entries(files, home, sandbox, harness, app_dir, ns):
     """Every layer's mounts, lowest first: built-in, sandbox, host, project dir,
     project config, the command line, the skill."""
     builtin, host, project = files
-    real = os.path.realpath
     entries = home.mount_entries()
     entries += sandbox.mount_entries()
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
-        entries += [mounts.Mount(real(v), "rw", real(v), layer, f.path) for v in f.rw]
-        entries += [mounts.Mount(real(v), "ro", real(v), layer, f.path) for v in f.ro]
+        entries += [mounts.requested_mount(v, "rw", layer, f.path) for v in f.rw]
+        entries += [mounts.requested_mount(v, "ro", layer, f.path) for v in f.ro]
         entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
     entries.append(mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a"))
-    entries += [mounts.Mount(real(v), "rw", real(v), mounts.USER, "-w") for v in ns.volumes]
-    entries += [mounts.Mount(real(v), "ro", real(v), mounts.USER, "-r") for v in ns.ro_volumes]
+    entries += [mounts.requested_mount(v, "rw", mounts.USER, "-w") for v in ns.volumes]
+    entries += [mounts.requested_mount(v, "ro", mounts.USER, "-r") for v in ns.ro_volumes]
     entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
                 for v in ns.hides]
     if harness.skills_dir:
@@ -108,26 +107,34 @@ def _main(argv):
     requests = [(app_dir, "-a"), (home_root, home_origin)]
     requests += [(e.src, e.origin) for e in entries
                  if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")]
-    mounts.check_blocks(requests, mounts.blocks_from(files))
+    links = [e for e in entries if e.kind == "symlink" and e.layer != mounts.BUILTIN]
+    mounts.check_blocks(requests, mounts.blocks_from(files), links=links)
     if sandbox.name == "podman" and sys.platform == "darwin" and not (
             mounts.is_within(home_root, os.path.realpath(core.HOME))):
         sys.exit(f"Error: the home must be under $HOME with podman on macOS "
                  f"(the VM can't reach {home_root}).")
 
-    own = [home.root, home.tmp_dir, core.AGENT_BOX]
-    plan = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+    link_roots = [home.root, home.tmp_dir]
+    own = [*link_roots, core.AGENT_BOX]
+    plan = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE, link_roots=link_roots)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)
     if ns.print_mounts:
         mounts.print_tree(plan, core.HOME, sys.stdout)
         return
     install = mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
-                           and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+                           and e.kind not in ("hide", "symlink")],
+                          own, core.HIDDEN_DIR, core.HIDDEN_FILE)
 
     core.ensure_agent_box()
     config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
+    for link, parent in plan.home_links:
+        try:
+            symlinks.place(parent.src, os.path.relpath(link.dst, parent.dst), link.src)
+        except OSError as e:
+            sys.exit(f"Error: cannot place symlink {link.dst} ({link.origin}): {e}")
     for d in plan.create:
         os.makedirs(d, exist_ok=True)
 

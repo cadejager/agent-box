@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from agtbox import core
+from agtbox import core, symlinks
 from agtbox.sandboxes.base import Sandbox
 
 PROJ_DIR = str(Path(__file__).resolve().parents[2])   # .../agtbox/sandboxes/podman.py -> repo root
@@ -88,8 +88,14 @@ class Podman(Sandbox):
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
         pd += self.fmt_env(ctx.env)
-        pd += self.mount_args(ctx.mounts) + ["-w", ctx.app_dir]
-        return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
+        pd += self.mount_args(m for m in ctx.mounts if m.kind != "symlink") + ["-w", ctx.app_dir]
+        command = cmd or self.command(ctx)
+        links = [(m.dst, m.src) for m in ctx.mounts if m.kind == "symlink"]
+        if links:
+            script = Path(symlinks.__file__).read_text(encoding="utf-8")
+            command = ["/usr/bin/python3", "-I", "-c", script, str(len(links)),
+                       *(arg for link in links for arg in link), *command]
+        return ["podman", *pd, "--", core.IMAGE, *command]
 
     def install_machine(self):
         """The image's arch, which runs the toolchain (not the host's)."""

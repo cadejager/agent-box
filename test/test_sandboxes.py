@@ -70,6 +70,8 @@ class Render(unittest.TestCase):
                          ["--ro-bind-try", "/s", "/d"])
         self.assertEqual(b.fmt_mount(Mount("/dev", "dev")), ["--dev", "/dev"])
         self.assertEqual(b.fmt_mount(Mount("/proc", "proc")), ["--proc", "/proc"])
+        self.assertEqual(b.fmt_mount(Mount("/alias", "symlink", "../target")),
+                         ["--symlink", "../target", "/alias"])
 
     def test_podman_renders_binds_only(self):
         from agtbox.sandboxes.podman import Podman
@@ -79,6 +81,16 @@ class Render(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.fmt_mount(Mount("/dev", "dev"))
         self.assertEqual(p.mount_entries(), [])
+
+    def test_podman_passes_links_as_bootstrap_arguments_without_a_volume(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.podman import Podman
+        ctx = unit_ctx(Bash())
+        ctx.mounts.append(Mount("/alias", "symlink", "../target with spaces"))
+        argv = Podman().build_run_argv(ctx, ["readlink", "/alias"], tty=False)
+        self.assertFalse(any(":/alias" in arg for arg in argv))
+        self.assertEqual(argv[-5:], ["1", "/alias", "../target with spaces", "readlink", "/alias"])
+        self.assertIn("/usr/bin/python3", argv)
 
     def test_bwrap_sandbox_layer_has_no_machine_specific_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap

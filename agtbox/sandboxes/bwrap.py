@@ -74,6 +74,8 @@ class Bwrap(Sandbox):
         return out
 
     def fmt_mount(self, m):
+        if m.kind == "symlink":
+            return ["--symlink", m.src, m.dst]
         if m.kind == "dev":
             return ["--dev", m.dst]
         if m.kind == "proc":

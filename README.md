@@ -209,6 +209,8 @@ Every mount comes from one of seven **layers**, lowest first:
 
 A higher layer replaces a lower one at the **same path** (`-r .` makes the project read-only; `-r ~/.config/gh` uncovers a built-in hide), and mounts are applied **parent before child** whatever order you type them in, so `-r ~/src -w ~/src/proj` and `-w ~/src/proj -r ~/src` both give a writable `proj` inside a read-only `src`. The same path twice in one layer (`-w X -r X`) is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning. `--print-mounts` shows the result as a tree.
 
+If `-r`, `-w` or a matching config entry reaches a symlink, Agent Box copies the first link with its original target text. Mount the real target path separately with the access mode you want. For example, if `~/data` points to `/srv/data`, use `-r ~/data -r /srv/data`. A link already visible through a parent bind needs no copy. Copies under the Agent Box home or its private `/tmp` persist there, and an existing entry is reused only if it's an identical link. Use the real path when the alias coincides with a sandbox storage mount, such as `/tmp` on macOS.
+
 ### Config files
 
 Three JSON files share one shape: the **built-in** `config.json` in this repo, the **host** file `~/.agent-box/config.json`, and one **project** file per project dir, `~/.agent-box/config/<dir>_<hash>.json` (`<dir>` = the project folder's name, `<hash>` = 12 hex of the SHA-256 of its real path). The host and project files are created on first launch as empty skeletons:
@@ -291,7 +293,7 @@ So `-r ~/.config` shows your config with `gh`, `gcloud`, `containers` and the br
 
 ### Blocks
 
-Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, config mounts and `--home`), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Requests are checked both as given and with symlinks resolved, before anything is created.
+Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, config mounts and `--home`), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Bind requests are checked both as given and with symlinks resolved, before anything is created. A symlink copy is checked at the link's own path. Its target is subject to the block rules when requested as a bind.
 
 | Blocked | Why |
 |---|---|
