@@ -69,7 +69,7 @@ Flags come **before** the harness name. To pass arguments to the harness, put th
 
 Session handling is just each harness's native syntax, after `--`: claude `--continue` / `--resume [ID]` / `--fork-session`; opencode `--continue` / `--session ID` / `--fork`; codex `resume [ID]` / `fork [ID]`; pi `--continue` / `--resume` / `--session ID` / `--fork ID`.
 
-pi signs in with its own `/login` (subscription OAuth or a pasted API key), saved in `~/.pi/agent/auth.json` in the home, so it persists across runs and projects. Agent Box doesn't forward provider API-key env vars into pi, so an exported `ANTHROPIC_API_KEY` etc. won't reach it.
+pi signs in with its own `/login` (subscription OAuth or a pasted API key), saved in `~/.pi/agent/auth.json` in the home, so it persists across runs and projects. An exported `ANTHROPIC_API_KEY` etc. reaches pi only if you list it in a config file's `env`.
 
 opencode is **v2**, launched `--standalone` (a private server per run) with its shared background service disabled. Upgrading from v1: `./bin/agtbox.py -u opencode`. V1 plugins don't run under v2 — port them in your opencode config (`~/.config/opencode` in the home), which also gains a `service.json` to commit or gitignore.
 
@@ -155,7 +155,7 @@ launches off one database.
 
 - **Package + shim.** The implementation lives in the `agtbox/` Python package (stdlib only). `bin/agtbox.py` is a thin shim — it adds the repo root to `sys.path` and calls `agtbox.cli.main()`. You can also run it as `python3 -m agtbox`.
 - **Harnesses and sandboxes are discovered at runtime.** `cli.main()` scans `agtbox/harnesses/` and `agtbox/sandboxes/` for subclasses of `Harness` and `Sandbox` — no hardcoded lists. The argparse `harness` choices and the `-s` sandbox choices are built from whatever is found. Fork the repo and drop a new file in either directory to add a plugin without touching any other code.
-- **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; OpenCode with per-project databases stays alive instead: it takes the project's lock, forwards signals and waits for the sandbox to exit, then releases the lock. Harness plugins supply their binds and environment, using the same tables for both sandboxes.
+- **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; OpenCode with per-project databases stays alive instead: it takes the project's lock, forwards signals and waits for the sandbox to exit, then releases the lock. The environment is an allowlist: terminal, locale and proxy vars, plus what your config files' `env` lists — the same for both sandboxes.
 - **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only** (machine-specific dirs like `/opt` or `/uenv` come from your host config); `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `-w` dirs. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (config, bwrap identity files) stay outside.
 - **Container sandbox (podman).** When bwrap isn't available, the same dirs are bind-mounted (`-v`, with `:ro` for `-r`) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs live in the home, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `-b` rebuilds it.
 - **Toolchain at native paths.** node, `uv`/`uvx`, `gh`/`glab`, the harness CLIs and anything an agent installs globally (`npm -g`, `uv tool`, `uv python install 3.12` — which also puts `python3.12` on the PATH — and `pip install --user`) live in the home at their tools' default paths (`~/.local/bin`, `~/.local/lib`, `~/.local/share/uv`, …), with `PATH` starting at `~/.local/bin`. Installs persist across runs and are shared between harnesses, so they stick around and the CLIs can auto-update. Plain `pip install` targets the system Python, which is read-only in bwrap, so use `uv`, a venv, or `pip install --user`. Project dependencies still belong in the project (a `.venv`, `node_modules`, …).
@@ -238,12 +238,14 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
     "rw": [],
     "ro": [],
     "hide": []
-  }
+  },
+  "env": []
 }
 ```
 
 - `home` — the Agent Box home (`""` = not set). The highest layer that sets it wins; `-H` beats every file.
 - `mounts.rw`, `mounts.ro`, `mounts.hide` — like `-w`, `-r`, `-x`; the lists add up across layers.
+- `env` — environment variables for the sandbox (below).
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Paths must be absolute or start with `~/` (or be `~`). Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file.
 
@@ -263,7 +265,32 @@ A host file for an HPC system might be:
 
 `~/.agent-box/` is never mounted, so the agent can neither read nor change these files, and a cloned repo can't bring its own mounts.
 
-**Moving from before:** `/opt`, `/cpe`, `/uenv` and `/udsl` used to be bound by bwrap automatically. They now go in your host file's `mounts.ro` if you need them. Passing the same path to `-w` and `-r` used to warn and mount it read-write; it is now an error.
+### Environment
+
+The sandbox starts with an empty environment. Agent Box sets `HOME`, `PATH` and `PIP_BREAK_SYSTEM_PACKAGES` (plus `TZ` under podman and, on a network filesystem, `OPENCODE_DB` for OpenCode), and passes your terminal, locale and proxy variables (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`, `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` and the lowercase forms) when they're set. Everything else — API keys, endpoints, model names, feature flags — comes from `env` in the config files, the same convention as `podman run -e` and Docker Compose's `environment:` list:
+
+- `"NAME"` passes your shell's value, only when it's set (and not empty).
+- `"NAME=VALUE"` always sets it (`"NAME="` sets it empty).
+
+For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, or one Agent Box sets itself (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `OPENCODE_DB`, `TZ`) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell. The toolchain install never sees `env`, so API keys don't reach it; a proxy set only in `env` doesn't reach it either, so export proxies in your shell.
+
+A work host file might be:
+
+```json
+{
+  "env": ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5",
+          "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1"]
+}
+```
+
+**Moving from before:** `/opt`, `/cpe`, `/uenv` and `/udsl` used to be bound by bwrap automatically. They now go in your host file's `mounts.ro` if you need them. Passing the same path to `-w` and `-r` used to warn and mount it read-write; it is now an error. Nothing harness-specific is passed any more: claude used to get `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, codex `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `CODEX_API_KEY`. To keep what you used, add the ones you need to your host file:
+
+```json
+"env": ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL", "OPENAI_BASE_URL", "OPENAI_API_KEY",
+        "CODEX_API_KEY", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1"]
+```
 
 ### Hides
 
@@ -302,9 +329,9 @@ Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, 
 
 ## Pointing an agent at a local model
 
-Serve the model yourself (e.g. LM Studio), then (these env vars are forwarded into the sandbox when set):
+Serve the model yourself (e.g. LM Studio), then:
 
-- **Claude Code** — export `ANTHROPIC_BASE_URL` (and optionally `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_DEFAULT_SONNET_MODEL`).
+- **Claude Code** — set `ANTHROPIC_BASE_URL` (and optionally `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_DEFAULT_SONNET_MODEL`) in a config file's `env`, e.g. `"ANTHROPIC_BASE_URL=http://localhost:1234"`, or list the bare name and export it.
 - **Codex** — set the endpoint in `~/.codex/config.toml` in the home (codex ignores `OPENAI_BASE_URL`), or `./bin/agtbox.py codex --oss --local-provider lmstudio`.
 - **pi** — add the endpoint to `~/.pi/agent/models.json` in the home.
 - **opencode** — add it as a provider in `~/.config/opencode/opencode.json` in the home (see above).
@@ -367,7 +394,7 @@ CLAUDE.md                 # terse architecture reference (for AI assistants)
 - **Recommended host hardening (TTY injection).** A sandboxed process sharing your terminal can use the legacy `TIOCSTI` ioctl to push keystrokes into your shell — commands that would run *after* the agent exits. Close it once on the host (it's the kernel default on some distros but not all): `echo 'dev.tty.legacy_tiocsti=0' | sudo tee /etc/sysctl.d/99-agtbox.conf && sudo sysctl --system`. This doesn't affect clipboard copy/paste (that's OSC 52 / `xclip`-style, unrelated to `TIOCSTI`).
 - **macOS / podman.** podman runs a Linux VM that shares your `$HOME`, so the Agent Box home, your project, and this repo checkout (the bundled skill is mounted from it) must live **under `$HOME`** (a `--home` outside it fails in podman).
 - **Shared home across different-arch machines (HPC).** If the same `$HOME` is mounted on nodes of different CPU architectures (e.g. x86_64 and aarch64), that's fine: each arch gets its own home in `<home>/<arch>` (see above), with its own toolchain, config and logins, so log in once per arch. The first run on each new arch does its own one-time install.
-- **Behind a corporate proxy?** If a TLS-intercepting proxy sits between you and the internet, the **podman** sandbox bakes your company's CA certs into the image at build time: drop them (PEM, `.crt` extension) into `~/.local/share/certs/` (or set `AGENT_CERTS_DIR`) and they're trusted inside the container. The **bwrap** sandbox needs nothing — it reuses your host's own trust store (the `/etc` CA binds, plus `/var/lib/ca-certificates` on SLES/openSUSE, where `/etc/ssl` symlinks into `/var`), so whatever your host already trusts, the agents trust too. The launcher also forwards `http_proxy`/`https_proxy`/`no_proxy` (and the uppercase forms) into the sandbox when they're set.
+- **Behind a corporate proxy?** If a TLS-intercepting proxy sits between you and the internet, the **podman** sandbox bakes your company's CA certs into the image at build time: drop them (PEM, `.crt` extension) into `~/.local/share/certs/` (or set `AGENT_CERTS_DIR`) and they're trusted inside the container. The **bwrap** sandbox needs nothing — it reuses your host's own trust store (the `/etc` CA binds, plus `/var/lib/ca-certificates` on SLES/openSUSE, where `/etc/ssl` symlinks into `/var`), so whatever your host already trusts, the agents trust too. The launcher also passes `http_proxy`/`https_proxy`/`no_proxy` (and the uppercase forms) into the sandbox, and to the toolchain install, when they're set.
 - **Locked-down network?** The harness CLIs (node + npm) are **required**; `uv`, `gh`, and `glab` are **auxiliary** and installed best-effort. They need only `github.com` and `gitlab.com`: the latest version is read from the `releases/latest` redirect, not from `api.github.com`, so there is no API host to allowlist and no API rate limit. The warning names the host each tool contacts first. If they're blocked while the node/npm registries are allowed, the install **warns and continues** — the core toolchain still completes (so the harnesses run) and isn't re-downloaded every launch. Re-run with `-u` to retry the skipped tools once they're reachable (e.g. via a proxy or once a host is allowlisted).
 - **Coming from the old layout?** See the migration table above. `~/.config/agent-box`, `~/.local/share/agent-box`, `~/.local/state/agent-box` and `~/.cache/agent-box` are no longer used and can be deleted once you've moved what you want; `podman image rm agent-box` forces a fresh image build next run.
 - See [`CLAUDE.md`](CLAUDE.md) for the architecture-level reference.

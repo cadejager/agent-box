@@ -23,7 +23,7 @@ Examples that work: `uvx ruff check .`, `uvx cmake --version`, `uvx --from shell
 | `gh`, `glab` | GitHub / GitLab CLIs |
 | `git`, `python3`, `curl`, compilers, `jq`, … | Come from the host (bwrap) or a Debian image (podman), so they **vary** — `command -v X` first. Host `python3` can be old (3.6 on some hosts) and may lack pip/venv; use uv. If `rg` is missing, use `git grep` / `grep -rn` |
 
-Network is available. Proxy settings are forwarded only if the user's host had them set.
+Network is available. Proxy settings are passed only if the user's host had them set. Other env vars (API keys, endpoints, models) reach you only if the user listed them in their Agent Box config's `env`; you can't change that config from inside — ask the user.
 
 ## Python: prefer uv
 - Project: `uv sync` (uv project), or `uv venv && uv pip install -r requirements.txt`
@@ -42,7 +42,7 @@ Network is available. Proxy settings are forwarded only if the user's host had t
 - Global installs are **shared by every project and agent** that uses this home. Pin versions (`uvx ruff@0.6.9`, `prettier@3`), prefer `uvx`/`npx` or a project venv for anything version-sensitive, and never upgrade or uninstall `npm`, `node`, `uv` or the agent CLIs themselves. `npx -y` runs whatever it downloads, so stick to well-known packages.
 
 ## Git, GitHub, GitLab
-- `gh` / `glab` use config saved in the Agent Box home (not the user's host config; host `GH_TOKEN`/`GITLAB_TOKEN` are not forwarded). Git over SSH uses `~/.ssh` in the home. Check with `gh auth status` / `glab auth status`.
+- `gh` / `glab` use config saved in the Agent Box home (not the user's host config; host `GH_TOKEN`/`GITLAB_TOKEN` are not passed unless the user lists them in their config's `env`). Git over SSH uses `~/.ssh` in the home. Check with `gh auth status` / `glab auth status`.
 - If a token is invalid or expired you can't fix it. Ask the user to run `gh auth login` / `glab auth login` in an Agent Box shell (`agtbox.py bash`).
 - Prefer `gh` / `glab` (`gh pr create`, `gh api`, `glab mr create`, `glab api`) over scraping web pages.
 

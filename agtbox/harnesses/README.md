@@ -33,11 +33,10 @@ Subclass `agtbox.harnesses.base.Harness` and set what you need. Everything excep
 | `setup_args` | class attr `tuple[str]` | `()` | If set, `bin *setup_args` runs in the harness's normal sandbox (same binds/env) before every launch; a failure warns and the launch continues (opencode: `service set disabled true`). |
 | `skills_dir` | class attr `str` | `""` | Home-relative dir the bundled `agent-box` skill is mounted into, read-only, at `<home>/<skills_dir>/agent-box`, for this harness only (claude `.claude/skills`; codex, opencode, pi `.agents/skills`). `""` = no skill (`bash`). |
 | `bin` | property `str` | `f"{core.HOME}/.local/bin/{name}"` | Path to the executable **inside the sandbox**. The default points at where `npm -g` installs binaries (npm's default prefix is `~/.local`). Override only for a system binary (`bash` → `/usr/bin/bash`). |
-| `env_forward` | class attr `tuple[str]` | `()` | Env var **names** forwarded from the host **only when set** — API keys, base URLs, model overrides. An unset var is never passed (so it can't shadow mounted config). |
-| `env_literal` | class attr `tuple[str]` | `()` | `"KEY=VALUE"` strings **always** set for this harness (feature flags, etc.). |
+| `env` | class attr `tuple[str]` | `()` | Env entries this harness **needs to work in the sandbox**: `"NAME"` (passed from the host only when set) or `"NAME=VALUE"` (always set). The config files' `env` overrides them by name. API keys, endpoints, models and other per-user choices go in the config files instead; no harness sets any today. |
 | `run(sandbox, ctx)` | method | setup, then exec | Launch the harness after sandbox/toolchain preparation. On a network filesystem, OpenCode uses a per-project database and lock, held across setup and `sandbox.wait(ctx)` (which forwards termination signals and returns the exit status). |
 
-Use **tuples** (not lists) for `packages`/`obsolete_packages`/`default_args`/`setup_args`/`env_forward`/`env_literal` so the
+Use **tuples** (not lists) for `packages`/`obsolete_packages`/`default_args`/`setup_args`/`env` so the
 shared class-level default can never be mutated in place and leak between harnesses.
 
 ### Config lives in the home
@@ -55,7 +54,7 @@ needs declaring:
 ## Worked example
 
 A hypothetical `gemini` harness (npm package `@google/gemini-cli`, config in
-`~/.gemini`, forwards a `GEMINI_API_KEY`):
+`~/.gemini`; the user lists `GEMINI_API_KEY` in their config `env`):
 
 ```python
 # agtbox/harnesses/gemini.py
@@ -65,13 +64,12 @@ from agtbox.harnesses.base import Harness
 class Gemini(Harness):
     name = "gemini"
     packages = ("@google/gemini-cli",)
-    env_forward = ("GEMINI_API_KEY",)
     skills_dir = ".gemini/skills"
 ```
 
 Launch it with `./bin/agtbox.py gemini` — its npm package installs on first run,
 its config persists in the home (`~/.gemini`), the bundled skill is mounted in `~/.gemini/skills`, and `GEMINI_API_KEY` is
-forwarded when you have it exported.
+passed when you have it exported and listed in a config file's `env`.
 
-See `claude.py` (skills dir, several forwards), `opencode.py` (per-project databases and locks on network filesystems), `codex.py` (minimal), `pi.py` (no env forwards — it signs in with its own `/login`), and `bash.py` (degenerate: a system
+See `claude.py` (skills dir), `opencode.py` (per-project databases and locks on network filesystems), `codex.py` (minimal), `pi.py` (signs in with its own `/login`), and `bash.py` (degenerate: a system
 binary, no packages/skill/env) for real examples.
