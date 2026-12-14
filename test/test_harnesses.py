@@ -46,7 +46,7 @@ class AgentContract(unittest.TestCase):
                 self.assertFalse(hasattr(cls(), attr), (cls.__name__, attr))
 
     def test_codex_declares_login_ports(self):
-        self.assertEqual(Codex().ports, (1455, 1457))
+        self.assertEqual(Codex().ports, (1455,))
 
     def test_harnesses_default_to_no_ports(self):
         self.assertEqual(Bash().ports, ())

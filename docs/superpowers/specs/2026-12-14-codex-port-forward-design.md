@@ -92,3 +92,7 @@ the publish probe and warning semantics are unchanged. Tests were updated for
 the relay mapping but not executed in this environment (see plan ledger —
 running the suite blocked the user's podman engine); end-to-end verification
 on the Mac is pending (`agtbox codex -- login`, open the printed URL).
+
+## Review outcome (2026-12-14)
+
+A read-only review found the 1457 publish/relay was dead machinery — the callback URL is fixed to 127.0.0.1:1455 (a fresh container netns always takes 1455), so nothing could ever reach 1457 — and that the host-1455-busy case silently dead-ended the browser login. 1457 was dropped; `ports = (1455,)`; the busy-host-port warning now says plainly that browser login will not work. The relay keeps multi-pair support (unused by codex today).

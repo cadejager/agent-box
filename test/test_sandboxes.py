@@ -691,21 +691,20 @@ class PodmanPortForward(unittest.TestCase):
         from agtbox.harnesses.codex import Codex
         return unit_ctx(Codex(), extra_args=["--login"])
 
-    def test_codex_ports_published_to_in_container_relay(self):
+    def test_codex_port_published_to_in_container_relay(self):
         from agtbox.sandboxes import podman as podman_mod
         with mock.patch.object(podman_mod, "_can_bind", return_value=True), \
              mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False), \
              mock.patch("agtbox.sandboxes.podman.sys.stdout.isatty", return_value=False):
             argv = podman_mod.Podman().build_run_argv(self._codex_ctx())
         pairs = [(argv[i], argv[i + 1]) for i, w in enumerate(argv) if w == "-p"]
-        self.assertIn(("-p", "127.0.0.1:1455:11455"), pairs)
-        self.assertIn(("-p", "127.0.0.1:1457:11457"), pairs)
+        self.assertEqual(pairs, [("-p", "127.0.0.1:1455:11455")])
         self.assertLess(argv.index("-p"), argv.index("--"))
         # the relay is mounted read-only and pre-launched before exec'ing codex
         self.assertIn(f"{podman_mod.RELAY_SRC}:{podman_mod.RELAY_DST}:ro", argv)
         self.assertEqual(argv[-6], "/bin/bash")
         self.assertEqual(argv[-5], "-c")
-        self.assertIn("agent-box-port-relay.py 11455:1455 11457:1457", argv[-4])
+        self.assertIn("agent-box-port-relay.py 11455:1455", argv[-4])
         self.assertEqual(argv[-3:], ["agent-box", self._codex_ctx().harness.bin, "--login"])
 
     def test_portless_harness_publishes_nothing_and_is_not_wrapped(self):
@@ -718,25 +717,7 @@ class PodmanPortForward(unittest.TestCase):
         self.assertNotIn("-c", argv)
         self.assertNotIn("port-relay", " ".join(argv))
 
-    def test_one_busy_port_skips_only_that_port(self):
-        import io
-        from agtbox.sandboxes import podman as podman_mod
-        def can_bind(port):
-            return port != 1455
-        stderr = io.StringIO()
-        with mock.patch.object(podman_mod, "_can_bind", side_effect=can_bind), \
-             mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False), \
-             mock.patch("agtbox.sandboxes.podman.sys.stdout.isatty", return_value=False), \
-             mock.patch("agtbox.sandboxes.podman.sys.stderr", stderr):
-            argv = podman_mod.Podman().build_run_argv(self._codex_ctx())
-        self.assertNotIn("127.0.0.1:1455:", " ".join(argv))
-        self.assertIn("127.0.0.1:1457:11457", argv)
-        self.assertIn("11457:1457", argv[-4])
-        self.assertNotIn("11455:1455", argv[-4])
-        self.assertIn("warning", stderr.getvalue())
-        self.assertIn("1455", stderr.getvalue())
-
-    def test_both_busy_ports_launch_without_relay(self):
+    def test_busy_host_port_launches_without_relay(self):
         import io
         from agtbox.sandboxes import podman as podman_mod
         stderr = io.StringIO()
@@ -749,8 +730,29 @@ class PodmanPortForward(unittest.TestCase):
         self.assertNotIn("-p", argv)
         self.assertNotIn("port-relay", " ".join(argv))
         self.assertEqual(argv[-2:], [ctx.harness.bin, "--login"])
+        self.assertIn("warning", stderr.getvalue())
         self.assertIn("1455", stderr.getvalue())
-        self.assertIn("1457", stderr.getvalue())
+        self.assertIn("login will not work", stderr.getvalue())
+
+    def test_too_large_port_is_warned_and_skipped(self):
+        import io
+        from agtbox.harnesses.base import Harness
+        from agtbox.sandboxes import podman as podman_mod
+
+        class Big(Harness):
+            name = "big"
+            packages = ()
+            ports = (60000,)
+
+        stderr = io.StringIO()
+        ctx = unit_ctx(Big(), extra_args=[])
+        with mock.patch("agtbox.sandboxes.podman.sys.stdin.isatty", return_value=False), \
+             mock.patch("agtbox.sandboxes.podman.sys.stdout.isatty", return_value=False), \
+             mock.patch("agtbox.sandboxes.podman.sys.stderr", stderr):
+            argv = podman_mod.Podman().build_run_argv(ctx)
+        self.assertNotIn("-p", argv)
+        self.assertNotIn("port-relay", " ".join(argv))
+        self.assertIn("60000", stderr.getvalue())
 
     def test_cmd_override_publishes_and_wraps_nothing(self):
         from agtbox.sandboxes import podman as podman_mod

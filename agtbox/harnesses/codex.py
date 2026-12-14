@@ -5,4 +5,5 @@ class Codex(Harness):
     name = "codex"
     packages = ("@openai/codex",)
     skills_dir = ".agents/skills"
-    ports = (1455, 1457)   # login callback server (default, 1457 fallback)
+    ports = (1455,)   # login callback; the callback URL is fixed to 127.0.0.1:1455
+                      # (a fresh container netns always takes 1455, so publishing anything else is dead weight)

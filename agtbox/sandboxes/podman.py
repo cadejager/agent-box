@@ -110,8 +110,9 @@ class Podman(Sandbox):
             if _can_bind(port):
                 plan.append((port, port + RELAY_OFFSET))
             else:
-                print(f"Agent Box: warning: 127.0.0.1:{port} is in use; "
-                      "not publishing it (browser login may fail).", file=sys.stderr)
+                print(f"Agent Box: warning: 127.0.0.1:{port} is in use; not publishing it — "
+                      "browser login will not work (the codex callback URL is fixed to 127.0.0.1:1455).",
+                      file=sys.stderr)
         return plan
 
     def build_run_argv(self, ctx, cmd=None, tty=None):
