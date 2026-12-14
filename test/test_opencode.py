@@ -183,6 +183,14 @@ class Layouts(unittest.TestCase):
                 self.assertEqual([c[0] for c in sandbox.method_calls], ["run_setup", "wait"])
                 self.assertFalse(lock.exists())
 
+    def test_per_project_replaces_a_configured_opencode_db(self):
+        # A config `env` OPENCODE_DB must not end up beside the project's own.
+        pid, _, _ = self.files()
+        ctx, sandbox = self.context(), self.sandbox()
+        ctx.env.append(("OPENCODE_DB", "mine.db"))
+        self.run_harness(sandbox, ctx, "nfs")
+        self.assertEqual([v for k, v in ctx.env if k == "OPENCODE_DB"], [f"projects/{pid}.db"])
+
     def test_network_fstypes(self):
         self.assertEqual(NETWORK_FSTYPES, frozenset(
             {"nfs", "lustre", "gpfs", "cifs", "smb2", "smb3", "ceph", "fuse",

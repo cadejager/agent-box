@@ -98,6 +98,8 @@ class Opencode(Harness):
         try:
             with launch_lock(lock, ctx.app_dir):
                 replace_file(projects, f"{pid}.path", os.path.realpath(ctx.app_dir) + "\n")
+                # Replaces a configured OPENCODE_DB: the lock guards this database.
+                ctx.env[:] = [(k, v) for k, v in ctx.env if k != "OPENCODE_DB"]
                 ctx.env.append(("OPENCODE_DB", f"projects/{pid}.db"))
                 print_status(f"Agent Box: OpenCode database: {projects / f'{pid}.db'}\n"
                              f"Agent Box: OpenCode launch lock: {lock}")

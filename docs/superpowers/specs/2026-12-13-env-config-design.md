@@ -38,8 +38,10 @@ them. The config layers already separate host from project, so env goes there.
   generic list sits below the harness.
 - Built-in `config.json` gets `"env": []`. Claude's and codex's lists are
   emptied; nothing harness-specific is built in.
-- Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `OPENCODE_DB`,
-  `TZ` — naming one in config is an error (they're set by Agent Box itself).
+- Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `TZ` — naming
+  one in config is an error (they're set by Agent Box itself). `OPENCODE_DB` is
+  not protected (the core never names a harness's vars): OpenCode's per-project
+  path replaces a configured one.
 - No env list in code: the built-in `config.json` `env` passes terminal/locale
   (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`); proxies are
   the user's to add. (Revised after review: the generic list and proxies first
