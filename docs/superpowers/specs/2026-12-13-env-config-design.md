@@ -38,8 +38,10 @@ them. The config layers already separate host from project, so env goes there.
   generic list sits below the harness.
 - Built-in `config.json` gets `"env": []`. Claude's and codex's lists are
   emptied; nothing harness-specific is built in.
-- Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES` (`AGENT_ENV`) —
-  naming one in config is an error. Plugin-owned vars aren't protected by the
+- Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES` (`AGENT_ENV`),
+  `npm_config_prefix`/`NPM_CONFIG_PREFIX` (would move the harness off
+  `Harness.bin`), and the `AGT_` prefix (the install's inputs) — naming one in
+  config is an error. Plugin-owned vars aren't protected by the
   core: a configured `TZ` wins under podman (it derives the host zone only when
   none is set); OpenCode's per-project path replaces a configured `OPENCODE_DB`.
 - No env list in code: the built-in `config.json` `env` passes terminal/locale

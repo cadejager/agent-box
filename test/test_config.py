@@ -38,6 +38,9 @@ class Parse(unittest.TestCase):
         self.assertEqual(parse('{"env":["OPENCODE_DB=x.db", "TZ=UTC"]}', "f", "/h").env,
                          ["OPENCODE_DB=x.db", "TZ=UTC"])
 
+    def test_agt_only_reserved_as_a_prefix(self):
+        self.assertEqual(parse('{"env":["MY_AGT_X", "AGTX"]}', "f", "/h").env, ["MY_AGT_X", "AGTX"])
+
     def test_no_env_key_is_empty(self):
         self.assertEqual(parse('{}', "f", "/h").env, [])
 
@@ -58,7 +61,9 @@ class Parse(unittest.TestCase):
                      '{"env":{}}', '{"env":"A"}', '{"env":[1]}', '{"env":["=x"]}',
                      '{"env":["1A"]}', '{"env":["A-B"]}', '{"env":["HOME"]}',
                      '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}',
-                     '{"env":["A=x\\u0000y"]}']:
+                     '{"env":["A=x\\u0000y"]}', '{"env":["npm_config_prefix=/x"]}',
+                     '{"env":["NPM_CONFIG_PREFIX"]}', '{"env":["AGT_PREFIX=/x"]}',
+                     '{"env":["AGT_ANYTHING"]}']:
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as cm:
                     parse(text, "f.json", "/h")

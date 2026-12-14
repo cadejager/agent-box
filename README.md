@@ -272,7 +272,7 @@ The sandbox starts with an empty environment. Agent Box sets `HOME`, `PATH` and 
 - `"NAME"` passes your shell's value, only when it's set (and not empty).
 - `"NAME=VALUE"` always sets it (`"NAME="` sets it empty).
 
-The built-in file passes only your terminal and locale (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`). Proxies, API keys, endpoints, model names and feature flags are yours to add. For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, a null byte, or a name Agent Box sets itself (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell, and so does the toolchain install (so a configured proxy reaches its downloads).
+The built-in file passes only your terminal and locale (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`). Proxies, API keys, endpoints, model names and feature flags are yours to add. For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, a null byte, or a name Agent Box reserves (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `npm_config_prefix`/`NPM_CONFIG_PREFIX` — the harness must install into `~/.local` — and anything starting with `AGT_`, the install's own settings) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell, and so does the toolchain install (so a configured proxy reaches its downloads).
 
 A work host file might be:
 

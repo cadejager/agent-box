@@ -84,9 +84,13 @@ AGENT_ENV = [
     f"PATH={HOME}/.local/bin:/usr/bin:/bin",
     "PIP_BREAK_SYSTEM_PACKAGES=1",
 ]
-# AGENT_ENV's names: a config `env` entry may not name them. Plugin-owned vars
-# (podman's TZ, OpenCode's OPENCODE_DB) are the plugins' to reconcile.
-ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES"})
+# A config `env` entry may not name these: AGENT_ENV's names, and npm's global
+# prefix (both spellings: npm reads its env case-insensitively), which would move
+# the harness away from Harness.bin and reinstall it on every launch. Plugin-owned
+# vars (podman's TZ, OpenCode's OPENCODE_DB) are the plugins' to reconcile.
+ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES",
+                           "npm_config_prefix", "NPM_CONFIG_PREFIX"})
+ENV_RESERVED_PREFIX = "AGT_"  # the install's own inputs (install.agt_env)
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 

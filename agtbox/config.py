@@ -64,8 +64,8 @@ def _env(value, path):
         name = entry.partition("=")[0]
         if not core.ENV_NAME.fullmatch(name):
             _fail(path, f"env: {entry!r}: {name!r} is not a valid variable name")
-        if name in core.ENV_PROTECTED:
-            _fail(path, f"env: {name} is set by Agent Box and can't be changed")
+        if name in core.ENV_PROTECTED or name.startswith(core.ENV_RESERVED_PREFIX):
+            _fail(path, f"env: {name} is reserved for Agent Box and can't be changed")
         if name in seen:
             _fail(path, f"env: {name} is listed twice")
         seen.add(name)
