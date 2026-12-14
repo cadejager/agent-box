@@ -59,6 +59,8 @@ def _env(value, path):
     for entry in value:
         if not isinstance(entry, str):
             _fail(path, f"env: expected a string, got {json.dumps(entry)}")
+        if "\0" in entry:  # exec would fail with a traceback, not this message
+            _fail(path, f"env: {entry!r} contains a null byte")
         name = entry.partition("=")[0]
         if not core.ENV_NAME.fullmatch(name):
             _fail(path, f"env: {entry!r}: {name!r} is not a valid variable name")

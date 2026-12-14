@@ -50,7 +50,8 @@ class Parse(unittest.TestCase):
                      '{"mounts":{"hide":[true]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
                      '{"env":{}}', '{"env":"A"}', '{"env":[1]}', '{"env":["=x"]}',
                      '{"env":["1A"]}', '{"env":["A-B"]}', '{"env":["HOME"]}',
-                     '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}']:
+                     '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}',
+                     '{"env":["A=x\\u0000y"]}']:
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as cm:
                     parse(text, "f.json", "/h")
