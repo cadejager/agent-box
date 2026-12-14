@@ -50,7 +50,7 @@ Flags come **before** the harness name. To pass arguments to the harness, put th
 | `-H PATH`, `--home PATH` | The Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: from the config files, normally `~/.agent-box/home`; created if missing) |
 | `--print-mounts` | Print the planned mounts as a tree and exit (creates nothing) |
 | `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
-| `-b` | Rebuild the sandbox image (no-op for sandboxes without one) |
+| `-b` | Update the sandbox image: fetches the current base image and rebuilds only what changed (podman; no-op under bwrap) |
 | `-u` | Refresh the toolchain + the harness's packages, then run |
 | `-h` | Show help |
 

@@ -28,7 +28,7 @@ def build_parser(sandbox_names, harness_names):
     p.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
                    help="sandbox (default: auto -- highest priority available)")
     p.add_argument("-b", dest="rebuild", action="store_true",
-                   help="rebuild the sandbox image (no-op for sandboxes without one)")
+                   help="update the sandbox image (no-op for sandboxes without one)")
     p.add_argument("-u", "--update", dest="update", action="store_true",
                    help="refresh the toolchain + the harness's packages, then run")
     p.add_argument("--print-mounts", dest="print_mounts", action="store_true",

@@ -47,16 +47,20 @@ class Podman(Sandbox):
             ctx.env.append(("TZ", zone))
 
     def rebuild(self):
-        """Remove the image, so the next build_image() rebuilds it."""
-        subprocess.run(["podman", "image", "rm", "--force", core.IMAGE],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        """Update the image: fetch the base image's current version (only new
+        layers download); unchanged build steps come from the build cache."""
+        print(f"Agent Box: updating the {core.IMAGE} image...", file=sys.stderr)
+        self._build("--pull=always")
 
     def build_image(self):
         if subprocess.run(["podman", "image", "exists", core.IMAGE], check=False).returncode == 0:
             return
         print(f"Agent Box: building the {core.IMAGE} image (one-time)...", file=sys.stderr)
+        self._build()
+
+    def _build(self, *args):
         self.refresh_certs()
-        subprocess.run(["podman", "build", "-t", core.IMAGE, "-f",
+        subprocess.run(["podman", "build", *args, "-t", core.IMAGE, "-f",
                         f"{PROJ_DIR}/container/Containerfile", f"{PROJ_DIR}/container"], check=True)
 
     def refresh_certs(self):

@@ -553,11 +553,19 @@ class BuildImage(unittest.TestCase):
         cmds = self._calls(Podman().build_image, image_present=True)
         self.assertFalse(any(c.startswith("podman build") for c in cmds))
 
-    def test_rebuild_removes_image_first(self):
-        # rebuild logic now lives in Podman.rebuild(), not build_image().
+    def test_rebuild_pulls_the_base_and_keeps_the_image(self):
         from agtbox.sandboxes.podman import Podman
         cmds = self._calls(Podman().rebuild, image_present=True)
-        self.assertTrue(any("image rm" in c for c in cmds))
+        build = (f"podman build --pull=always -t agent-box -f {self.tmp}/container/Containerfile "
+                 f"{self.tmp}/container")
+        self.assertEqual([c for c in cmds if c.startswith("podman build")], [build])
+        self.assertFalse(any("image rm" in c for c in cmds))
+
+    def test_rebuild_then_prepare_builds_once(self):
+        from agtbox.sandboxes.podman import Podman
+        p = Podman()
+        cmds = self._calls(lambda: (p.rebuild(), p.build_image()), image_present=True)
+        self.assertEqual(sum(c.startswith("podman build") for c in cmds), 1)
 
 
 class IdentityFiles(unittest.TestCase):

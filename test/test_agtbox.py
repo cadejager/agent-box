@@ -29,7 +29,7 @@ ARCH = core.ARCH
 AGTBOX = REPO / "bin" / "agtbox.py"  # the shim entry point (see ShimEntryPoint)
 
 # A stub for both engines that tags what it was invoked for so a test can tell the
-# phases apart: an install (carries AGT_NPM_PKGS) -> INST:, an image build/rm ->
+# phases apart: an install (carries AGT_NPM_PKGS) -> INST:, an image build ->
 # BUILD:, anything else (the real bwrap or `podman run`) -> ARG:. `podman image
 # exists` reports present (skip build); `run ... uname -m` answers the arch probe.
 STUB = r"""#!/usr/bin/env bash
@@ -134,7 +134,7 @@ class LauncherTest(unittest.TestCase):
 
     def launch_capture(self, *args, **kw):
         """Like launch() but split the stub output by phase: .argv (harness run),
-        .inst (toolchain install), .build (image build/rm)."""
+        .inst (toolchain install), .build (image build)."""
         p = self._run(list(args), **kw)
 
         def pick(pfx):
