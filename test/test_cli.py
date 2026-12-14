@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
 from agtbox import cli
 from agtbox.home import Home
 
@@ -32,7 +33,6 @@ class Parser(unittest.TestCase):
         self.assertTrue(ns.print_mounts)
 
     def test_home_flag(self):
-        from agtbox import core
         p = cli.build_parser(["bwrap"], ["claude"])
         self.assertIsNone(p.parse_args(["claude"]).home)  # from the config layers
         self.assertEqual(p.parse_args(["-H", "/x", "claude"]).home, "/x")

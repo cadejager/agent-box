@@ -14,7 +14,8 @@ jobs:
         with:
           python-version: '3.11'
       # pipx is preinstalled on the ubuntu-latest runner; ruff runs ephemerally.
+      # Pinned: ruff's default rules change between releases. Config: ruff.toml.
       - name: ruff
-        run: pipx run ruff check bin/agtbox.py test/test_agtbox.py
+        run: pipx run ruff==0.17.7 check .
       - name: tests
         run: python3 -m unittest discover -s test -v

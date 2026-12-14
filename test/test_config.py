@@ -8,7 +8,15 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import config
-from agtbox.config import BUILTIN_PATH, SKELETON, ConfigFile, load, parse, project_path, resolve_home
+from agtbox.config import (
+    BUILTIN_PATH,
+    SKELETON,
+    ConfigFile,
+    load,
+    parse,
+    project_path,
+    resolve_home,
+)
 
 
 class Parse(unittest.TestCase):
@@ -99,9 +107,9 @@ class Load(unittest.TestCase):
         self.assertEqual((c.rw, c.ro), ([], []))
 
     def test_missing_builtin_is_an_error(self):
-        with mock.patch.object(config, "BUILTIN_PATH", str(self.tmp / "nope.json")):
-            with self.assertRaises(SystemExit):
-                config.load_layers("/src/p", "/h", str(self.tmp / "ab"), create=False)
+        with mock.patch.object(config, "BUILTIN_PATH", str(self.tmp / "nope.json")), \
+             self.assertRaises(SystemExit):
+            config.load_layers("/src/p", "/h", str(self.tmp / "ab"), create=False)
 
     def test_load_layers_creates_host_and_project_skeletons(self):
         ab = self.tmp / "ab"

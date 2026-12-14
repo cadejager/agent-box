@@ -1,6 +1,13 @@
-import importlib.util, io, os, shutil, stat, tempfile, unittest
-from unittest import mock
+import importlib.util
+import io
+import os
+import shutil
+import stat
+import tempfile
+import unittest
 from pathlib import Path
+from unittest import mock
+
 import agtbox.core as _canon_core
 
 
@@ -177,6 +184,6 @@ class SkillMount(_HomeCase):
         text = Path(_canon_core.SKILL_SRC, "SKILL.md").read_text()
         front = text.split("---")[1]
         self.assertIn(f"name: {_canon_core.SKILL_NAME}\n", front)
-        desc = [l for l in front.splitlines() if l.startswith("description:")][0]
+        desc = next(l for l in front.splitlines() if l.startswith("description:"))
         # an unquoted ": " inside a plain YAML scalar is a parse error
         self.assertNotIn(": ", desc[len("description:"):].replace('"', ""))

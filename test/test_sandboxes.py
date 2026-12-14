@@ -13,8 +13,8 @@ from unittest.mock import mock_open
 
 import agtbox.core
 from agtbox.context import RunContext
-from agtbox.mounts import PROJECT_DIR, SANDBOX, SKILL, USER, Mount, sort_mounts
 from agtbox.home import Home
+from agtbox.mounts import PROJECT_DIR, SANDBOX, SKILL, USER, Mount, sort_mounts
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -220,24 +220,27 @@ class Wait(unittest.TestCase):
     def test_signal_before_the_child_exists_ends_the_launch(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signum=signum):
-                handlers = {}
+                self.check_signal_before_the_child_exists(signum)
 
-                def set_handler(sig, handler):
-                    old = handlers.get(sig, signal.SIG_DFL)
-                    handlers[sig] = handler
-                    return old
+    def check_signal_before_the_child_exists(self, signum):
+        handlers = {}
 
-                def popen(argv):
-                    handlers[signum](signum, None)  # lands before Popen returns
-                    self.fail("the sandbox started after a SIGTERM/SIGHUP")
+        def set_handler(sig, handler):
+            old = handlers.get(sig, signal.SIG_DFL)
+            handlers[sig] = handler
+            return old
 
-                with mock.patch("agtbox.sandboxes.base.subprocess.Popen", side_effect=popen), \
-                     mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
-                     mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]), \
-                     self.assertRaises(SystemExit) as cm:
-                    FakeSandbox().wait(None)
-                self.assertEqual(cm.exception.code, 128 + signum)
-                self.assertEqual(handlers[signum], signal.SIG_DFL)  # restored
+        def popen(argv):
+            handlers[signum](signum, None)  # lands before Popen returns
+            self.fail("the sandbox started after a SIGTERM/SIGHUP")
+
+        with mock.patch("agtbox.sandboxes.base.subprocess.Popen", side_effect=popen), \
+             mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]), \
+             self.assertRaises(SystemExit) as cm:
+            FakeSandbox().wait(None)
+        self.assertEqual(cm.exception.code, 128 + signum)
+        self.assertEqual(handlers[signum], signal.SIG_DFL)  # restored
 
     def test_spawn_failure_restores_signal_handlers(self):
         signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -329,7 +332,7 @@ class BwrapArgv(unittest.TestCase):
         from agtbox.sandboxes.bwrap import Bwrap
         ctx = self._ctx()
         argv = Bwrap().build_run_argv(ctx)
-        t = lambda *w: self._triple(argv, *w)  # noqa: E731
+        t = lambda *w: self._triple(argv, *w)
         i_etc = t("--ro-bind", "/etc", "/etc")
         i_passwd = t("--ro-bind", f"{agtbox.core.AGENT_BOX}/passwd", "/etc/passwd")
         i_tmp = t("--bind", ctx.home.tmp_dir, "/tmp")
@@ -606,7 +609,7 @@ class IdentityFiles(unittest.TestCase):
         olds = {}
         for name in ("passwd", "group"):
             (box / name).write_text("old:x:1:\n")
-            olds[name] = open(box / name)
+            olds[name] = open(box / name)  # noqa: SIM115 -- held open across the call
             self.addCleanup(olds[name].close)
         with mock.patch.object(agtbox.core, "HOME", str(home)), \
              mock.patch.object(agtbox.core, "AGENT_BOX", str(box)):

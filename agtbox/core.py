@@ -2,8 +2,8 @@
 import hashlib
 import os
 import re
-import sys
 import stat
+import sys
 
 HOME = os.environ.get("HOME")
 if not HOME:

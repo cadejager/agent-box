@@ -256,9 +256,9 @@ class PrivateTree(unittest.TestCase):
 
     def test_rejects_other_owner(self):
         (self.base / "u").mkdir(mode=0o700)
-        with mock.patch("agtbox.home.os.getuid", return_value=os.getuid() + 1):
-            with self.assertRaises(SystemExit) as cm:
-                ensure_private_tree(str(self.base), ["u"])
+        with mock.patch("agtbox.home.os.getuid", return_value=os.getuid() + 1), \
+             self.assertRaises(SystemExit) as cm:
+            ensure_private_tree(str(self.base), ["u"])
         self.assertIn(str(self.base / "u"), str(cm.exception))
 
 

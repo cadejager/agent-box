@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
 from agtbox import core
 from agtbox.sandboxes.base import Sandbox
 
@@ -48,10 +49,10 @@ class Podman(Sandbox):
         # would then see the image still present and skip the rebuild the user asked
         # for. An absent image is the only expected failure and is harmless.
         subprocess.run(["podman", "image", "rm", "--force", core.IMAGE],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
     def build_image(self):
-        if subprocess.run(["podman", "image", "exists", core.IMAGE]).returncode == 0:
+        if subprocess.run(["podman", "image", "exists", core.IMAGE], check=False).returncode == 0:
             return
         print(f"Agent Box: building the {core.IMAGE} image (one-time)...", file=sys.stderr)
         self.refresh_certs()

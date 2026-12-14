@@ -67,7 +67,7 @@ def parse(text, path, home_dir):
     c.home = _expand(home, path, "home", home_dir) if home else None
     c.block = _paths(data.get("block", []), path, "block", home_dir)
     for b in c.block:
-        if "*" in (b[:-2] if b.endswith("/*") else b):
+        if "*" in b.removesuffix("/*"):
             _fail(path, f"block: {b!r}: `*` is only allowed as a trailing /*")
     mounts = data.get("mounts", {})
     if not isinstance(mounts, dict):

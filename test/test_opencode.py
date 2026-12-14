@@ -13,8 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import core
-from agtbox.harnesses.opencode import NETWORK_FSTYPES, Opencode, lock_held_exit, project_id
 from agtbox.context import RunContext
+from agtbox.harnesses.opencode import (
+    NETWORK_FSTYPES,
+    Opencode,
+    lock_held_exit,
+    project_id,
+)
 from agtbox.home import Home
 from agtbox.locking import LockHeld, filesystem_type, launch_lock
 
@@ -229,13 +234,14 @@ class Layouts(unittest.TestCase):
             self.assertEqual((self.data / name).read_text(), "existing contents")
 
     def test_sigterm_or_hangup_during_setup_releases_lock(self):
-        _, db, lock = self.files()
+        _, _, lock = self.files()
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signum=signum):
                 before = signal.getsignal(signum)
                 sandbox = mock.Mock()
                 # What the kernel would do: run the launcher's current handler.
-                sandbox.run_setup.side_effect = lambda ctx: signal.getsignal(signum)(signum, None)
+                sandbox.run_setup.side_effect = (
+                    lambda ctx, signum=signum: signal.getsignal(signum)(signum, None))
                 code, _ = self.launch(sandbox)
                 self.assertEqual(code, 128 + signum)
                 sandbox.wait.assert_not_called()

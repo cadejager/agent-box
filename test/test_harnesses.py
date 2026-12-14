@@ -5,8 +5,8 @@ from agtbox.harnesses.base import Harness
 from agtbox.harnesses.bash import Bash
 from agtbox.harnesses.claude import Claude
 from agtbox.harnesses.codex import Codex
-from agtbox.harnesses.pi import Pi
 from agtbox.harnesses.opencode import Opencode
+from agtbox.harnesses.pi import Pi
 
 ALL = (Bash, Claude, Codex, Opencode, Pi)
 

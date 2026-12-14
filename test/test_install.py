@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
 from agtbox import install
 
 
@@ -15,7 +16,7 @@ class InstallScript(unittest.TestCase):
         # `bash -n` parses without executing (no network/downloads).
         bash = shutil.which("bash") or "/bin/bash"
         r = subprocess.run([bash, "-n", "-c", install.install_script("x86_64")],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_aux_tools_best_effort_and_stamp_last(self):
@@ -85,6 +86,7 @@ class InstallEnvContents(unittest.TestCase):
     def test_routing_and_proxy_forward_but_no_harness_vars(self):
         import os
         from unittest import mock
+
         from agtbox.harnesses.claude import Claude
         with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://p"}):   # no leak into later tests
             pairs = dict(install.install_env(Claude(), True))
@@ -97,6 +99,7 @@ class InstallEnvContents(unittest.TestCase):
     def test_unset_proxy_is_omitted(self):
         import os
         from unittest import mock
+
         from agtbox.harnesses.claude import Claude
         env = {k: v for k, v in os.environ.items() if k not in ("HTTPS_PROXY", "HTTP_PROXY")}
         with mock.patch.dict(os.environ, env, clear=True):
