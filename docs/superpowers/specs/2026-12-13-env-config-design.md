@@ -22,20 +22,22 @@ them. The config layers already separate host from project, so env goes there.
 
 ## Design
 
-- Config shape (all three files): `"env": {"pass": ["NAME", …], "set": {"NAME": "value", …}}`.
-  `pass` = forward the host's value when set (non-empty); `set` = always this
-  value. Exact names only (no wildcards); names must be valid env names
-  (`[A-Za-z_][A-Za-z0-9_]*`), `set` values strings. Bad shape → exit 1 naming the
-  file, like the rest of the config.
-- Terms `pass`/`set` (tox `pass_env`/`set_env`, systemd `PassEnvironment`); the
-  harness attributes are renamed to match: `env_pass` / `env_set` (and the
-  generic constants `ENV_PASS_GENERIC`).
-- Layering: built-in < host < project; for one name the highest layer's entry
-  wins (a project `set` beats a host `pass` and vice versa). The same name in
-  `pass` and `set` of one file → error. Harness `env_pass`/`env_set` sit below
-  the built-in layer.
-- Built-in `config.json` gets an empty `env` section. Claude's and codex's lists
-  are emptied; nothing harness-specific is built in.
+- Config shape (all three files): `"env": ["NAME", "NAME=VALUE", …]` — the
+  Docker Compose `environment:` list / `podman run -e` convention. A bare
+  `NAME` passes the host's value when set (non-empty); `NAME=VALUE` always sets
+  it (`NAME=` sets it empty). The name is everything before the first `=`; it
+  must match `[A-Za-z_][A-Za-z0-9_]*`. A name listed twice in one file is an
+  error. Bad shape → exit 1 naming the file, like the rest of the config.
+  (A JSON object with `null` for pass was rejected: `json.loads` silently keeps
+  the last of duplicate keys. Separate `pass`/`set` lists were rejected: more
+  shape to validate, two attrs per harness, no gain.)
+- The harness attributes `env_forward`/`env_literal` become one `env` tuple of
+  the same strings; the generic constant becomes `ENV_PASS_GENERIC`.
+- Layering: harness `env` < built-in < host < project; for one name the highest
+  layer's entry wins (a project `NAME=1` beats a host `NAME` and vice versa). The
+  generic list sits below the harness.
+- Built-in `config.json` gets `"env": []`. Claude's and codex's lists are
+  emptied; nothing harness-specific is built in.
 - Protected names: `HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `OPENCODE_DB`,
   `TZ` — naming one in config is an error (they're set by Agent Box itself).
 - The generic terminal/locale/proxy pass list stays in code and still feeds the
