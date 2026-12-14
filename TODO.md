@@ -1,6 +1,6 @@
 # TODO — roadmap
 
-Two pieces of work left (the harnesses rename, the Agent Box home dir, mount
+Four pieces of work left (the harnesses rename, the Agent Box home dir, mount
 ordering + hide + block + JSON config layers, and env in the config layers are
 done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
@@ -109,3 +109,65 @@ hostnames (`*.github.com`). **Optional**, at least at first: with no
   `~/.agent-box/config/<dir>_<hash>.json`), beside `mounts`; the agent can't
   read those today (`~/.agent-box/` is never mounted), so exposing them
   read-only is part of this item.
+
+## 3. GPU devices for in-sandbox inference (llama.cpp)
+
+**Goal:** let an agent run its own llama.cpp (or similar) on the GPU, opt-in,
+for faster model testing.
+
+**Found / notes for the design:**
+- `-w /dev/dri` does **not** work today (tested 2026-12-13, bwrap): the dir
+  mounts, but bwrap's `--bind` is `nodev`, so opening `/dev/dri/renderD128`
+  fails with EACCES. `--dev-bind /dev/dri /dev/dri` works (the user's real
+  `render`/`video` groups still apply inside, though they show as `nogroup`).
+- Likely shape: a new opt-in mount kind for device paths (config
+  `mounts.dev` + a flag), refused outside `/dev`, rendered as bwrap
+  `--dev-bind` and podman `--device`. Rootless podman may also need
+  `--group-add keep-groups` for the render/video group.
+- What each GPU needs:
+  - Vulkan / Mesa (llama.cpp's Vulkan backend; Intel, AMD, the Pi's v3d):
+    `/dev/dri/renderD*`. bwrap gets the ICDs from the host `/usr`; the podman
+    image would need `mesa-vulkan-drivers`. Device enumeration may need
+    `-r /sys`.
+  - NVIDIA CUDA: `/dev/nvidia0…`, `/dev/nvidiactl`, `/dev/nvidia-uvm`
+    (+ `-tools`); driver libs from the host `/usr` under bwrap; podman needs
+    CDI (nvidia-container-toolkit, `--device nvidia.com/gpu=all`).
+  - AMD ROCm: `/dev/kfd` + `/dev/dri`, and `/sys/class/kfd`.
+- macOS: podman's VM can't use Metal (only a virtualized Vulkan path with
+  libkrun/krunkit, unverified). Simpler there: run llama.cpp on the Mac and
+  point the agent at it (already supported through config `env`).
+- Security: not a filesystem escape, but GPU drivers are a large kernel attack
+  surface, so keep it opt-in. Model files are big: give them a `-w`/`-r` dir.
+
+## 4. Optional: block nested user namespaces (bwrap `--disable-userns`)
+
+**Goal:** an opt-in setting (flag or config) that stops the agent creating
+user namespaces inside the bwrap sandbox. Not on by default.
+
+**Found / notes for the design:**
+- Inside bwrap today `unshare -Ur` works, so an agent can get e.g.
+  `CAP_NET_ADMIN` in a nested namespace: the usual route to kernel bugs
+  (netfilter and similar). Podman allows it too (tested 2026-12-13).
+- `--unshare-user --disable-userns` (bubblewrap >= 0.8.0; 0.12.0 here) blocks
+  it; tested: the uid stays the user's, and a nested `bwrap` then fails with
+  "Creating new namespace failed … ENOSPC". Check the cluster's bwrap version.
+- Why not by default: it breaks everything that sandboxes itself with user
+  namespaces: Claude Code's own sandbox mode (bwrap), rootless podman/buildah
+  inside, headless Chrome/Chromium/Electron (Puppeteer, Playwright) unless
+  `--no-sandbox`, Flatpak, Apptainer.
+- Related gaps found in the same review (no work planned yet):
+  - bwrap shares the host network namespace, so host abstract Unix sockets
+    are reachable (12 seen on a desktop: systemd, D-Bus, the compositor's
+    bus); there is no file to hide, only `--unshare-net` closes it (item 2).
+    Path sockets are fine: `/run` isn't mounted, `/tmp` is private, and the
+    built-in hides cover the home's socket dirs (`find / -type s` inside
+    found none).
+  - TTY injection (`TIOCSTI`): bwrap runs on the user's real terminal
+    (host fix: `dev.tty.legacy_tiocsti=0`); podman `-t` gives the container
+    its own pty. A launcher-owned pty relay would close it for bwrap.
+  - Both sandboxes: the rw project dir lets an agent plant code the user later
+    runs on the host (`.git/hooks`, `core.hooksPath`/`core.fsmonitor` in
+    `.git/config`, `.envrc`, Makefiles, editor tasks). Needs a design;
+    `.git/config` must stay writable (`git push -u`).
+  - podman runs with `--security-opt label=disable` (no SELinux confinement
+    on SELinux hosts).
