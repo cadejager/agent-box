@@ -1,5 +1,6 @@
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,19 @@ from agtbox import core
 from agtbox.sandboxes.base import Sandbox
 
 PROJ_DIR = str(Path(__file__).resolve().parents[2])   # .../agtbox/sandboxes/podman.py -> repo root
+RELAY_SRC = f"{PROJ_DIR}/container/port-relay.py"      # bind-mounted into the container for port-declaring harnesses
+RELAY_DST = "/usr/local/lib/agent-box-port-relay.py"   # parent /usr/local/lib exists in the image
+RELAY_OFFSET = 10000     # relay listen port = declared port + offset (11455/11457), container-only
+
+
+def _can_bind(port):
+    """True if a host port is free to bind on 127.0.0.1 (a hint; podman's bind is authoritative)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
 
 
 class Podman(Sandbox):
@@ -82,14 +96,42 @@ class Podman(Sandbox):
                 except OSError:
                     pass
 
+    def publish_plan(self, ctx):
+        """[(host_port, relay_port)] for the harness's declared ports that probe free on the host.
+
+        codex binds its login callback to the container's loopback, which published ports cannot
+        reach (they target the container's interface), so the host port maps onto an in-container
+        relay that bridges to loopback (RELAY_OFFSET)."""
+        plan = []
+        for port in getattr(ctx.harness, "ports", ()):
+            if not (1 <= port <= 65535 - RELAY_OFFSET):
+                print(f"Agent Box: warning: port {port} is too large to relay; not publishing.", file=sys.stderr)
+                continue
+            if _can_bind(port):
+                plan.append((port, port + RELAY_OFFSET))
+            else:
+                print(f"Agent Box: warning: 127.0.0.1:{port} is in use; "
+                      "not publishing it (browser login may fail).", file=sys.stderr)
+        return plan
+
     def build_run_argv(self, ctx, cmd=None, tty=None):
         """tty=None: allocate a TTY (-t) only when attached to one; False: never."""
         if tty is None:
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
+        plan = self.publish_plan(ctx) if cmd is None else []
+        for host, relay in plan:
+            pd += ["-p", f"127.0.0.1:{host}:{relay}"]
+        if plan:
+            pd += ["-v", f"{RELAY_SRC}:{RELAY_DST}:ro"]
         pd += self.fmt_env(ctx.env)
         pd += self.mount_args(ctx.mounts) + ["-w", ctx.app_dir]
-        return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
+        command = list(cmd or self.command(ctx))
+        if plan:
+            pairs = " ".join(f"{relay}:{host}" for host, relay in plan)
+            script = f'python3 {RELAY_DST} {pairs} & exec "$@"'
+            command = ["/bin/bash", "-c", script, "agent-box", *command]
+        return ["podman", *pd, "--", core.IMAGE, *command]
 
     def install_machine(self):
         """The image's arch, which runs the toolchain (not the host's)."""
