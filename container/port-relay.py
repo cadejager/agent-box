@@ -18,7 +18,7 @@ CONNECT_TIMEOUT = 5
 RESPONSE_TIMEOUT = 30
 
 
-def pump(src, dst, done=None):
+def pump(src, dst):
     try:
         while True:
             data = src.recv(BUF)
@@ -32,8 +32,6 @@ def pump(src, dst, done=None):
             dst.shutdown(socket.SHUT_WR)
         except OSError:
             pass
-        if done is not None:
-            done.set()
 
 
 def handle(conn, target):
@@ -43,9 +41,17 @@ def handle(conn, target):
         conn.close()
         return
     done = threading.Event()
-    threading.Thread(target=pump, args=(up, conn, done), daemon=True).start()
-    pump(conn, up)           # client to upstream; returns at client EOF
-    done.wait(RESPONSE_TIMEOUT)  # let the upstream's response drain to the client
+
+    def pump_up():
+        pump(up, conn)
+        done.set()
+
+    # Both directions on threads; when the upstream finishes (codex sends Connection: close),
+    # closing both sockets forces the client->upstream pump's recv to fail and the handler
+    # returns, instead of parking on a keep-alive connection forever.
+    threading.Thread(target=pump_up, daemon=True).start()
+    threading.Thread(target=pump, args=(conn, up), daemon=True).start()
+    done.wait(RESPONSE_TIMEOUT)
     conn.close()
     up.close()
 
@@ -64,12 +70,15 @@ def main(argv):
     pairs = []
     for arg in argv[1:]:
         listen, sep, target = arg.partition(":")
+        if not sep:
+            print(f"port-relay: bad pair {arg!r} (want LISTEN:TARGET)", file=sys.stderr)
+            return 2
         try:
             listen, target = int(listen), int(target)
         except ValueError:
             print(f"port-relay: bad pair {arg!r} (want LISTEN:TARGET)", file=sys.stderr)
             return 2
-        if not sep or not (1 <= listen <= 65535) or not (1 <= target <= 65535):
+        if not (1 <= listen <= 65535) or not (1 <= target <= 65535):
             print(f"port-relay: port out of range in {arg!r}", file=sys.stderr)
             return 2
         pairs.append((listen, target))

@@ -290,3 +290,7 @@ git commit -m "docs: codex login port publishing under podman"
 - Spec coverage: goals (publish loopback-only codex ports ✓ Task 2, bwrap untouched ✓ Tasks 2/4, busy port never blocks launch ✓ Task 2), non-goals (no network layer ✓, run-only publishing ✓, relay deferred ✓ Task 4), docs ✓ Task 3, tests ✓ Tasks 1–2.
 - `publish_args` is called only when `cmd is None` — setup/capture get no flags (Review Focus 4).
 - TOCTOU accepted, documented in Review Focus 5 (not fixed by design).
+
+## Amendment (2026-12-14): relay, not plain publish
+
+The Mac trial failed (callback unreachable), so the implemented design is the spec's relay fallback: `publish_plan()` maps host 127.0.0.1:<port> → container port <port+10000>; `container/port-relay.py` is bind-mounted read-only (no image rebuild) and pre-launched via a `/bin/bash -c 'python3 … & exec "$@"'` wrapper. There is no same-port `-p` anymore; Task 2's test expectations for `publish_args` were superseded by `publish_plan`. 1457 was dropped after review: the callback URL is fixed to 127.0.0.1:1455 (a fresh container netns always takes 1455), so publishing 1457 bridged to nothing — Review I1. The plan's Review Focus #3 remains the gate: the Mac re-trial decides whether this ships.
