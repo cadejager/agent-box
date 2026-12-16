@@ -17,10 +17,9 @@
 - `agtbox/symlinks.py` also runs inside the podman container via `python3 -I -c`: it stays stdlib-only and imports nothing from `agtbox`.
 - The core never names a harness. Source comments say what, not why; rationale goes in CLAUDE.md (revised last).
 - Host writes only in owned storage: `Home.root`, `home.tmp_dir`, `core.AGENT_BOX`, repo `container/certs/`.
-- Trusted link = link `st_uid == 0` **and** its directory `st_uid == 0` and `mode & 0o022 == 0`.
+- Trusted link = link `st_uid == 0` **and** every directory from `/` down to the link's directory has `st_uid == 0` and `mode & 0o022 == 0`.
 - Link loop limit: 40 links per request.
 - Created folders on the way to a mount: `0o500`; created file mountpoint: `0o400`; existing modes untouched.
-- New built-in blocks (plain, not `/*`): `~/.local`, `~/.config`, `~/.cache`.
 - Error messages for links name the request (flag or config file), the link, its owner, and what to do (e.g. "mount `<target>` directly").
 - Tests: links the tests create are owned by the test user, so they are untrusted; trusted links come from a `trusted=` stub. Tests that rely on real ownership are `skipIf(os.geteuid() == 0)`. Temp trees that may hold 0500 dirs are cleaned with a helper that `chmod -R u+w`s before `rmtree`.
 - Every task ends green: `python3 -m unittest discover -s test` and `ruff check .` (ruff pinned in `.github/workflows/lint.yml`; install that version with `uv tool install ruff==<ver>` if missing).
@@ -87,8 +86,9 @@ def test_file_mid_path_gives_a_missing_bind(self):
 
 # is_trusted with a fake lstat (SimpleNamespace(st_uid=..., st_mode=...)):
 def test_trusted_needs_root_link_and_root_unwritable_dir(self):
-    # (link uid 0, dir uid 0 mode S_IFDIR|0o755) → True
-    # link uid 1000 → False; dir uid 1000 → False; dir 0o775 → False; dir 0o1777 → False
+    # fake lstat keyed by path: link uid 0 and every ancestor dir uid 0 mode S_IFDIR|0o755 → True
+    # link uid 1000 → False; the link's dir uid 1000 → False; dir 0o775 → False; dir 0o1777 → False;
+    # a grandparent (e.g. /a in /a/b/link) uid 1000 or 0o777 → False
 @skipIf(os.geteuid() == 0, "needs a non-root test user")
 def test_own_links_are_not_trusted(self):
     # a real link made by the test → False
@@ -96,7 +96,7 @@ def test_own_links_are_not_trusted(self):
 
 - [ ] **Step 2: Run** `python3 -m unittest test.test_resolve -v` → FAIL (`ModuleNotFoundError: agtbox.resolve`).
 
-- [ ] **Step 3: Implement `agtbox/resolve.py`.** `is_trusted`: lstat the link and `os.path.dirname(path)`; the rule from Global Constraints. `resolve_request` walk:
+- [ ] **Step 3: Implement `agtbox/resolve.py`.** `is_trusted`: lstat the link, then each directory from its parent up to `/`; the rule from Global Constraints. `resolve_request` walk:
 
 ```
 trusted = trusted or is_trusted
@@ -122,10 +122,10 @@ return Mount(dst, kind, host, layer, origin)
 
 ---
 
-### Task 2: Wire the resolver in; blocks; toolchain blocks
+### Task 2: Wire the resolver in; blocks
 
 **Files:**
-- Modify: `agtbox/cli.py` (`layer_entries`, the `requests` list), `agtbox/mounts.py` (delete `requested_mount`; dedupe identical links in `_same_layer_dupes`), `config.json`
+- Modify: `agtbox/cli.py` (`layer_entries`, the `requests` list), `agtbox/mounts.py` (delete `requested_mount`; dedupe identical links in `_same_layer_dupes`)
 - Test: `test/test_mounts.py`, `test/test_agtbox.py`
 
 **Interfaces:**
@@ -146,17 +146,15 @@ def test_identical_links_in_one_layer_are_merged(self):        # Review Focus 5
     # two link entries USER dst T/dots src "x" want ro / want rw → one entry, want "rw", no SystemExit
 
 # test_agtbox
-def test_toolchain_dirs_are_blocked(self):
-    # -r ~/.config → rc != 0, "blocked" in err ; -r ~/.config/x (exists) → rc == 0
 @skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0, "needs a root-owned /bin link")
 def test_real_root_owned_link_is_followed_end_to_end(self):
     # -r /bin/sh --print-mounts bash → a line binding /usr/bin/sh at /bin/sh (or `-r /bin` → /usr/bin at /bin)
 ```
 
 - [ ] **Step 2: Run** `python3 -m unittest test.test_mounts test.test_agtbox -v` → new tests FAIL.
-- [ ] **Step 3: Implement.** `layer_entries`: `mounts.requested_mount(...)` → `resolve.resolve_request(...)`; delete `requested_mount`. `_main`: `requests += [(e.dst, e.origin), (e.src, e.origin)]` for resolved binds; `links` = resolved links. Add the three blocks to `config.json` after `"~"`.
+- [ ] **Step 3: Implement.** `layer_entries`: `mounts.requested_mount(...)` → `resolve.resolve_request(...)`; delete `requested_mount`. `_main`: `requests += [(e.dst, e.origin), (e.src, e.origin)]` for resolved binds; `links` = resolved links.
 - [ ] **Step 4: Run** full suite → PASS.
-- [ ] **Step 5: Commit** `feat(cli): resolve mount requests; block the home's toolchain dirs`.
+- [ ] **Step 5: Commit** `feat(cli): resolve mount requests through the resolver`.
 
 ---
 
@@ -349,7 +347,7 @@ def test_bootstrap_warns_and_skips_a_real_entry(self):
 ### Task 7: Docs and final verification
 
 **Files:**
-- Modify: `README.md` (mount rules: trusted/untrusted links with the `/pe` example; hides/blocks opposite sides; `-a` refusal; toolchain blocks; deleting a home needs `chmod -R u+w` first because of 0500 folders; replace the `-r ~/.config` example), `skills/agent-box/SKILL.md` (one line: folders created to reach a mount are read-only), `CLAUDE.md` (architecture: resolver, trust rule, owned-storage writes, 0500/`--perms`, hide mapping, `Plan` fields; revised last), `TODO.md` (podman placeholder mountpoints for system dirs; `Home.prepare`'s `makedirs` of the `-H` parent writes outside owned storage — pre-existing).
+- Modify: `README.md` (mount rules: trusted/untrusted links with the `/pe` example; hides/blocks opposite sides; `-a` refusal; deleting a home needs `chmod -R u+w` first because of 0500 folders; replace the `-r ~/.config` example), `skills/agent-box/SKILL.md` (one line: folders created to reach a mount are read-only), `CLAUDE.md` (architecture: resolver, trust rule, owned-storage writes, 0500/`--perms`, hide mapping, `Plan` fields; revised last), `TODO.md` (podman placeholder mountpoints for system dirs; `Home.prepare`'s `makedirs` of the `-H` parent writes outside owned storage — pre-existing).
 
 - [ ] **Step 1:** Update the docs.
 - [ ] **Step 2: Run** `python3 -m unittest discover -s test` and `ruff check .` → all pass.

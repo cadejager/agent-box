@@ -82,14 +82,17 @@ a time, tracking two paths: `dst` (the path as typed: where it appears in the
 sandbox) and `host` (where that component really is on the host).
 
 - **Plain directory/file:** append to both.
-- **Trusted link** — the link is root-owned (`lstat().st_uid == 0`) *and* its
-  directory is root-owned and not group/world-writable (so the agent can't have
-  moved a root-owned link into place, e.g. one left in a project tree by a
-  `sudo` build; sticky `/tmp`-style dirs count as writable). Every link in the
-  chain, including links inside a trusted link's target, must pass this test;
-  plain directories along the way needn't be root-owned (the agent can only
-  change them through a rw mount it already has, and swapping one for a link is
-  caught by this test). Append the component to `dst`;
+- **Trusted link** — the link is root-owned (`lstat().st_uid == 0`) *and* every
+  directory from `/` down to the link's own directory is root-owned and not
+  group/world-writable (user: any level that isn't root-owned, or is writable by
+  anyone but root, breaks the trust — otherwise the agent could move a
+  root-owned link, or rename a root-owned folder holding one, e.g. a chroot
+  built with `sudo` inside the project; sticky `/tmp`-style dirs count as
+  writable). Every link in the chain, including links inside a trusted link's
+  target, must pass this test. Plain directories *after* a trusted link (inside
+  its target, e.g. a user-owned `/mnt/pe/<arch>`) needn't be root-owned: the
+  agent can only change them through a rw mount it already has, and swapping one
+  for a link is caught by this test. Append the component to `dst`;
   `host` becomes the link's target, resolved. If the target path itself contains
   an untrusted link, refuse the request (error).
   Loops / too many links (40) → error.
@@ -199,13 +202,10 @@ request may not land **below a hide** nor **above a block**.
 
 ### 4a. Toolchain dirs in a fresh home
 
-`~/.local`, `~/.config` and `~/.cache` are added to the built-in `block` list
-(plain blocks, not `/*`): mounting one of them (or anything above) over the home
-would replace the toolchain/harness config. Requests inside them stay allowed.
-Accepted residual (user): on a brand-new home, a request inside one of them
-creates that folder 0500 before the first install, so the install can fail;
-the fix is to delete the home and launch again. README's `-r ~/.config`
-example changes accordingly.
+No new blocks (user). Accepted residual: on a brand-new home, a request inside
+`~/.local`, `~/.config` or `~/.cache` creates that folder 0500 before the first
+install, so the install can fail; the fix is to delete the home (after
+`chmod -R u+w`) and launch again.
 
 ### 5. Output
 
