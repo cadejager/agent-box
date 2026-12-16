@@ -209,7 +209,12 @@ Every mount comes from one of seven **layers**, lowest first:
 
 A higher layer replaces a lower one at the **same path** (`-r .` makes the project read-only; `-r ~/.config/gh` uncovers a built-in hide), and mounts are applied **parent before child** whatever order you type them in, so `-r ~/src -w ~/src/proj` and `-w ~/src/proj -r ~/src` both give a writable `proj` inside a read-only `src`. The same path twice in one layer (`-w X -r X`) is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning. `--print-mounts` shows the result as a tree.
 
-If `-r`, `-w` or a matching config entry reaches a symlink, Agent Box copies the first link with its original target text. Mount the real target path separately with the access mode you want. For example, if `~/data` points to `/srv/data`, use `-r ~/data -r /srv/data`. A link already visible through a parent bind needs no copy. Copies under the Agent Box home or its private `/tmp` persist there, and an existing entry is reused only if it's an identical link. Use the real path when the alias coincides with a sandbox storage mount, such as `/tmp` on macOS.
+**Symlinks in a mount request.** `-r`, `-w` and config mounts are walked one path component at a time, and each symlink is judged by who could have made it:
+
+- A **trusted** link — owned by root, with every folder from `/` down to it owned by root and writable only by root — is followed. The request appears in the sandbox at the path you typed: `-r /pe` with `/pe -> /mnt/pe/aarch64` binds `/mnt/pe/aarch64` at `/pe`, and `-r /pe/proj6` binds `/mnt/pe/aarch64/proj6` at `/pe/proj6`.
+- **Any other link** (yours included: the agent writes as you, so it could have planted it) is not followed. It is reproduced in the sandbox as the same link, and nothing behind it is mounted. Its target must already be visible in the sandbox through another mount, or the launch stops and tells you which path to mount; a `-w` request whose target is only visible read-only is refused too, and a `-r` request whose target is writable warns. For example, with `~/data -> /srv/data`, use `-r /srv/data -r ~/data`.
+
+A link a mount already shows needs no copy. Links and mountpoints under the Agent Box home or its `/tmp` are created there before launch without following any symlink: a symlink in the way is deleted, missing folders are created read-only (0500) and a file mountpoint empty (0400). Elsewhere bwrap creates the folders it needs in its own throwaway root read-only too. Because of those 0500 folders, deleting a home needs `chmod -R u+w` first.
 
 ### Config files
 
@@ -272,9 +277,9 @@ A work host file might be:
 
 ### Hides
 
-A hide covers a host path's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide only acts when that host path would actually reach the sandbox: `-x ~/src/client-x` does something with `-r ~/src`, and nothing without it. A command-line `-x` warns when it has nothing to hide and refuses a path that goes through a symlink (hide the real path); hides from config files skip silently and follow symlinks.
+A hide covers a host path's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide only acts when that host path would actually reach the sandbox: `-x ~/src/client-x` does something with `-r ~/src`, and nothing without it. A hide protects the host object at its real path: wherever a mount shows it, under whatever sandbox path, it is hidden, and a hide given through a symlink hides the link's target. A command-line `-x` warns when it has nothing to hide; hides from config files skip silently.
 
-Nothing can be mounted **inside** a hide (it's an error, naming both paths). To uncover part of a hidden tree, mount the hidden path itself, which overrides the hide.
+Nothing can be mounted **inside** a hide (it's an error, naming both paths). To uncover part of a hidden tree, mount the hidden path itself in a higher layer, which overrides the hide. Reaching a hidden path (or anything inside it) **through a symlink** is refused, and so is a project dir (`-a`) at or inside a hidden path, even when named exactly. Hides and blocks protect opposite sides: nothing may land on either, but a request may not land inside a hide nor above a block.
 
 Limits: only the contents are hidden, the name stays visible; a hardlink, or another mount that reaches the same file by a different path, bypasses it; the hidden path can't be renamed or removed inside the sandbox.
 
@@ -293,7 +298,7 @@ So `-r ~/.config` shows your config with `gh`, `gcloud`, `containers` and the br
 
 ### Blocks
 
-Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, config mounts and `--home`), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Bind requests are checked both as given and with symlinks resolved, before anything is created. A symlink copy is checked at the link's own path. Its target is subject to the block rules when requested as a bind.
+Blocking a path refuses mounting **it or anything above it** (`-a`, `-w`, `-r`, config mounts and `--home`), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Requests are checked both as typed and with symlinks resolved (and a block that is itself a symlink protects its real path too), before anything is created. A symlink placed in the sandbox is checked at its own path; its target isn't mounted by it.
 
 | Blocked | Why |
 |---|---|

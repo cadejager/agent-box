@@ -1,6 +1,6 @@
 # TODO — roadmap
 
-Four pieces of work left (the harnesses rename, the Agent Box home dir, mount
+Five pieces of work left (the harnesses rename, the Agent Box home dir, mount
 ordering + hide + block + JSON config layers, and env in the config layers are
 done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
@@ -171,3 +171,13 @@ user namespaces inside the bwrap sandbox. Not on by default.
     `.git/config` must stay writable (`git push -u`).
   - podman runs with `--security-opt label=disable` (no SELinux confinement
     on SELinux hosts).
+  - `Home.prepare` runs `os.makedirs` on the parent of the configured home
+    (`-H`), a host write outside Agent Box's own storage.
+
+## 5. Podman: mountpoints for system dirs the image lacks
+
+- bwrap can mount any host dir read-only (e.g. a site `/etc` subtree) because
+  it builds its own root; the podman image only has what Debian ships, and a
+  placed symlink over an existing image entry is skipped with a warning. A way
+  to give podman runs placeholder mountpoints (or placed links) for such paths
+  is a future feature (user, 2026-12-15).
