@@ -200,6 +200,12 @@ Where each bind mountpoint and link ends up:
 Hides and blocks protect opposite sides: nothing may land **on** either, but a
 request may not land **below a hide** nor **above a block**.
 
+Accepted residual (user): deleting a symlink in the way also removes a link the
+user placed in the Agent Box home on purpose (e.g. its `~/.cache` redirected to
+scratch for quota) when a mount lands inside it. Refusing instead would stop
+Agent Box from cleaning up links it placed itself; handling redirected home
+folders is out of scope.
+
 ### 4a. Toolchain dirs in a fresh home
 
 No new blocks (user). Accepted residual: on a brand-new home, a request inside
