@@ -85,10 +85,10 @@ def check_blocks(requests, blocks, *, links=()):
 
 @dataclass
 class Plan:
-    mounts: list        # sorted, ready to render
-    create: list        # host dirs to create before launch
-    warnings: list      # message bodies; the caller prefixes and prints them
-    home_links: tuple = ()  # (symlink entry, backing mount) in private storage
+    mounts: list            # sorted, ready to render
+    warnings: list          # message bodies; the caller prefixes and prints them
+    links: tuple = ()       # (symlink, parent bind): links to place in owned storage
+    mountpoints: tuple = () # (entry, parent bind): mountpoints to create in owned storage
 
 
 def _fail(errors):
@@ -213,11 +213,15 @@ def _missing_sources(entries, own_roots, warnings):
     return kept
 
 
-def _missing_mountpoints(entries, own_roots, create):
-    errors = []
+def _missing_mountpoints(entries, own_roots, link_roots, warnings):
+    """Mountpoints inside owned storage are listed for host-side creation; a
+    missing one inside a host bind is an error (the skill is skipped instead).
+    Returns (entries kept, mountpoints)."""
+    errors, kept, listed = [], [], []
     for e in entries:
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
         if parent is None or parent.kind not in ("rw", "ro"):
+            kept.append(e)
             continue
         relative = os.path.relpath(e.dst, parent.dst)
         mp = os.path.join(parent.src, relative)
@@ -226,16 +230,20 @@ def _missing_mountpoints(entries, own_roots, create):
             errors.append(f"{e.dst} ({_who(e)}) would mount through a symlink "
                           f"inside {parent.dst} ({_who(parent)})")
             continue
-        if os.path.lexists(mp):
+        if parent.src in link_roots and e.layer not in (BUILTIN, SKILL):
+            listed.append((e, parent))
+        elif os.path.lexists(mp) or _under(mp, own_roots):
+            pass
+        elif e.layer == SKILL:
+            warnings.append(f"the bundled skill isn't mounted: {mp} doesn't exist inside "
+                            f"{parent.dst} ({_who(parent)})")
             continue
-        if _under(mp, own_roots):
-            continue  # inside Agent Box's own dirs: the sandbox creates it
-        if e.layer in (BUILTIN, SKILL):
-            create.append(mp)  # always mounted, even inside a host tree
         else:
             errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
                           f"({_who(parent)}); create it or mount something narrower")
+        kept.append(e)
     _fail(errors)
+    return kept, tuple(listed)
 
 
 def _plan_links(entries, link_roots):
@@ -270,7 +278,7 @@ def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
     turn hides into placeholder binds, keep the highest layer per path, refuse
     entries inside a hide, drop or refuse missing sources, and list mountpoints
     to create. Blocks are checked separately (check_blocks)."""
-    warnings, create = [], []
+    warnings = []
     entries = _merge_links(entries)
     _same_layer_dupes(entries)
     protected = {e.dst for e in entries if e.layer == BUILTIN and e.src in link_roots}
@@ -282,9 +290,9 @@ def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
     entries = _missing_sources(entries, own_roots, warnings)
     links, stored = _plan_links(entries, link_roots)
     binds = [e for e in entries if e.kind != "symlink"]
-    _missing_mountpoints(binds, own_roots, create)
-    return Plan(mounts=sort_mounts(binds + links), create=create, warnings=warnings,
-                home_links=stored)
+    binds, mountpoints = _missing_mountpoints(binds, own_roots, link_roots, warnings)
+    return Plan(mounts=sort_mounts(binds + links), warnings=warnings, links=stored,
+                mountpoints=mountpoints)
 
 
 def _tilde(path, home_dir):
@@ -296,7 +304,7 @@ def _tilde(path, home_dir):
 def print_tree(p, home_dir, out):
     """One line per mount, indented under its nearest ancestor entry."""
     rows, stack = [], []
-    stored = [link for link, _ in p.home_links]
+    stored = [link for link, _ in p.links]
     for m in sort_mounts(p.mounts + stored):
         while stack and not is_within(m.dst, stack[-1].dst):
             stack.pop()
@@ -313,8 +321,24 @@ def print_tree(p, home_dir, out):
     widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
     for r in rows:
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
-    for c in p.create:
-        print(f"create: {_tilde(c, home_dir)}", file=out)
+    for e, parent in p.mountpoints:
+        for dst, is_dir in _to_create(e, parent):
+            print(f"create: {_tilde(dst, home_dir)} ({'0500' if is_dir else '0400'})", file=out)
+
+
+def _to_create(e, parent):
+    """(sandbox path, is a dir) for each missing component from below `parent`
+    down to `e`'s mountpoint, judged on the host."""
+    out, dst = [], parent.dst
+    parts = os.path.relpath(e.dst, parent.dst).split("/")
+    for i, part in enumerate(parts):
+        dst = os.path.join(dst, part)
+        host = os.path.join(parent.src, *parts[:i + 1])
+        if os.path.lexists(host) and not os.path.islink(host):
+            continue
+        last = i == len(parts) - 1
+        out.append((dst, os.path.isdir(e.src) if last else True))
+    return out
 
 
 def skill_mount(skills_dir):

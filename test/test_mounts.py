@@ -137,7 +137,7 @@ class Planner(unittest.TestCase):
         self.OWN, self.HD, self.HF = f"{T}/own", f"{T}/hd", f"{T}/hf"
 
     def plan(self, entries):
-        return plan(entries, [self.OWN], self.HD, self.HF)
+        return plan(entries, [self.OWN], self.HD, self.HF, link_roots=[self.OWN])
 
     def hidden(self, p):
         return [m for m in p.mounts if m.hidden]
@@ -168,9 +168,10 @@ class Planner(unittest.TestCase):
     def test_symlink_in_private_storage_is_planned_without_a_bind(self):
         parent = M(self.T, "rw", src=self.OWN, layer=BUILTIN)
         link = untrusted(f"{self.T}/lnk", "ro", USER, "-r")
-        p = plan([parent, link], [self.OWN], self.HD, self.HF, link_roots=[self.OWN])
-        self.assertEqual(p.mounts, [parent])
-        self.assertEqual(p.home_links, ((link, parent),))
+        target = M(f"{self.T}/cfg", "ro", layer=HOST)
+        p = plan([parent, target, link], [self.OWN], self.HD, self.HF, link_roots=[self.OWN])
+        self.assertEqual(p.mounts, [parent, target])
+        self.assertEqual(p.links, ((link, parent),))
         self.assertFalse(os.path.lexists(f"{self.OWN}/lnk"))
 
     def test_private_symlink_destination_does_not_follow_an_existing_parent_link(self):
@@ -290,14 +291,15 @@ class Planner(unittest.TestCase):
 
     def test_missing_source_under_own_root_is_kept_not_created(self):
         p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX)])
-        self.assertEqual((p.create, p.warnings, len(p.mounts)), ([], [], 1))
+        self.assertEqual((p.mountpoints, p.warnings, len(p.mounts)), ((), [], 1))
 
-    def test_builtin_mountpoint_in_host_tree_goes_to_create(self):
+    def test_skill_under_a_host_bind_is_skipped_with_a_warning(self):
         T = self.T
         p = self.plan([M(f"{T}/cfg", "ro", layer=USER),
                        M(f"{T}/cfg/skills/agent-box", "ro", src=self.OWN, layer=SKILL)])
-        self.assertEqual(p.create, [f"{T}/cfg/skills/agent-box"])
-        self.assertEqual([m.dst for m in p.mounts], [f"{T}/cfg", f"{T}/cfg/skills/agent-box"])
+        self.assertEqual([m.dst for m in p.mounts], [f"{T}/cfg"])
+        self.assertIn(f"{T}/cfg/skills/agent-box", p.warnings[0])
+        self.assertFalse(os.path.lexists(f"{T}/cfg/skills"))
 
     def test_user_mountpoint_in_host_tree_errors(self):
         T = self.T
@@ -305,23 +307,33 @@ class Planner(unittest.TestCase):
             self.plan([M(f"{T}/src", "ro", layer=USER, origin="-r"),
                        M(f"{T}/src/new", "ro", src=f"{T}/cfg", layer=PROJECT, origin="p.json")])
         self.assertIn("create it or mount something narrower", str(cm.exception.code))
+        self.assertFalse(os.path.lexists(f"{T}/src/new"))
 
-    def test_mountpoint_under_own_root_is_left_to_the_sandbox(self):
+    def test_mountpoint_in_owned_storage_is_listed(self):
         T = self.T
-        p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
-                       M("/sbx/home/p", "rw", src=f"{T}/src/proj", layer=PROJECT_DIR)])
-        self.assertEqual((p.create, len(p.mounts)), ([], 2))
+        home = M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN)
+        proj = M("/sbx/home/p", "rw", src=f"{T}/src/proj", layer=PROJECT_DIR)
+        p = self.plan([home, proj])
+        self.assertEqual((p.mountpoints, len(p.mounts)), (((proj, home),), 2))
+
+    def test_builtin_and_skill_mountpoints_are_not_listed(self):
+        home = M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN)
+        skill = M("/sbx/home/.c/skills/agent-box", "ro", src=self.HD, layer=SKILL)
+        self.assertEqual(self.plan([home, skill]).mountpoints, ())
 
 
 class Tree(unittest.TestCase):
     def test_tree_indents_under_ancestor_entries(self):
+        src = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, src, ignore_errors=True)
+        home = Mount("/h", "rw", "/h/.agent-box/home", BUILTIN, "built-in")
         p = Plan(mounts=[
             Mount("/h", "rw", "/h/.agent-box/home", BUILTIN, "built-in"),
             Mount("/h/src", "ro", "/h/src", USER, "-r"),
             Mount("/h/src/x/y", "ro", "/h/.agent-box/hidden-dir", USER, "-x", hidden=True),
             Mount("/proc", "proc", None, SANDBOX, "bwrap"),
             Mount("/usr", "ro", "/usr", SANDBOX, "bwrap"),
-        ], create=["/h/.agent-box/home/src"], warnings=[])
+        ], warnings=[], mountpoints=((Mount("/h/new/x", "ro", src, USER, "-r"), home),))
         out = io.StringIO()
         print_tree(p, "/h", out)
         rows = [re.split(r"\s{2,}", line.strip()) for line in out.getvalue().splitlines()]
@@ -334,7 +346,8 @@ class Tree(unittest.TestCase):
         self.assertNotIn("hidden-dir", lines[2])
         self.assertEqual([c.strip() for c in rows[3]], ["/proc", "proc", "sandbox"])
         self.assertEqual([c.strip() for c in rows[4]], ["/usr", "ro", "sandbox"])
-        self.assertEqual(lines[-1].split(), ["create:", "~/.agent-box/home/src"])
+        self.assertEqual([ln.split() for ln in lines[-2:]],
+                         [["create:", "~/new", "(0500)"], ["create:", "~/new/x", "(0500)"]])
 
 
 if __name__ == "__main__":

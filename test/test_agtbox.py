@@ -692,14 +692,22 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(r.rc, 0, r.err)
         self.assertBind(r.argv, "--bind", other / ARCH, self.home)
 
-    def test_skill_mounted_inside_ro_dot_claude(self):
+    def test_skill_inside_ro_dot_claude_is_skipped_without_creating_on_the_host(self):
         dot = self.home / ".claude"
         dot.mkdir()
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(dot), "claude")
         self.assertEqual(rc, 0, err)
+        self.assertIn("the bundled skill isn't mounted", err)
+        self.assertNoArg(argv, core.SKILL_SRC)
+        self.assertFalse((dot / "skills").exists())
+
+    def test_skill_mounted_inside_ro_dot_claude_when_its_mountpoint_exists(self):
+        dot = self.home / ".claude"
+        (dot / "skills/agent-box").mkdir(parents=True)
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(dot), "claude")
+        self.assertEqual(rc, 0, err)
         skill = self.assertBind(argv, "--ro-bind", core.SKILL_SRC, dot / "skills/agent-box")
         self.assertLess(self.assertBind(argv, "--ro-bind", dot, dot), skill)
-        self.assertTrue((dot / "skills/agent-box").is_dir())
 
     def test_print_mounts_has_no_side_effects(self):
         p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])
@@ -709,6 +717,15 @@ class ConfigLayers(LauncherTest):
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
         self.assertFalse((self.ab / "config").exists())
         self.assertFalse((self.ab / "hidden-dir").exists())
+
+    def test_print_mounts_shows_created_dirs(self):
+        (self.home / "sub").mkdir()
+        (self.home / "sub" / "rofile").write_text("x")
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "-r", str(self.home / "sub" / "rofile"),
+                       "--print-mounts", "bash"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("create: ~/sub (0500)", p.stdout)
+        self.assertIn("create: ~/sub/rofile (0400)", p.stdout)
 
     def test_print_mounts_shows_the_arch_home(self):
         p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])
