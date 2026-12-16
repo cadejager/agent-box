@@ -16,7 +16,8 @@ LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
 class Mount:
     """One mount. kind: rw, ro, hide (planned into a ro bind of a placeholder,
     hidden=True), symlink (src is the link text), dev, proc.
-    origin: the config file or flag it came from."""
+    origin: the config file or flag it came from. For a symlink: want is the
+    requested rw/ro and host the link's own host path."""
     dst: str
     kind: str
     src: Optional[str] = None
@@ -24,6 +25,8 @@ class Mount:
     origin: str = ""
     optional: bool = False
     hidden: bool = False
+    want: Optional[str] = None
+    host: Optional[str] = None
 
 
 @dataclass(frozen=True)
