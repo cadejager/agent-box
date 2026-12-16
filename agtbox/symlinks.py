@@ -48,7 +48,13 @@ def _clear_link(name, fd, rootfs_only):
     """A symlink at `name`: skip (rootfs) or delete it (host)."""
     if rootfs_only:
         raise Skip(name)
-    _writable(fd, lambda: os.unlink(name, dir_fd=fd))
+
+    def unlink():
+        try:
+            os.unlink(name, dir_fd=fd)
+        except FileNotFoundError:
+            pass  # another launch removed it
+    _writable(fd, unlink)
 
 
 def _mkdir(name, fd):
@@ -146,7 +152,7 @@ def bootstrap(pairs, root="/"):
         except OSError as e:
             sys.exit(f"Error: cannot place symlink {dst}: {e}")
         if not placed:
-            print(f"Agent Box: warning: {dst} already exists in the image; "
+            print(f"Agent Box: warning: {dst} is in the way (an image entry or a mount); "
                   f"symlink to {target} not placed", file=sys.stderr)
 
 

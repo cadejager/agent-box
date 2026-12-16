@@ -203,8 +203,12 @@ def _check_hidden(entries, hides):
                 continue
             if e.dst in forms and e.layer > h.layer and e.layer != PROJECT_DIR:
                 continue
-            errors.append(f"{e.dst} ({_who(e)}) reaches the hidden {h.dst} ({_who(h)}); "
-                          f"name {h.dst} itself in a higher layer to override the hide")
+            if e.layer == PROJECT_DIR:
+                errors.append(f"{e.dst} ({_who(e)}) reaches the hidden {h.dst} ({_who(h)}); "
+                              f"the project dir can't override a hide, use another dir")
+            else:
+                errors.append(f"{e.dst} ({_who(e)}) reaches the hidden {h.dst} ({_who(h)}); "
+                              f"name {h.dst} itself in a higher layer to override the hide")
     _fail(errors)
 
 
@@ -379,9 +383,12 @@ def print_tree(p, home_dir, out):
     widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
     for r in rows:
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
+    seen = set()
     for e, parent in p.mountpoints:
         for dst, is_dir in _to_create(e, parent):
-            print(f"create: {_tilde(dst, home_dir)} ({'0500' if is_dir else '0400'})", file=out)
+            if dst not in seen:
+                seen.add(dst)
+                print(f"create: {_tilde(dst, home_dir)} ({'0500' if is_dir else '0400'})", file=out)
 
 
 def _to_create(e, parent):

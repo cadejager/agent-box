@@ -588,6 +588,8 @@ class Volumes(LauncherTest):
         rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.home / ".aws"), "bash")
         self.assertNotEqual(rc, 0)
         self.assertIn("hidden", err)
+        self.assertIn("the project dir can't override a hide", err)
+        self.assertNotIn("higher layer", err)
 
     @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
     def test_project_dir_through_a_link_to_a_hidden_path_is_refused(self):

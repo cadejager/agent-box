@@ -156,6 +156,25 @@ class HomeSymlinks(unittest.TestCase):
         link.symlink_to(self.outside)
         self.replaced(link, ".claude/skills")
 
+    def test_replacing_a_link_never_deletes_outside_after_a_parent_swap(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "skills").symlink_to(self.outside)
+        (self.outside / "skills").write_text("keep")
+        real = os.unlink
+
+        def swap_then_unlink(*a, **k):
+            os.rename(self.root / ".claude", self.root / ".claude-old")
+            (self.root / ".claude").symlink_to(self.outside)
+            return real(*a, **k)
+
+        with mock.patch("agtbox.home.os.unlink", side_effect=swap_then_unlink):
+            try:
+                ensure_home_dir(str(self.root), ".claude/skills/agent-box", replace_links=True)
+            except SystemExit:
+                pass
+        self.assertEqual((self.outside / "skills").read_text(), "keep")
+        self.assertEqual(sorted(os.listdir(self.outside)), ["marker", "skills"])
+
     def test_world_writable_root_refused(self):
         os.chmod(self.root, 0o777)
         self.refused(self.root)

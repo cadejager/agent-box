@@ -423,7 +423,8 @@ class Tree(unittest.TestCase):
             Mount("/h/src/x/y", "ro", "/h/.agent-box/hidden-dir", USER, "-x", hidden=True),
             Mount("/proc", "proc", None, SANDBOX, "bwrap"),
             Mount("/usr", "ro", "/usr", SANDBOX, "bwrap"),
-        ], warnings=[], mountpoints=((Mount("/h/new/x", "ro", src, USER, "-r"), home),))
+        ], warnings=[], mountpoints=((Mount("/h/new/x", "ro", src, USER, "-r"), home),
+                                     (Mount("/h/new/z", "ro", src, USER, "-r"), home)))
         out = io.StringIO()
         print_tree(p, "/h", out)
         rows = [re.split(r"\s{2,}", line.strip()) for line in out.getvalue().splitlines()]
@@ -436,8 +437,9 @@ class Tree(unittest.TestCase):
         self.assertNotIn("hidden-dir", lines[2])
         self.assertEqual([c.strip() for c in rows[3]], ["/proc", "proc", "sandbox"])
         self.assertEqual([c.strip() for c in rows[4]], ["/usr", "ro", "sandbox"])
-        self.assertEqual([ln.split() for ln in lines[-2:]],
-                         [["create:", "~/new", "(0500)"], ["create:", "~/new/x", "(0500)"]])
+        self.assertEqual([ln.split() for ln in lines[-3:]],
+                         [["create:", "~/new", "(0500)"], ["create:", "~/new/x", "(0500)"],
+                          ["create:", "~/new/z", "(0500)"]])
 
 
 class TreeLinks(unittest.TestCase):

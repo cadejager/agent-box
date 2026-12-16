@@ -102,6 +102,7 @@ class Render(unittest.TestCase):
         with mock.patch("sys.stderr", err):
             bootstrap([("/var", "/x"), ("/img", "/x"), ("/new/l", "/x")], root=root)
         self.assertEqual(err.getvalue().count("warning"), 2)
+        self.assertEqual(err.getvalue().count("is in the way (an image entry or a mount)"), 2)
         self.assertTrue(os.path.isdir(f"{root}/var"))
         self.assertEqual(os.readlink(f"{root}/img"), "/other")
         self.assertEqual(os.readlink(f"{root}/new/l"), "/x")

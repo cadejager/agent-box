@@ -3,6 +3,7 @@ import shutil
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
 from agtbox.symlinks import ensure_mountpoint, place
 
@@ -86,6 +87,22 @@ class Owned(unittest.TestCase):
         place(self.root, "p/l", "/t")
         self.assertFalse(os.path.lexists(f"{self.out}/l"))
         self.assertEqual(os.readlink(f"{self.root}/p/l"), "/t")
+
+
+    def test_link_removed_by_a_concurrent_launch_is_not_an_error(self):
+        os.symlink(self.out, f"{self.root}/m")
+        os.symlink("/old", f"{self.root}/l")
+        real = os.unlink
+
+        def raced(*a, **k):
+            real(*a, **k)
+            raise FileNotFoundError(a[0])
+
+        with mock.patch("agtbox.symlinks.os.unlink", side_effect=raced):
+            ensure_mountpoint(self.root, "m", is_dir=True)
+            place(self.root, "l", "/new")
+        self.assertTrue(os.path.isdir(f"{self.root}/m"))
+        self.assertEqual(os.readlink(f"{self.root}/l"), "/new")
 
 
 if __name__ == "__main__":

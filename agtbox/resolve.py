@@ -4,7 +4,7 @@ any other link is reproduced as a link and nothing behind it is bound."""
 import os
 import stat
 
-from agtbox.mounts import Mount
+from agtbox.mounts import Mount, _owner
 
 MAX_LINKS = 40
 
@@ -22,13 +22,6 @@ def is_trusted(path, lstat=os.lstat):
         if d == "/":
             return True
         d = os.path.dirname(d)
-
-
-def _owner(path):
-    try:
-        return os.lstat(path).st_uid
-    except OSError:
-        return "?"
 
 
 def _follow(link, trusted, links, origin):
