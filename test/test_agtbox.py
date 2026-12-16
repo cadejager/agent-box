@@ -610,6 +610,22 @@ class Volumes(LauncherTest):
         self.assertArg(argv, "--chdir")
         self.assertEqual(argv[argv.index("--chdir") + 1], str(self.app))
 
+    def test_symlink_planted_at_a_home_mountpoint_is_replaced(self):
+        (self.home / "sub").mkdir()
+        (self.home / "sub" / "f").write_text("x")
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "sub").symlink_to(elsewhere)
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
+                                    "-r", str(self.home / "sub" / "f"), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertFalse((self.root / "sub").is_symlink())
+        self.assertEqual(stat.S_IMODE(os.lstat(self.root / "sub").st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.root / "sub" / "f").st_mode), 0o400)
+        self.assertEqual(os.listdir(elsewhere), [])
+        os.chmod(self.root / "sub", 0o700)
+
     @unittest.skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0
                          and os.readlink("/bin") == "usr/bin", "needs a root-owned /bin -> usr/bin")
     def test_real_root_owned_link_is_followed_end_to_end(self):

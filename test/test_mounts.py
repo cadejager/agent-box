@@ -25,7 +25,6 @@ from agtbox.mounts import (
     print_tree,
 )
 from agtbox.resolve import resolve_request
-from agtbox.symlinks import place
 
 
 def untrusted(path, kind, layer, origin):
@@ -174,19 +173,6 @@ class Planner(unittest.TestCase):
         self.assertEqual(p.mounts, [parent, target])
         self.assertEqual(p.links, ((link, parent),))
         self.assertFalse(os.path.lexists(f"{self.OWN}/lnk"))
-
-    def test_private_symlink_destination_does_not_follow_an_existing_parent_link(self):
-        os.symlink(f"{self.T}/cfg", f"{self.OWN}/parent")
-        with self.assertRaises(OSError):
-            place(self.OWN, "parent/alias", "missing")
-        self.assertFalse(os.path.lexists(f"{self.T}/cfg/alias"))
-
-    def test_cannot_bind_through_a_previously_copied_private_symlink(self):
-        place(self.OWN, "alias", f"{self.T}/cfg")
-        parent = M(self.T, "rw", src=self.OWN, layer=BUILTIN)
-        child = M(f"{self.T}/alias/gh", "ro", src=f"{self.T}/cfg/gh", layer=USER)
-        with self.assertRaisesRegex(SystemExit, "would mount through a symlink"):
-            self.plan([parent, child])
 
     def link(self, dst, text, want="ro", host=None, layer=USER):
         return Mount(dst, "symlink", text, layer, "-r" if want == "ro" else "-w",

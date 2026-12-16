@@ -131,11 +131,14 @@ def _main(argv):
     config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
-    for link, parent in plan.links:
-        try:
-            symlinks.place(parent.src, os.path.relpath(link.dst, parent.dst), link.src)
-        except OSError as e:
-            sys.exit(f"Error: cannot place symlink {link.dst} ({link.origin}): {e}")
+    try:
+        for e, parent in plan.mountpoints:
+            symlinks.ensure_mountpoint(parent.src, os.path.relpath(e.dst, parent.dst),
+                                       os.path.isdir(e.src))
+        for e, parent in plan.links:
+            symlinks.place(parent.src, os.path.relpath(e.dst, parent.dst), e.src)
+    except OSError as err:
+        sys.exit(f"Error: cannot create {e.dst} ({e.origin}): {err}")
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,

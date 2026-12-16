@@ -256,11 +256,6 @@ def _missing_mountpoints(entries, own_roots, link_roots, warnings):
             continue
         relative = os.path.relpath(e.dst, parent.dst)
         mp = os.path.join(parent.src, relative)
-        if (parent.src in own_roots
-                and os.path.realpath(mp) != os.path.join(os.path.realpath(parent.src), relative)):
-            errors.append(f"{e.dst} ({_who(e)}) would mount through a symlink "
-                          f"inside {parent.dst} ({_who(parent)})")
-            continue
         if parent.src in link_roots and e.layer not in (BUILTIN, SKILL):
             listed.append((e, parent))
         elif os.path.lexists(mp) or _under(mp, own_roots):

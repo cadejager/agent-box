@@ -52,15 +52,19 @@ def ensure_private_tree(base, levels):
     return path
 
 
-def ensure_home_dir(root, rel, mode=0o777):
+def ensure_home_dir(root, rel, mode=0o777, replace_links=False):
     """Walk the home-relative `rel` from `root` one component at a time with lstat,
-    creating missing ones (`mode` on creation, umask applies). Refuse any component
-    that is a symlink or not a directory."""
+    creating missing ones (`mode` on creation, umask applies). A component that is
+    a symlink is refused, or deleted with `replace_links`; one that is not a
+    directory is refused."""
     path = root
     for part in [p for p in rel.split("/") if p]:
         path = os.path.join(path, part)
         try:
             st = os.lstat(path)
+            if replace_links and stat.S_ISLNK(st.st_mode):
+                os.unlink(path)
+                raise FileNotFoundError(path)
         except FileNotFoundError:
             try:
                 os.mkdir(path, mode)
@@ -126,7 +130,7 @@ class Home:
         parent, name = os.path.split(self.base)
         os.makedirs(parent, exist_ok=True)
         ensure_private_tree(parent, [name, self.arch])
-        ensure_home_dir(self.root, ".ssh", mode=0o700)
+        ensure_home_dir(self.root, ".ssh", mode=0o700, replace_links=True)
         if skills_dir:
-            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
+            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}", replace_links=True)
         ensure_private_tree(self.tmp_base, self.tmp_levels)
