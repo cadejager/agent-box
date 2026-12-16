@@ -270,10 +270,10 @@ class PodmanArgv(LauncherTest):
         (self.home / ".agent-box/config.json").write_text(json.dumps({
             "mounts": {"ro": ["~/alias"]},
         }))
-        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "bash")
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "-r", str(self.ro), "bash")
         self.assertEqual(rc, 0, err)
         self.assertEqual(os.readlink(self.root / "alias"), str(self.ro))
-        self.assertNoArg(argv, f"{self.ro}:{self.ro}:ro")
+        self.assertArg(argv, f"{self.ro}:{self.ro}:ro")
 
     def test_run_argv(self):
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app),
@@ -572,6 +572,16 @@ class Volumes(LauncherTest):
         self.assertEqual(rc, 1)
         self.assertIn("given twice in the user layer", err)
         self.assertEqual(argv, [])
+
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_planted_link_to_hidden_path_is_never_bound(self):
+        (self.home / ".ssh").mkdir()
+        (self.app / ".git").symlink_to(self.home / ".ssh")
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "-r", str(self.app / ".git"),
+                       "--print-mounts", "bash"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not visible", p.stderr)
+        self.assertNotIn(f"{self.home}/.ssh", p.stdout)
 
     @unittest.skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0
                          and os.readlink("/bin") == "usr/bin", "needs a root-owned /bin -> usr/bin")

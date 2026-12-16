@@ -113,6 +113,14 @@ def _nearest(entries, dst):
     return best
 
 
+def _shows(e, sandbox_path, host_path):
+    """`e` (at or above `sandbox_path`) shows the host's `host_path` there."""
+    if e is None or e.kind not in ("rw", "ro") or e.hidden:
+        return False
+    seen = os.path.join(e.src, os.path.relpath(sandbox_path, e.dst))
+    return os.path.realpath(seen) == os.path.realpath(host_path)
+
+
 def _shows_host(e, path):
     """`e` (at or above `path`) shows the host's own `path` there."""
     if e is None or e.kind not in ("rw", "ro") or e.hidden:
@@ -246,18 +254,46 @@ def _missing_mountpoints(entries, own_roots, link_roots, warnings):
     return kept, tuple(listed)
 
 
-def _plan_links(entries, link_roots):
-    """Only create links in the sandbox root or its own persistent directories."""
+def _owner(path):
+    try:
+        return os.lstat(path).st_uid
+    except OSError:
+        return "?"
+
+
+def _check_link(link, binds, warnings, errors):
+    """The link's target must be the host's own path in the sandbox, with the mode
+    the request asked for (ro into rw only warns)."""
+    text = link.src
+    in_sandbox = text if os.path.isabs(text) else os.path.normpath(
+        os.path.join(os.path.dirname(link.dst), text))
+    on_host = os.path.realpath(os.path.join(os.path.dirname(link.host), text))
+    cover = _nearest(binds, in_sandbox)
+    what = (f"{link.dst} ({_who(link)}) is a symlink owned by uid {_owner(link.host)} "
+            f"pointing to {text}")
+    if not _shows(cover, in_sandbox, on_host):
+        errors.append(f"{what}, which is not visible in the sandbox; mount {on_host} directly")
+    elif link.want == "rw" and cover.kind == "ro":
+        errors.append(f"{what}, which is read-only in the sandbox; mount it with -w {on_host}")
+    elif link.want == "ro" and cover.kind == "rw":
+        warnings.append(f"{what}, which is writable in the sandbox")
+
+
+def _plan_links(entries, link_roots, warnings):
+    """Place links in the sandbox root, or in owned storage; drop a link a bind
+    already shows. Every link is checked (_check_link), placed or dropped."""
     rendered, stored, errors = [], [], []
+    binds = [e for e in entries if e.kind != "symlink"]
     for link in (e for e in entries if e.kind == "symlink"):
         if any(is_within(e.dst, link.dst) for e in entries):
             errors.append(f"{link.dst} ({_who(link)}) has mounts beneath it; "
                           "mount those paths at their real locations")
             continue
-        parent = _nearest([e for e in entries if e.dst != link.dst], link.dst)
+        _check_link(link, binds, warnings, errors)
+        parent = _nearest(binds, link.dst)
         if parent is None:
             rendered.append(link)
-        elif _shows_host(parent, link.dst):
+        elif _shows(parent, link.dst, link.host):
             continue  # the parent bind already contains exactly this link
         elif parent.kind == "rw" and parent.layer == BUILTIN and parent.src in link_roots:
             stored.append((link, parent))
@@ -284,11 +320,13 @@ def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
     protected = {e.dst for e in entries if e.layer == BUILTIN and e.src in link_roots}
     _fail([f"{e.dst} ({_who(e)}) cannot replace an Agent Box storage mount with a symlink"
            for e in entries if e.kind == "symlink" and e.dst in protected])
+    bound = {e.dst for e in entries if e.kind != "symlink"}
+    entries = [e for e in entries if e.kind != "symlink" or e.dst not in bound]
     entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
     entries = _highest_per_path(entries)
     _nothing_inside_hides(entries)
     entries = _missing_sources(entries, own_roots, warnings)
-    links, stored = _plan_links(entries, link_roots)
+    links, stored = _plan_links(entries, link_roots, warnings)
     binds = [e for e in entries if e.kind != "symlink"]
     binds, mountpoints = _missing_mountpoints(binds, own_roots, link_roots, warnings)
     return Plan(mounts=sort_mounts(binds + links), warnings=warnings, links=stored,

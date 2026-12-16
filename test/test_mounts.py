@@ -158,7 +158,8 @@ class Planner(unittest.TestCase):
         link = untrusted(f"{T}/alias/subdir", "rw", USER, "-w")
         self.assertEqual(link, Mount(f"{T}/alias", "symlink", "missing", USER, "-w",
                                      want="rw", host=f"{T}/alias"))
-        self.assertEqual(self.plan([link]).mounts, [link])
+        with self.assertRaisesRegex(SystemExit, "not visible"):
+            self.plan([link])
 
     def test_link_already_visible_through_a_parent_bind(self):
         parent = M(self.T, "ro", layer=HOST)
@@ -187,11 +188,73 @@ class Planner(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "would mount through a symlink"):
             self.plan([parent, child])
 
+    def link(self, dst, text, want="ro", host=None, layer=USER):
+        return Mount(dst, "symlink", text, layer, "-r" if want == "ro" else "-w",
+                     want=want, host=host or dst)
+
+    def links_in(self, p):
+        return [m for m in p.mounts if m.kind == "symlink"]
+
+    def test_bind_wins_over_a_link_at_the_same_path(self):
+        T = self.T
+        bind = M(f"{T}/src", "ro", layer=USER, origin="-r")
+        p = self.plan([bind, self.link(f"{T}/src", "/nowhere", layer=HOST)])
+        self.assertEqual(p.mounts, [bind])
+
+    def test_link_shown_by_a_bind_is_dropped(self):
+        T = self.T
+        pe = M(f"{T}/pe", "ro", src=f"{T}/src", layer=USER)
+        target = M(f"{T}/cfg", "ro", layer=HOST)
+        link = self.link(f"{T}/pe/proj5", f"{T}/cfg", host=f"{T}/src/proj5")
+        self.assertEqual(self.links_in(self.plan([pe, target, link])), [])
+
+    def test_same_plan_whatever_the_request_order(self):
+        T = self.T
+        entries = [M(f"{T}/pe", "ro", src=f"{T}/src", layer=USER), M(f"{T}/cfg", "ro", layer=HOST),
+                   self.link(f"{T}/pe/proj5", f"{T}/cfg", host=f"{T}/src/proj5"),
+                   self.link(f"{T}/other", f"{T}/cfg/gh")]
+        self.assertEqual(self.plan(entries).mounts, self.plan(entries[::-1]).mounts)
+
+    def test_link_target_not_visible_is_an_error(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([self.link(f"{T}/x", f"{T}/cfg")])
+        msg = str(cm.exception.code)
+        self.assertIn("not visible", msg)
+        self.assertIn(f"{T}/x", msg)
+        self.assertIn("owned by", msg)
+
+    def test_dropped_link_still_checked(self):
+        T = self.T
+        proj = M(f"{T}/src/proj", "rw", layer=PROJECT_DIR, origin="-a")
+        git = self.link(f"{T}/src/proj/.git", f"{T}/cfg")
+        with self.assertRaisesRegex(SystemExit, "not visible"):
+            self.plan([proj, git])
+
+    def test_rw_link_into_read_only_target_is_an_error(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/cfg", "ro", layer=HOST), self.link(f"{T}/x", f"{T}/cfg/gh", want="rw")])
+        self.assertIn(f"-w {T}/cfg/gh", str(cm.exception.code))
+
+    def test_ro_link_into_rw_target_warns(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "rw", layer=HOST), self.link(f"{T}/x", f"{T}/cfg/gh")])
+        self.assertIn(f"{T}/x", " ".join(p.warnings))
+        self.assertEqual(len(self.links_in(p)), 1)
+
+    def test_link_with_mounts_beneath_it_is_an_error(self):
+        T = self.T
+        with self.assertRaisesRegex(SystemExit, "mounts beneath it"):
+            self.plan([M(f"{T}/cfg", "ro", layer=HOST), self.link(f"{T}/x", f"{T}/cfg"),
+                       M(f"{T}/x/y", "ro", src=f"{T}/cfg/gh", layer=USER)])
+
     def test_identical_links_in_one_layer_are_merged(self):
         T = self.T
-        a = Mount(f"{T}/dots", "symlink", "x", USER, "-r", want="ro", host=f"{T}/dots")
-        b = Mount(f"{T}/dots", "symlink", "x", USER, "-w", want="rw", host=f"{T}/dots")
-        links = [m for m in self.plan([a, b]).mounts if m.kind == "symlink"]
+        a = Mount(f"{T}/dots", "symlink", f"{T}/cfg", USER, "-r", want="ro", host=f"{T}/dots")
+        b = Mount(f"{T}/dots", "symlink", f"{T}/cfg", USER, "-w", want="rw", host=f"{T}/dots")
+        target = M(f"{T}/cfg", "rw", layer=HOST)
+        links = [m for m in self.plan([target, a, b]).mounts if m.kind == "symlink"]
         self.assertEqual([(m.dst, m.want) for m in links], [(f"{T}/dots", "rw")])
 
     def test_same_path_same_layer_errors(self):
@@ -348,6 +411,15 @@ class Tree(unittest.TestCase):
         self.assertEqual([c.strip() for c in rows[4]], ["/usr", "ro", "sandbox"])
         self.assertEqual([ln.split() for ln in lines[-2:]],
                          [["create:", "~/new", "(0500)"], ["create:", "~/new/x", "(0500)"]])
+
+
+class TreeLinks(unittest.TestCase):
+    def test_print_mounts_link_text_is_repr(self):
+        p = Plan(mounts=[Mount("/alias", "symlink", "-x y\nz", USER, "-r")], warnings=[])
+        out = io.StringIO()
+        print_tree(p, "/h", out)
+        self.assertIn(repr("-x y\nz"), out.getvalue())
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
 
 
 if __name__ == "__main__":
