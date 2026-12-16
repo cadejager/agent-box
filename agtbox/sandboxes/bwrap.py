@@ -3,7 +3,7 @@ import os
 import subprocess
 
 from agtbox import core
-from agtbox.mounts import SANDBOX, Mount
+from agtbox.mounts import SANDBOX, Mount, is_within
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -44,6 +44,22 @@ def ensure_identity_files():
 
     sync_file("passwd", "/etc/passwd", passwd_lines)
     sync_file("group", "/etc/group", groups)
+
+
+def parent_dirs(mounts):
+    """The folders bwrap would create in its throwaway root to reach each entry:
+    ancestors that are neither an entry nor under a bind, parent first."""
+    dsts = {m.dst for m in mounts}
+    covers = [m.dst for m in mounts if m.kind in ("rw", "ro", "dev", "proc")]
+    out = []
+    for m in mounts:
+        d = os.path.dirname(m.dst)
+        while d != "/":
+            if d not in dsts and d not in out and not any(
+                    d == c or is_within(d, c) for c in covers):
+                out.append(d)
+            d = os.path.dirname(d)
+    return sorted(out, key=lambda p: p.split("/"))
 
 
 class Bwrap(Sandbox):
@@ -88,7 +104,8 @@ class Bwrap(Sandbox):
         ensure_identity_files()
 
     def base_args(self, env_pairs, mounts):
-        bw = ["--clearenv", *self.mount_args(mounts),
+        dirs = [a for d in parent_dirs(mounts) for a in ("--perms", "0500", "--dir", d)]
+        bw = ["--clearenv", *dirs, *self.mount_args(mounts),
               "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
         bw += self.fmt_env(env_pairs)
         return bw

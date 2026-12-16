@@ -73,6 +73,39 @@ class Render(unittest.TestCase):
         self.assertEqual(b.fmt_mount(Mount("/alias", "symlink", "../target")),
                          ["--symlink", "../target", "/alias"])
 
+    def test_bwrap_parent_dirs_only_uncovered_parents_first(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        mounts = sort_mounts([Mount("/usr", "ro", "/usr"), Mount("/mnt/a/proj", "rw", "/mnt/a/proj"),
+                              Mount("/h", "rw", "/box"), Mount("/h/x", "ro", "/x"),
+                              Mount("/pe/proj5", "symlink", "/t"), Mount("/proc", "proc")])
+        self.assertEqual(parent_dirs(mounts), ["/mnt", "/mnt/a", "/pe"])
+
+    def test_bwrap_perms_dirs_precede_mounts(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
+        self.assertEqual(args[1:9], ["--perms", "0500", "--dir", "/mnt",
+                                     "--perms", "0500", "--dir", "/mnt/a"])
+        self.assertLess(args.index("/mnt/a"), args.index("--bind"))
+
+    def test_bwrap_link_text_is_one_argv_element(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        self.assertEqual(Bwrap().fmt_mount(Mount("/alias", "symlink", "-x y\nz")),
+                         ["--symlink", "-x y\nz", "/alias"])
+
+    def test_bootstrap_warns_and_skips_an_entry_in_the_way(self):
+        from agtbox.symlinks import bootstrap
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        os.mkdir(f"{root}/var")
+        os.symlink("/other", f"{root}/img")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            bootstrap([("/var", "/x"), ("/img", "/x"), ("/new/l", "/x")], root=root)
+        self.assertEqual(err.getvalue().count("warning"), 2)
+        self.assertTrue(os.path.isdir(f"{root}/var"))
+        self.assertEqual(os.readlink(f"{root}/img"), "/other")
+        self.assertEqual(os.readlink(f"{root}/new/l"), "/x")
+
     def test_podman_renders_binds_only(self):
         from agtbox.sandboxes.podman import Podman
         p = Podman()

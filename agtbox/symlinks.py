@@ -138,13 +138,21 @@ def place(root, rel, target, *, rootfs_only=False):
         os.close(fd)
 
 
+def bootstrap(pairs, root="/"):
+    """Rootfs mode: place each (dst, target) under `root`; warn on a skip."""
+    for dst, target in pairs:
+        try:
+            placed = place(root, dst.lstrip("/"), target, rootfs_only=True)
+        except OSError as e:
+            sys.exit(f"Error: cannot place symlink {dst}: {e}")
+        if not placed:
+            print(f"Agent Box: warning: {dst} already exists in the image; "
+                  f"symlink to {target} not placed", file=sys.stderr)
+
+
 if __name__ == "__main__":
     count = int(sys.argv[1])
     pairs = sys.argv[2:2 + count * 2]
-    for dst, target in zip(pairs[::2], pairs[1::2]):
-        try:
-            place("/", dst.lstrip("/"), target, rootfs_only=True)
-        except OSError as e:
-            sys.exit(f"Error: cannot place symlink {dst}: {e}")
+    bootstrap(list(zip(pairs[::2], pairs[1::2])))
     command = sys.argv[2 + count * 2:]
     os.execvp(command[0], command)
