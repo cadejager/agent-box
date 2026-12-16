@@ -1,6 +1,21 @@
-import importlib.util, os, shutil, tempfile, unittest
+import importlib.util
+import io
+import os
+import shutil
+import stat
+import tempfile
+import unittest
 from pathlib import Path
+from unittest import mock
+
 import agtbox.core as _canon_core
+
+
+def quiet_stderr(test):
+    """Swallow the expected error/warning text so the suite's output stays clean."""
+    patch = mock.patch("sys.stderr", io.StringIO())
+    patch.start()
+    test.addCleanup(patch.stop)
 
 
 def fresh_core(home):
@@ -35,21 +50,32 @@ class _HomeCase(unittest.TestCase):
 
 
 class Constants(unittest.TestCase):
-    def test_arch_namespaced_paths(self):
+    def test_normalize_arch(self):
+        self.assertEqual(_canon_core.normalize_arch("arm64"), "aarch64")
+        self.assertEqual(_canon_core.normalize_arch("aarch64"), "aarch64")
+        self.assertEqual(_canon_core.normalize_arch("x86_64"), "x86_64")
+
+    def test_path_id_shape(self):
+        d = Path(tempfile.mkdtemp()) / "my proj"
+        d.mkdir()
+        self.addCleanup(shutil.rmtree, d.parent, ignore_errors=True)
+        pid = _canon_core.path_id(str(d), "_")
+        self.assertRegex(pid, r"^my_proj_[0-9a-f]{12}$")
+        self.assertEqual(_canon_core.path_id(str(d), "-")[:-13], "my_proj")
+
+    def test_home_layout_constants(self):
         home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         c = fresh_core(home)
-        arch = os.uname().machine
-        self.assertEqual(c.AGENT_TOOLS, f"{home}/.local/share/agent-box/{arch}")
-        self.assertEqual(c.AGENT_CONFIG, f"{home}/.config/agent-box")
-        self.assertEqual(c.AGENT_STATE, f"{home}/.local/state/agent-box")
-        self.assertEqual(c.AGENT_CACHE, f"{home}/.cache/agent-box")
+        self.assertEqual(c.AGENT_BOX, f"{home}/.agent-box")
+        self.assertEqual(c.DEFAULT_HOME, f"{home}/.agent-box/home")
+        self.assertEqual(c.STAMP, f"{home}/.local/lib/agent-box.stamp")
 
-
-class BindType(unittest.TestCase):
-    def test_defaults_to_dir(self):
-        from agtbox.core import Bind
-        b = Bind("/src", "/dst")
-        self.assertEqual((b.src, b.dst, b.kind), ("/src", "/dst", "dir"))
+    def test_old_dirs_and_bind_helpers_are_gone(self):
+        for gone in ("AGENT_TOOLS", "AGENT_CONFIG", "AGENT_STATE", "AGENT_CACHE",
+                     "SHARED_BINDS", "claude_binds", "skill_bind", "ensure_sources",
+                     "Bind", "normalize_paths"):
+            self.assertFalse(hasattr(_canon_core, gone), gone)
 
 
 class Helpers(unittest.TestCase):
@@ -62,6 +88,7 @@ class Helpers(unittest.TestCase):
 
     def test_arch_names_unsupported_exits(self):
         from agtbox import core
+        quiet_stderr(self)
         with self.assertRaises(SystemExit):
             core.arch_names("riscv64")
 
@@ -71,74 +98,97 @@ class Helpers(unittest.TestCase):
 
 
 class ResolveEnv(unittest.TestCase):
-    def test_generic_plus_harness_forward_only_when_set(self):
+    def resolve(self, *layers, host=None):
         from agtbox import core
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-        os.environ["LANG"] = "en_US.UTF-8"
-        pairs = dict(core.resolve_env(["ANTHROPIC_API_KEY"], ["X=1"]))
-        self.assertEqual(pairs["LANG"], "en_US.UTF-8")   # generic forward, set
-        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # harness forward, unset
-        self.assertEqual(pairs["X"], "1")                 # harness literal
-        os.environ["ANTHROPIC_API_KEY"] = "sek"
-        pairs = dict(core.resolve_env(["ANTHROPIC_API_KEY"], []))
+        from agtbox.config import ConfigFile
+        files = [ConfigFile(path=f"f{i}", env=list(e)) for i, e in enumerate(layers)]
+        host = host or {}
+        with mock.patch.dict(os.environ, {k: v for k, v in host.items() if v is not None}):
+            for k in [k for k, v in host.items() if v is None]:
+                os.environ.pop(k, None)   # None = unset on the host
+            return core.resolve_env(files)
+
+    def test_pass_only_when_set(self):
+        pairs = dict(self.resolve(["ANTHROPIC_API_KEY", "X=1"],
+                                  host={"ANTHROPIC_API_KEY": None, "LANG": "en_US.UTF-8",
+                                        "HTTPS_PROXY": "http://p"}))
+        self.assertNotIn("LANG", pairs)                   # no generic list in code
+        self.assertNotIn("HTTPS_PROXY", pairs)
+        self.assertNotIn("ANTHROPIC_API_KEY", pairs)      # pass, unset
+        self.assertEqual(pairs["X"], "1")                 # set
+        pairs = dict(self.resolve(["ANTHROPIC_API_KEY"], host={"ANTHROPIC_API_KEY": "sek"}))
         self.assertEqual(pairs["ANTHROPIC_API_KEY"], "sek")
+        self.assertNotIn("E", dict(self.resolve(["E"], host={"E": ""})))  # empty = unset
+
+    def test_config_entries(self):
+        pairs = dict(self.resolve([], ["X=1"], ["Y"], host={"Y": "v"}))
+        self.assertEqual((pairs["X"], pairs["Y"]), ("1", "v"))
+
+    def test_higher_layer_wins(self):
+        self.assertEqual(dict(self.resolve(["X=1"], ["X=2"]))["X"], "2")
+        self.assertNotIn("X", dict(self.resolve(["X=1"], ["X"], host={"X": None})))
+
+    def test_project_overrides_builtin(self):
+        pairs = dict(self.resolve(["LANG"], ["LANG=C"], host={"LANG": "en_US.UTF-8"}))
+        self.assertEqual(pairs["LANG"], "C")
+
+    def test_empty_value_and_equals_in_value(self):
+        pairs = dict(self.resolve(["X=", "Y=a=b"]))
+        self.assertEqual((pairs["X"], pairs["Y"]), ("", "a=b"))
+
+    def test_agent_env_first_no_dupes(self):
+        from agtbox import core
+        pairs = self.resolve(["A=1"], ["LANG=C", "B", "A=2"], host={"B": "2"})
+        self.assertEqual(pairs[:len(core.AGENT_ENV)], [core._kv(e) for e in core.AGENT_ENV])
+        names = [k for k, _ in pairs]
+        self.assertEqual(len(names), len(set(names)))
 
 
-class EnsureSources(_HomeCase):
-    def test_creates_dirs_seeds_json_and_git_and_chmods_ssh(self):
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        binds = [
-            c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-            c.Bind(f"{cfg}/git/config", f"{home}/.config/git/config", "seed"),
-            *c.SHARED_BINDS,
-        ]
-        c.ensure_sources(binds)
-        self.assertEqual((cfg / "claude.json").read_text(), "{}")
-        self.assertTrue((cfg / "git/config").is_file())
-        self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
-
-    def test_existing_file_bind_not_clobbered(self):
-        # A file bind is seeded '{}' only when ABSENT -- an existing one (e.g. a real
-        # claude.json holding the user's login) must be left untouched, or every
-        # launch would wipe their session.
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        cfg.mkdir(parents=True)
-        (cfg / "claude.json").write_text('{"real":"login-state"}')
-        # SHARED_BINDS included so ensure_sources runs its full path (it always gets
-        # the shared binds); the point is the existing claude.json survives.
-        c.ensure_sources([c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-                          *c.SHARED_BINDS])
-        self.assertEqual((cfg / "claude.json").read_text(), '{"real":"login-state"}')
-
-    def test_empty_file_bind_is_reseeded(self):
-        # A 0-byte claude.json is not valid JSON and holds nothing worth keeping.
-        home = self._home()
-        c = fresh_core(home)
-        cfg = home / ".config/agent-box"
-        cfg.mkdir(parents=True)
-        (cfg / "claude.json").touch()
-        c.ensure_sources([c.Bind(f"{cfg}/claude.json", f"{home}/.claude.json", "file"),
-                          *c.SHARED_BINDS])
-        self.assertEqual((cfg / "claude.json").read_text(), "{}")
-
-    def test_normalize_rw_wins_over_ro_with_warning(self):
+class EnsurePlaceholders(_HomeCase):
+    def test_created_0000_and_rechmodded(self):
         c = fresh_core(self._home())
-        d = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        app, _, ro = c.normalize_paths(str(d), [str(d)], [str(d)])
-        self.assertEqual(ro, [])   # ro dropped because also rw
+        c.ensure_agent_box()
+        c.ensure_placeholders()
+        for p, isdir in ((c.HIDDEN_DIR, True), (c.HIDDEN_FILE, False)):
+            st = os.lstat(p)
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0)
+            self.assertEqual(stat.S_ISDIR(st.st_mode), isdir)
+        os.chmod(c.HIDDEN_DIR, 0o755)
+        os.chmod(c.HIDDEN_FILE, 0o644)
+        c.ensure_placeholders()
+        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_DIR).st_mode), 0)
+        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_FILE).st_mode), 0)
+        os.chmod(c.HIDDEN_DIR, 0o700)  # so cleanup can remove it
 
-    def test_normalize_dedups_repeated_volumes(self):
+    def test_symlink_or_wrong_type_refused(self):
+        quiet_stderr(self)
         c = fresh_core(self._home())
-        d = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        _, vols, ro = c.normalize_paths(str(d), [str(d), str(d)], [str(d), str(d)])
-        self.assertEqual(vols, [os.path.realpath(str(d))])   # repeated -w collapsed to one
-        self.assertEqual(ro, [])                             # ...and ro-that-is-also-rw dropped
+        c.ensure_agent_box()
+        os.symlink("/tmp", c.HIDDEN_DIR)
+        with self.assertRaises(SystemExit):
+            c.ensure_placeholders()
+        os.unlink(c.HIDDEN_DIR)
+        os.unlink(c.HIDDEN_FILE)
+        os.mkdir(c.HIDDEN_FILE)
+        with self.assertRaises(SystemExit):
+            c.ensure_placeholders()
+
+
+class EnsureAgentBox(unittest.TestCase):
+    def test_created_or_existing_dir_ends_up_0700(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        box = tmp / ".agent-box"
+        old = os.umask(0)
+        try:
+            with mock.patch.object(_canon_core, "AGENT_BOX", str(box)):
+                self.assertEqual(_canon_core.ensure_agent_box(), str(box))
+                self.assertEqual(box.stat().st_mode & 0o777, 0o700)
+                box.chmod(0o755)
+                _canon_core.ensure_agent_box()
+                self.assertEqual(box.stat().st_mode & 0o777, 0o700)
+        finally:
+            os.umask(old)
 
 
 if __name__ == "__main__":
@@ -146,19 +196,20 @@ if __name__ == "__main__":
 
 
 class AgentEnv(unittest.TestCase):
-    def test_pip_prefix_absent_and_uv_python_dirs_present(self):
-        keys = [e.partition("=")[0] for e in _canon_core.AGENT_ENV]
-        self.assertNotIn("PIP_PREFIX", keys)   # it overrides venvs
-        self.assertIn("PYTHONUSERBASE", keys)
-        env = dict(e.partition("=")[::2] for e in _canon_core.AGENT_ENV)
-        self.assertEqual(env["UV_PYTHON_INSTALL_DIR"], f"{_canon_core.AGENT_TOOLS}/uv/python")
-        self.assertEqual(env["UV_PYTHON_BIN_DIR"], f"{_canon_core.AGENT_TOOLS}/bin")
+    def test_short_base_env(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        c = fresh_core(home)
+        self.assertEqual(c.AGENT_ENV, [f"HOME={home}", f"PATH={home}/.local/bin:/usr/bin:/bin",
+                                       "PIP_BREAK_SYSTEM_PACKAGES=1"])
 
 
-class SkillBind(_HomeCase):
-    def test_skill_bind_shape_and_source_exists(self):
-        b = _canon_core.skill_bind("/h/.claude/skills")
-        self.assertEqual((b.dst, b.kind), ("/h/.claude/skills/agent-box", "ro"))
+class SkillMount(_HomeCase):
+    def test_skill_mount_shape_and_source_exists(self):
+        from agtbox.mounts import SKILL, skill_mount
+        b = skill_mount(".claude/skills")
+        self.assertEqual(b.dst, f"{_canon_core.HOME}/.claude/skills/agent-box")
+        self.assertEqual((b.kind, b.layer), ("ro", SKILL))
         self.assertEqual(b.src, _canon_core.SKILL_SRC)
         self.assertTrue(os.path.isfile(os.path.join(b.src, "SKILL.md")))
 
@@ -166,23 +217,6 @@ class SkillBind(_HomeCase):
         text = Path(_canon_core.SKILL_SRC, "SKILL.md").read_text()
         front = text.split("---")[1]
         self.assertIn(f"name: {_canon_core.SKILL_NAME}\n", front)
-        desc = [l for l in front.splitlines() if l.startswith("description:")][0]
+        desc = next(l for l in front.splitlines() if l.startswith("description:"))
         # an unquoted ": " inside a plain YAML scalar is a parse error
         self.assertNotIn(": ", desc[len("description:"):].replace('"', ""))
-
-    def test_ensure_sources_ro_existing_is_left_alone_missing_exits(self):
-        home = self._home()
-        c = fresh_core(home)
-        src = home / "skill"
-        src.mkdir()
-        c.ensure_sources([c.Bind(str(src), "/x", "ro"), *c.SHARED_BINDS])
-        self.assertEqual(list(src.iterdir()), [])          # not seeded or modified
-        with self.assertRaises(SystemExit):
-            c.ensure_sources([c.Bind(str(home / "nope"), "/y", "ro"), *c.SHARED_BINDS])
-        self.assertFalse((home / "nope").exists())          # and not created
-
-    def test_ensure_sources_creates_arch_cache_dir(self):
-        home = self._home()
-        c = fresh_core(home)
-        c.ensure_sources([c.Bind(f"{c.AGENT_CACHE}/{c.ARCH}/opencode", "/x"), *c.SHARED_BINDS])
-        self.assertTrue((Path(c.AGENT_CACHE) / c.ARCH / "opencode").is_dir())

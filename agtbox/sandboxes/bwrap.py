@@ -1,37 +1,32 @@
 import grp
 import os
 import subprocess
+
 from agtbox import core
+from agtbox.mounts import SANDBOX, Mount
 from agtbox.sandboxes.base import Sandbox
 
 
 def ensure_identity_files():
-    """Generate synthetic passwd/group files in AGENT_STATE for LDAP-backed users,
-    which bwrap binds over /etc/passwd and /etc/group so the sandbox can resolve the
-    invoking user/groups. Only appends the current user/groups when missing from the
-    host files. bwrap-only -- podman resolves identity from the image/host mapping."""
-    os.makedirs(core.AGENT_STATE, exist_ok=True)
+    """Write ~/.agent-box/{passwd,group}: the host's files plus the current user
+    and groups when missing (e.g. LDAP users), bound over /etc/{passwd,group}."""
+    core.ensure_agent_box()
 
     def sync_file(filename, host_path, current_lines):
-        dst = f"{core.AGENT_STATE}/{filename}"
         try:
             with open(host_path, "r") as f:
                 content = f.read().splitlines()
         except OSError:
             content = []
-
         for line, marker in current_lines:
             if not any(existing.startswith(f"{marker}:") for existing in content):
                 content.append(line)
-
-        with open(dst, "w") as f:
-            f.write("\n".join(content) + "\n")
+        core.replace_file(core.AGENT_BOX, filename, "\n".join(content) + "\n")
 
     username = os.environ.get("USER") or str(os.getuid())
     shell = os.environ.get("SHELL") or "/bin/bash"
 
     passwd_lines = [
-        # core.HOME is the module constant (os.environ["HOME"], validated at import).
         (f"{username}:x:{os.getuid()}:{os.getgid()}::{core.HOME}:{shell}", username),
     ]
 
@@ -61,51 +56,49 @@ class Bwrap(Sandbox):
             out += ["--setenv", k, v]
         return out
 
-    def fmt_bind(self, src, dst, ro):
-        return ["--ro-bind" if ro else "--bind", src, dst]
+    def mount_entries(self):
+        """The system dirs, read-only; resolv.conf's real path and the SLES CA store
+        so the /etc symlinks into /run and /var resolve."""
+        def ro(path, src=None, optional=False):
+            return Mount(path, "ro", src or path, SANDBOX, self.name, optional)
+        out = [ro("/usr"), ro("/etc")]
+        resolv = os.path.realpath("/etc/resolv.conf")
+        if resolv != "/etc/resolv.conf":
+            out.append(ro(resolv, optional=True))
+        out += [ro("/etc/passwd", f"{core.AGENT_BOX}/passwd"),
+                ro("/etc/group", f"{core.AGENT_BOX}/group"),
+                ro("/var/lib/ca-certificates", optional=True)]
+        out += [ro(p, optional=True) for p in ("/bin", "/sbin", "/lib", "/lib64")]
+        out += [Mount("/dev", "dev", None, SANDBOX, self.name),
+                Mount("/proc", "proc", None, SANDBOX, self.name)]
+        return out
+
+    def fmt_mount(self, m):
+        if m.kind == "dev":
+            return ["--dev", m.dst]
+        if m.kind == "proc":
+            return ["--proc", m.dst]
+        if m.kind == "rw":
+            return ["--bind", m.src, m.dst]
+        return ["--ro-bind-try" if m.optional else "--ro-bind", m.src, m.dst]
 
     def prepare(self, ctx):
         ensure_identity_files()
 
-    def base_args(self, env_pairs):
-        resolv = os.path.realpath("/etc/resolv.conf")
-        bw = [
-            "--clearenv",
-            "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
-            "--ro-bind-try", resolv, resolv,
-            "--ro-bind-try", "/udsl", "/udsl",
-            "--ro-bind", f"{core.AGENT_STATE}/passwd", "/etc/passwd",
-            "--ro-bind", f"{core.AGENT_STATE}/group", "/etc/group",
-            "--ro-bind-try", "/var/lib/ca-certificates", "/var/lib/ca-certificates",
-            "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin",
-            "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
-            "--ro-bind-try", "/opt", "/opt", "--ro-bind-try", "/cpe", "/cpe",
-            "--ro-bind-try", "/uenv", "/uenv",
-            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-            "--tmpfs", core.HOME,
-            "--bind", core.AGENT_TOOLS, core.AGENT_TOOLS,
-            "--bind", core.AGENT_CACHE, core.AGENT_CACHE,
-            "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-        ]
+    def base_args(self, env_pairs, mounts):
+        bw = ["--clearenv", *self.mount_args(mounts),
+              "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
         bw += self.fmt_env(env_pairs)
         return bw
 
-    def build_run_argv(self, ctx, cmd=None, tty=None):
-        # tty is accepted for interface parity: bwrap never allocates a terminal.
-        bw = self.base_args(ctx.env)
-        bw += ["--bind", ctx.app_dir, ctx.app_dir, "--chdir", ctx.app_dir]
-        bw += self.bind_args(ctx)
+    def build_run_argv(self, ctx, cmd=None, tty=None):  # bwrap never allocates a TTY
+        bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.app_dir]
         return ["bwrap", *bw, "--", *(cmd or self.command(ctx))]
 
     def install_machine(self):
-        return os.uname().machine        # bwrap is Linux-only: host arch == run arch
+        return os.uname().machine
 
-    def install(self, script, pairs):
-        # Run the install in a nested bwrap with the SAME locked-down base as a real
-        # run, over a minimal env (no project/config binds). `pairs` is the fully
-        # resolved install env from ensure_tools, so no env assembly here. Generate
-        # the identity files ourselves so install never depends on prepare() first --
-        # base_args binds AGENT_STATE/passwd, which must exist.
+    def install(self, ctx, script, pairs):
         ensure_identity_files()
-        bw = self.base_args(list(pairs))
+        bw = self.base_args(list(pairs), ctx.install_mounts)
         subprocess.run(["bwrap", *bw, "--", "/usr/bin/bash", "-c", script], check=True)

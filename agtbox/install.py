@@ -5,18 +5,13 @@ import textwrap
 from agtbox import core, releases
 
 _SCRIPT = r'''set -euo pipefail
-mkdir -p "${AGT_TOOLS}/node" "${AGT_TOOLS}/bin"
+mkdir -p "${AGT_PREFIX}/bin" "$(dirname "${AGT_STAMP}")"
 WORK=$(mktemp -d)
 trap 'rm -rf "${WORK}"' EXIT
 
 @CONSTS@
 
-# One resolver for every tool (modes documented on releases.Release). In redirect
-# mode the tag must look like a version, so a landing page that isn't a release
-# (e.g. a repo with no releases) fails here rather than as a confusing 404 later.
-# JSON mode: rows may be a dict or a list; `where` optionally names a key the
-# chosen row must have truthy (node's "lts"). python3 stderr is dropped so a
-# blocked host yields our warning, not a traceback.
+# Print a tool's version (modes documented on releases.Release).
 resolve() {  # api  where_key  field
   [ -z "$1" ] && return 0
   if [ -z "$3" ]; then
@@ -52,11 +47,16 @@ _download() {  # url  dest  [extra tar args...]
   curl -fsSL "$url" | tar "$taropt" "$@" -C "$dest"
 }
 
-_try_tree() {  # api where field url_tmpl dest
-  local ver url
+_try_tree() {  # api where field url_tmpl workdir dest keep clean
+  local ver url d k
   ver=$(resolve "$1" "$2" "$3") || return 1
   url=$(_subst "$4" "$ver") || return 1
-  _download "$url" "$5" --strip-components=1
+  _download "$url" "$5" --strip-components=1 || return 1
+  for d in $8; do rm -rf "${6:?}/${d}"; done
+  mkdir -p "$6"
+  for k in $7; do
+    if [ -e "${5}/${k}" ]; then cp -a "${5}/${k}" "${6}/" || return 1; fi
+  done
 }
 
 _try_bins() {  # api where field url_tmpl dir  src:dst...
@@ -68,40 +68,24 @@ _try_bins() {  # api where field url_tmpl dir  src:dst...
   for pair in "$@"; do
     src=$(_subst "${pair%%:*}" "$ver")
     dst=${pair##*:}
-    install -m755 "${dir}/${src}" "${AGT_TOOLS}/bin/${dst}" || return 1
+    install -m755 "${dir}/${src}" "${AGT_PREFIX}/bin/${dst}" || return 1
   done
 }
 
-# The blocked-host hint is derived from the first URL fetched (the API, else the
-# download URL) so it cannot drift from the URL it describes.
-_warn_skip() {  # name  url
-  local host=${2#https://}; host=${host%%/*}
-  echo "Agent Box: WARNING -- $1 install failed (${host} blocked?); skipping." >&2
-  skipped="${skipped} $1"
-}
-
-_fail() {  # name  url
-  local host=${2#https://}; host=${host%%/*}
-  echo "Agent Box: ERROR -- $1 install failed (${host} unreachable?)." >&2
-}
-
-install_tree() {  # name required api where field url dest
-  local name=$1 req=$2; shift 2
+# Install one tool with `_try_tree` or `_try_bins`. A failure stops the install
+# when the tool is required; otherwise it warns and skips the tool. The hint names
+# the host of the first URL fetched (the API, else the download URL).
+install_tool() {  # name required tree|bins api where field url args...
+  local name=$1 req=$2 mode=$3 api=$4 where=$5 field=$6 tmpl=$7; shift 7
   echo "Agent Box: installing ${name}..." >&2
-  _try_tree "$@" && return 0
-  if [ "$req" = required ]; then _fail "$name" "${1:-$4}"; return 1; fi
-  _warn_skip "$name" "${1:-$4}"
-  return 0
-}
-
-install_bins() {  # name required api where field url src:dst...
-  local name=$1 req=$2; shift 2
-  local api=$1 where=$2 field=$3 tmpl=$4; shift 4
-  echo "Agent Box: installing ${name}..." >&2
-  _try_bins "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$@" && return 0
-  if [ "$req" = required ]; then _fail "$name" "${api:-$tmpl}"; return 1; fi
-  _warn_skip "$name" "${api:-$tmpl}"
-  return 0
+  "_try_${mode}" "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$@" && return 0
+  local host=${api:-$tmpl}; host=${host#https://}; host=${host%%/*}
+  if [ "$req" = required ]; then
+    echo "Agent Box: ERROR -- ${name} install failed (${host} unreachable?)." >&2
+    return 1
+  fi
+  echo "Agent Box: WARNING -- ${name} install failed (${host} blocked?); skipping." >&2
+  skipped="${skipped} ${name}"
 }
 
 if [ "${AGT_DO_CORE}" = "1" ]; then
@@ -110,27 +94,18 @@ if [ "${AGT_DO_CORE}" = "1" ]; then
   if [ -n "${skipped}" ]; then
     echo "Agent Box: core toolchain ready; skipped:${skipped} (retry later with -u)." >&2
   fi
-  # .stamp marks the core toolchain as installed. Written here -- after the core
-  # block, before the npm step -- so a failed harness `npm install` can't force a full
-  # node re-download next run (the npm step is separately gated by the harness bin's
-  # presence). With set -e, a failed core install aborts before this line.
-  date > "${AGT_TOOLS}/.stamp"
+  date > "${AGT_STAMP}"  # the core toolchain is installed
 fi
 
 if [ -n "${AGT_NPM_PKGS}" ]; then
-  if [ -n "${AGT_NPM_REMOVE:-}" ]; then
-    "${AGT_TOOLS}/node/bin/npm" uninstall -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_REMOVE}
-  fi
   echo 'Agent Box: installing the harness CLI...' >&2
-  "${AGT_TOOLS}/node/bin/npm" install -g --prefix "${AGT_TOOLS}" --no-fund --no-audit ${AGT_NPM_PKGS}
+  "${AGT_PREFIX}/bin/npm" install -g --prefix "${AGT_PREFIX}" --no-fund --no-audit ${AGT_NPM_PKGS}
 fi
 '''
 
 
 def install_script(machine):
-    """The install script for `machine`, assembled from the releases table. Arch is
-    substituted here, so no arch env var crosses into the sandbox; only @VER@ and
-    @VERNOV@ are left for bash, since the version is resolved inside the sandbox."""
+    """The install script for `machine`, assembled from the releases table."""
     consts, calls = releases.render(machine)
     return (_SCRIPT
             .replace("@CONSTS@", consts)
@@ -139,34 +114,22 @@ def install_script(machine):
 
 def agt_env(harness, do_core):
     return [
-        ("AGT_TOOLS", core.AGENT_TOOLS),
+        ("AGT_PREFIX", f"{core.HOME}/.local"),
+        ("AGT_STAMP", core.STAMP),
         ("AGT_NPM_PKGS", " ".join(harness.packages)),
-        ("AGT_NPM_REMOVE", " ".join(harness.obsolete_packages)),
         ("AGT_DO_CORE", "1" if do_core else "0"),
     ]
 
 
-def install_env(harness, do_core):
-    """Resolve the install env once, here (not in the sandbox). The same for every
-    sandbox: AGENT_ENV (the npm/pip/uv routing into the mounted toolchain) + the
-    generic proxy/locale forwards WHEN set on the host -- so the install's downloads
-    work behind a proxy on either sandbox -- plus the AGT_* inputs. `resolve_env([],
-    [])` is exactly that: no harness-specific API/config vars, which the install never
-    needs (it downloads node + npm packages, it doesn't run the harness). An unset
-    forward is omitted, so this is a no-op on a machine with no proxy exported."""
-    return list(core.resolve_env([], [])) + agt_env(harness, do_core)
-
-
-def ensure_tools(harness, sandbox, force):
-    """Install on first use (or -u). Core toolchain gated by .stamp; the launched
-    harness's packages gated by its bin presence (lexists -- presence only). The
-    sandbox supplies the run arch and runs the install; this fn owns the env."""
-    stamp = os.path.exists(f"{core.AGENT_TOOLS}/.stamp")
-    bin_present = os.path.lexists(harness.bin)
-    if not (force or not stamp or not bin_present):
+def ensure_tools(ctx, sandbox, force):
+    """Install the core toolchain if its stamp is missing, and the harness's
+    packages if its binary is missing; both with -u (`force`). The install gets
+    the run's env plus the AGT_* inputs."""
+    home, harness = ctx.home, ctx.harness
+    stamp = os.path.exists(home.host_path(core.STAMP))
+    bin_present = os.path.lexists(home.host_path(harness.bin))
+    if stamp and bin_present and not force:
         return
-    print(f"Agent Box: setting up the toolchain in {core.AGENT_TOOLS} (one-time)...", file=sys.stderr)
-    do_core = force or not stamp
-    machine = sandbox.install_machine()
-    pairs = install_env(harness, do_core)
-    sandbox.install(install_script(machine), pairs)
+    print(f"Agent Box: setting up the toolchain in {home.root} (one-time)...", file=sys.stderr)
+    pairs = list(ctx.env) + agt_env(harness, do_core=force or not stamp)
+    sandbox.install(ctx, install_script(sandbox.install_machine()), pairs)

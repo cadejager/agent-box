@@ -4,26 +4,18 @@ from agtbox import core
 
 
 class Harness(ABC):
-    """One AI coding CLI. Subclasses set `name` and override what they need.
-    The sequence defaults are tuples (immutable) so the shared class-level default
-    can't be mutated in place and leak between harnesses."""
+    """One AI coding CLI. Subclasses set `name` and override what they need."""
     name = ""
-    packages = ()
-    obsolete_packages = ()
-    default_args = ()
-    setup_args = ()
-    env_forward = ()
-    env_literal = ()
+    packages = ()       # npm packages installed globally into ~/.local
+    default_args = ()   # passed before the user's args
+    setup_args = ()     # `bin *setup_args` runs in the sandbox before every launch
+    skills_dir = ""     # home-relative dir the bundled skill is mounted into ("" = none)
 
     @property
     def bin(self):
-        return f"{core.AGENT_TOOLS}/bin/{self.name}"
-
-    @property
-    def binds(self):
-        return []
+        return f"{core.HOME}/.local/bin/{self.name}"
 
     def run(self, sandbox, ctx):
-        """Run setup and the harness. Plugins may wrap this lifetime in a lock."""
+        """Run setup, then exec the harness."""
         sandbox.run_setup(ctx)
         sandbox.run(ctx)

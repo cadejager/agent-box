@@ -1,0 +1,267 @@
+import io
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from agtbox.config import ConfigFile
+from agtbox.mounts import (
+    BUILTIN,
+    HOST,
+    PROJECT,
+    PROJECT_DIR,
+    SANDBOX,
+    SKILL,
+    USER,
+    Block,
+    Mount,
+    Plan,
+    blocks_from,
+    check_blocks,
+    is_within,
+    plan,
+    print_tree,
+)
+
+
+def M(dst, kind, src=None, **kw):
+    if src is None and kind in ("rw", "ro"):
+        src = dst
+    return Mount(dst=dst, kind=kind, src=src, **kw)
+
+
+class IsWithin(unittest.TestCase):
+    def test_is_within_by_components(self):
+        self.assertTrue(is_within("/a/b/c", "/a/b"))
+        self.assertFalse(is_within("/a/bc", "/a/b"))
+        self.assertFalse(is_within("/a/b", "/a/b"))
+        self.assertTrue(is_within("/x", "/"))
+        self.assertFalse(is_within("/", "/"))
+
+
+class Blocks(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, ignore_errors=True)
+
+    def test_layers_are_ordered(self):
+        self.assertEqual([BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, USER, SKILL],
+                         list(range(1, 8)))
+
+    def test_blocks_from_strips_star(self):
+        f = ConfigFile(path="c.json", block=["/a", "/b/*"])
+        self.assertEqual(blocks_from([f]), [Block("/a", False, "c.json"), Block("/b", True, "c.json")])
+
+    def test_block_equal_and_ancestors_refused_inside_allowed(self):
+        b = [Block("/h/.ssh", False, "c")]
+        for p in ["/h/.ssh", "/h", "/"]:
+            with self.subTest(p=p), self.assertRaises(SystemExit):
+                check_blocks([(p, "-r")], b)
+        check_blocks([("/h/.ssh/known_hosts", "-r"), ("/h/src", "-r"), ("/h/.sshx", "-r")], b)
+
+    def test_subtree_block_refuses_inside(self):
+        b = [Block("/h/.agent-box/config", True, "c")]
+        with self.assertRaises(SystemExit):
+            check_blocks([("/h/.agent-box/config/p.json", "-w")], b)
+        check_blocks([("/h/.agent-box/configx", "-w")], b)
+
+    def test_symlink_to_blocked_path_is_refused(self):
+        real = self.t / "home"
+        real.mkdir()
+        (self.t / "link").symlink_to(real)
+        with self.assertRaises(SystemExit):
+            check_blocks([(str(self.t / "link"), "-a")], [Block(str(real), False, "c")])
+
+    def test_symlinked_block_entry_is_matched_resolved(self):
+        real = self.t / "home"
+        real.mkdir()
+        (self.t / "linkhome").symlink_to(real)
+        with self.assertRaises(SystemExit):
+            check_blocks([(str(real), "-a")], [Block(str(self.t / "linkhome"), False, "c")])
+
+    def test_all_refusals_listed_with_origins(self):
+        b = [Block("/h/.ssh", False, "builtin.json")]
+        with self.assertRaises(SystemExit) as cm:
+            check_blocks([("/h", "-a"), ("/", "host.json")], b)
+        msg = str(cm.exception.code)
+        self.assertIn("refusing to mount /h (-a)", msg)
+        self.assertIn("refusing to mount / (host.json)", msg)
+        self.assertIn("/h/.ssh (builtin.json)", msg)
+        self.assertTrue(msg.startswith("Error: "))
+
+
+class Planner(unittest.TestCase):
+    def setUp(self):
+        self.T = T = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, T, ignore_errors=True)
+        for d in ["src/proj", "src/client-x", "cfg/gh", "own", "hd"]:
+            os.makedirs(f"{T}/{d}")
+        Path(f"{T}/cfg/gh/hosts.yml").write_text("token")
+        Path(f"{T}/hf").write_text("")
+        os.symlink(f"{T}/cfg", f"{T}/lnk")
+        self.OWN, self.HD, self.HF = f"{T}/own", f"{T}/hd", f"{T}/hf"
+
+    def plan(self, entries):
+        return plan(entries, [self.OWN], self.HD, self.HF)
+
+    def hidden(self, p):
+        return [m for m in p.mounts if m.hidden]
+
+    def test_sorted_parent_first_regardless_of_input_order(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src/proj", "rw", layer=USER, origin="-w"),
+                       M(f"{T}/src", "ro", layer=USER, origin="-r"),
+                       M("/dev", "dev", layer=SANDBOX)])
+        self.assertIsInstance(p, Plan)
+        self.assertEqual(sorted(m.dst for m in p.mounts), sorted(["/dev", f"{T}/src", f"{T}/src/proj"]))
+        dsts = [m.dst for m in p.mounts]
+        self.assertLess(dsts.index(f"{T}/src"), dsts.index(f"{T}/src/proj"))
+
+    def test_same_path_same_layer_errors(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/src", "rw", layer=USER, origin="-w"),
+                       M(f"{T}/src", "ro", layer=USER, origin="-r")])
+        self.assertIn("-w", str(cm.exception.code))
+        self.assertIn("-r", str(cm.exception.code))
+
+    def test_higher_layer_wins_same_path(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "rw", layer=BUILTIN), M(f"{T}/src", "ro", layer=USER)])
+        self.assertEqual([(m.dst, m.kind, m.layer) for m in p.mounts], [(f"{T}/src", "ro", USER)])
+
+    def test_hide_applied_under_host_bind(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "ro", layer=USER, origin="-r"),
+                       M(f"{T}/src/client-x", "hide", layer=USER, origin="-x")])
+        self.assertEqual([(m.dst, m.kind, m.src) for m in self.hidden(p)],
+                         [(f"{T}/src/client-x", "ro", self.HD)])
+
+    def test_hide_under_user_mount_replacing_a_builtin_one(self):
+        # -r ~/.cache over the built-in per-arch ~/.cache: the hide must see the
+        # user's (host) mount, not the built-in one it replaces.
+        T = self.T
+        os.makedirs(f"{T}/cache/foo")
+        p = self.plan([M(f"{T}/cache", "rw", src=self.OWN, layer=BUILTIN),
+                       M(f"{T}/cache", "ro", layer=USER, origin="-r"),
+                       M(f"{T}/cache/foo", "hide", layer=USER, origin="-x")])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cache/foo"])
+        self.assertEqual(p.warnings, [])
+
+    def test_file_hide_uses_hidden_file(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "ro", layer=USER),
+                       M(f"{T}/cfg/gh/hosts.yml", "hide", layer=USER, origin="-x")])
+        self.assertEqual([m.src for m in self.hidden(p)], [self.HF])
+
+    def test_hide_not_visible_is_skipped(self):
+        T = self.T
+        base = M(f"{T}/src", "rw", src=self.OWN, layer=BUILTIN)
+        p = self.plan([base, M(f"{T}/src/client-x", "hide", layer=USER, origin="-x")])
+        self.assertEqual(self.hidden(p), [])
+        self.assertEqual(len(p.warnings), 1)
+        p = self.plan([base, M(f"{T}/src/client-x", "hide", layer=BUILTIN, origin="c.json")])
+        self.assertEqual((self.hidden(p), p.warnings), ([], []))
+
+    def test_hide_with_nothing_mounted_is_skipped_silently_from_config(self):
+        p = self.plan([M(f"{self.T}/src/client-x", "hide", layer=BUILTIN, origin="c.json")])
+        self.assertEqual((p.mounts, p.warnings), ([], []))
+
+    def test_missing_hide_skipped(self):
+        T = self.T
+        ro = M(f"{T}/src", "ro", layer=USER)
+        p = self.plan([ro, M(f"{T}/src/nope", "hide", layer=USER, origin="-x")])
+        self.assertEqual((self.hidden(p), len(p.warnings)), ([], 1))
+        p = self.plan([ro, M(f"{T}/src/nope", "hide", layer=HOST, origin="c.json")])
+        self.assertEqual((self.hidden(p), p.warnings), ([], []))
+
+    def test_cli_hide_with_symlink_errors_config_hide_resolves(self):
+        T = self.T
+        ro = M(f"{T}/cfg", "ro", layer=USER)
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([ro, M(f"{T}/lnk/gh", "hide", layer=USER, origin="-x")])
+        self.assertIn(f"{T}/cfg/gh", str(cm.exception.code))
+        p = self.plan([ro, M(f"{T}/lnk/gh", "hide", layer=BUILTIN, origin="c.json")])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cfg/gh"])
+
+    def test_mount_inside_applied_lower_hide_errors(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/cfg", "ro", layer=USER),
+                       M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="c.json"),
+                       M(f"{T}/cfg/gh/hosts.yml", "ro", layer=PROJECT, origin="p.json")])
+        self.assertIn(f"{T}/cfg/gh", str(cm.exception.code))
+        self.assertIn("p.json", str(cm.exception.code))
+
+    def test_mount_at_hide_path_overrides_it(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "ro", layer=USER),
+                       M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="c.json"),
+                       M(f"{T}/cfg/gh", "ro", layer=PROJECT, origin="p.json")])
+        self.assertEqual(self.hidden(p), [])
+        self.assertIn(M(f"{T}/cfg/gh", "ro", layer=PROJECT, origin="p.json"), p.mounts)
+
+    def test_missing_rw_errors_missing_ro_warns_optional_silent(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/nope", "rw", layer=USER, origin="-w")])
+        self.assertIn("does not exist", str(cm.exception.code))
+        p = self.plan([M(f"{T}/nope", "ro", layer=USER, origin="-r")])
+        self.assertEqual(p.mounts, [])
+        self.assertIn("does not exist; skipping it", p.warnings[0])
+        p = self.plan([M(f"{T}/nope", "ro", layer=SANDBOX, optional=True)])
+        self.assertEqual((p.mounts, p.warnings), ([], []))
+
+    def test_missing_source_under_own_root_is_kept_not_created(self):
+        p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX)])
+        self.assertEqual((p.create, p.warnings, len(p.mounts)), ([], [], 1))
+
+    def test_builtin_mountpoint_in_host_tree_goes_to_create(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "ro", layer=USER),
+                       M(f"{T}/cfg/skills/agent-box", "ro", src=self.OWN, layer=SKILL)])
+        self.assertEqual(p.create, [f"{T}/cfg/skills/agent-box"])
+        self.assertEqual([m.dst for m in p.mounts], [f"{T}/cfg", f"{T}/cfg/skills/agent-box"])
+
+    def test_user_mountpoint_in_host_tree_errors(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/src", "ro", layer=USER, origin="-r"),
+                       M(f"{T}/src/new", "ro", src=f"{T}/cfg", layer=PROJECT, origin="p.json")])
+        self.assertIn("create it or mount something narrower", str(cm.exception.code))
+
+    def test_mountpoint_under_own_root_is_left_to_the_sandbox(self):
+        T = self.T
+        p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
+                       M("/sbx/home/p", "rw", src=f"{T}/src/proj", layer=PROJECT_DIR)])
+        self.assertEqual((p.create, len(p.mounts)), ([], 2))
+
+
+class Tree(unittest.TestCase):
+    def test_tree_indents_under_ancestor_entries(self):
+        p = Plan(mounts=[
+            Mount("/h", "rw", "/h/.agent-box/home", BUILTIN, "built-in"),
+            Mount("/h/src", "ro", "/h/src", USER, "-r"),
+            Mount("/h/src/x/y", "ro", "/h/.agent-box/hidden-dir", USER, "-x", hidden=True),
+            Mount("/proc", "proc", None, SANDBOX, "bwrap"),
+            Mount("/usr", "ro", "/usr", SANDBOX, "bwrap"),
+        ], create=["/h/.agent-box/home/src"], warnings=[])
+        out = io.StringIO()
+        print_tree(p, "/h", out)
+        rows = [re.split(r"\s{2,}", line.strip()) for line in out.getvalue().splitlines()]
+        lines = out.getvalue().splitlines()
+        self.assertEqual(rows[0], ["/h", "rw", "~/.agent-box/home", "built-in"])
+        self.assertTrue(lines[1].startswith("  src "))
+        self.assertEqual([c.strip() for c in rows[1]], ["src", "ro", "user"])
+        self.assertTrue(lines[2].startswith("    x/y "))
+        self.assertIn("hide (dir)", lines[2])
+        self.assertNotIn("hidden-dir", lines[2])
+        self.assertEqual([c.strip() for c in rows[3]], ["/proc", "proc", "sandbox"])
+        self.assertEqual([c.strip() for c in rows[4]], ["/usr", "ro", "sandbox"])
+        self.assertEqual(lines[-1].split(), ["create:", "~/.agent-box/home/src"])
+
+
+if __name__ == "__main__":
+    unittest.main()

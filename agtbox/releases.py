@@ -26,11 +26,11 @@ class Release:
       - empty: nothing to resolve; `url` is a version-free `releases/latest/download/`
         link (uv).
       - with `tag_field` empty: a `releases/latest` page whose redirect target ends
-        in the tag (gh, glab). This goes to the web host, so there is no separate API
-        host to allowlist and no api.github.com 60/hour anonymous rate limit.
+        in the tag (gh, glab).
       - with `tag_field` set: a JSON API, read by key (node). `where` names a key a
         row must have truthy to be chosen (node's "lts"); empty means the first row.
-    `dest` selects tree mode (extract in place, --strip-components=1); `bins` selects
+    `dest` selects tree mode (extract into a temp dir with --strip-components=1, drop
+    each `clean` path under dest, copy each `keep` dir into dest); `bins` selects
     bins mode ("src-in-tarball:dest-name"). Exactly one of the two is set.
     """
     name: str
@@ -41,6 +41,8 @@ class Release:
     required: bool = False
     dest: str = ""
     bins: tuple = ()
+    keep: tuple = ()    # tree mode: top-level dirs of the tarball copied into dest
+    clean: tuple = ()   # tree mode: paths under dest removed before the copy
 
 
 TOOLS = (
@@ -51,7 +53,9 @@ TOOLS = (
         where="lts",
         tag_field="version",
         url="https://nodejs.org/dist/@VER@/node-@VER@-linux-{narch}.tar.xz",
-        dest="${AGT_TOOLS}/node",
+        dest="${AGT_PREFIX}",
+        keep=("bin", "include", "lib", "share"),
+        clean=("lib/node_modules/npm", "include/node"),
     ),
     Release(
         name="uv",
@@ -78,11 +82,7 @@ TOOLS = (
 
 
 def render(machine):
-    """(constants block, call lines) for `machine`, arch already substituted.
-
-    Constants keep the long URL templates off the call lines so the generated
-    script stays readable when dumped or eyeballed.
-    """
+    """(constants block, call lines) for `machine`, arch already substituted."""
     names = core.arch_names(machine)
     consts, calls = [], []
     for t in TOOLS:
@@ -90,10 +90,12 @@ def render(machine):
         consts.append(f"readonly {up}_API='{t.api}'")
         consts.append(f"readonly {up}_URL='{t.url.format(**names)}'")
         req = "required" if t.required else "optional"
-        head = (f'{t.name} {req} "${up}_API" "{t.where}" "{t.tag_field}" "${up}_URL"')
+        mode = "tree" if t.dest else "bins"
+        head = (f'{t.name} {req} {mode} "${up}_API" "{t.where}" "{t.tag_field}" "${up}_URL"')
         if t.dest:
-            calls.append(f'install_tree {head} "{t.dest}"')
+            keep, clean = " ".join(t.keep), " ".join(t.clean)
+            calls.append(f'install_tool {head} "{t.dest}" "{keep}" "{clean}"')
         else:
             bins = " ".join(f'"{b.format(**names)}"' for b in t.bins)
-            calls.append(f"install_bins {head} {bins}")
+            calls.append(f"install_tool {head} {bins}")
     return "\n".join(consts), "\n".join(calls)

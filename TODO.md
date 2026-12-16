@@ -1,148 +1,173 @@
 # TODO — roadmap
 
-Four pieces of work (item 1 of the original five, the agents → harnesses
-rename, is done), agreed 2026-12-12, to be done **in this order**, each as its
-own design → plan → PR, likely by a different agent session on a different day.
-Each section records what was already decided or found, so a fresh session can
-start from here instead of re-deriving it. Anything marked **open** still needs a
-decision with Chris before planning. Check the code before trusting a file/line
-reference here — it may have moved.
+Four pieces of work left (the harnesses rename, the Agent Box home dir, mount
+ordering + hide + block + JSON config layers, and env in the config layers are
+done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
+fresh session can start from here instead of re-deriving it. Anything marked
+**open** still needs a decision with Chris before planning. Check the code
+before trusting a file/line reference here — it may have moved.
 
-Workflow per item: brainstorm the open questions → short design doc in
-`docs/superpowers/specs/` → plan → branch → PR. Tick the item off (or delete
-its section) in the same PR that lands it.
-
----
-
-## 1. Mount ordering + a "hide" mount
-
-**Why:** let a nested mount reliably override its parent (rw inside ro, ro
-inside rw), and add a mount kind that hides a path's contents entirely
-(e.g. mount `~` but hide `~/.ssh`). Item 3 depends on this.
-
-**Found:**
-- **Today's bug:** `Sandbox.bind_args` (`agtbox/sandboxes/base.py`) emits the
-  harness binds, then all `-w`, then all `-r`. So `-w ~/proj -r ~` works but
-  `-r ~ -w ~/proj` does not — the ro `~` is mounted last and covers `~/proj`,
-  making it read-only. bwrap applies mounts in argv order.
-- **podman** already sorts mounts parent-before-child regardless of flag order
-  (verified, podman 5.4.2).
-- Existing nested binds rely on order too: `core.skill_bind()` mounts one skill
-  dir ro *inside* the harness's rw skills dir.
-
-**Decided direction:** sort all mounts by destination path so a parent is
-always mounted before its children ("the inner path wins"), independent of
-the order flags are typed. Matches podman's behaviour and the mental model.
-
-**Hide mechanics (tested on this box, bwrap + rootless podman 5.4.2):**
-- file: bind `/dev/null` read-only over it (`--ro-bind /dev/null P` /
-  `-v /dev/null:P:ro`). Reads empty; shows as a char device.
-- dir: bwrap `--tmpfs P` works (empty, writable, ephemeral) or bind an empty
-  dir ro. **podman: `--tmpfs` / `--mount type=tmpfs` did NOT cover a dir inside
-  a bound dir** (the real contents stayed visible, either flag order) — use a
-  read-only bind of an empty directory instead. Use the empty-dir bind on both
-  for consistency.
-- The covered path can't be renamed/removed (`EBUSY`) and can't be unmounted
-  (no caps in either sandbox). Sibling files can still be created normally.
-- **Limits to document:** the *name* stays visible (only contents are hidden);
-  a hardlink elsewhere, or another bind reaching the same file by a different
-  path, bypasses it; if the hidden path doesn't exist, the sandbox creates an
-  empty mountpoint *on the host* — so only hide paths that exist (or decide
-  what a hide of a missing path means).
-
-**Open:** CLI spelling for hide (e.g. `-x PATH`); whether a hide outside every
-mounted tree is an error or a no-op; behaviour for a missing path.
-
-**Suggested addition:** a `--print-mounts` / dry-run flag that prints the
-final, sorted mount table and exits. Cheap, and it makes items 1–3 debuggable
-and testable.
+Workflow: brainstorm the open questions → short design doc in
+`docs/superpowers/specs/` → plan → branch → PR. Delete the section in the same
+PR that lands it.
 
 ---
 
-## 2. Host config: minimal bwrap mounts + machine-specific extras outside the repo
+## 1. Keep env values out of process argv
 
-**Why:** `Bwrap.base_args` (`agtbox/sandboxes/bwrap.py`) hard-codes mounts that
-only matter on particular machines. Reduce it to what any Linux needs and move
-the rest to a per-host config file that is not in the repo.
-
-**Found — candidates to move out:** `/cpe`, `/uenv` (HPC), `/udsl`, `/opt`.
-Keep: `/usr`, `/etc`, resolv.conf realpath fix, CA-store fix
-(`/var/lib/ca-certificates`), `/bin`, `/sbin`, `/lib`, `/lib64` (`-try`),
-passwd/group. (Re-check each; the DNS and CA fixes are documented in
-`CLAUDE.md` and must stay.)
-
-**Constraints:**
-- Python floor is 3.9, stdlib only. `tomllib` is 3.11+. Format options:
-  JSON (stdlib, no comments), INI via `configparser` (stdlib, comments, flat),
-  TOML only if we accept 3.11+ or a fallback. **Open — decide here; item 3
-  reuses the same format.**
-- Location: `~/.config/agent-box/<file>` at the top level. Verified that only
-  per-harness *subdirs* of `~/.config/agent-box` are mounted into the sandbox,
-  so a top-level file there is invisible to it — keep it that way (a config
-  the sandbox can write could widen its own sandbox).
-- The same config should probably also hold extra `-w`/`-r`/hide entries and
-  default flags, not only system mounts. **Open.**
-- Layering to decide (proposal): built-in defaults < host config < project
-  config (item 3) < CLI flags.
-
----
-
-## 3. Per-project config in `<project>/.agentbox/`
-
-**Why:** project-specific settings (extra mounts, hides, later network rules)
-next to the code, so they're easy to find and edit. Depends on 1 (hide) and 2
-(format, layering).
-
-**Decided so far:**
-- The sandbox **may read** non-secret config (mounts, network rules) — it's
-  useful for the agent to know its own limits instead of probing.
-- The sandbox **must not write** it: a writable config lets the agent widen its
-  own sandbox on the next launch (prompt injection, or "helpfully" fixing a
-  permission error). Bind the config read-only over itself. Cover it even when
-  absent, or otherwise stop the agent from creating one.
-- **Secrets** (if any ever live here) go in a separate file that is always
-  hidden (item 1) and always gitignored; the readable config never holds
-  secrets. Keys only the launcher needs never enter the sandbox at all.
-- **Git leaks:** a committed file is readable via `git show HEAD:…` from `.git`
-  even when covered. Hidden files must be untracked + gitignored.
-
-**Must-have — trust step:** a config that arrives with a cloned repo decides
-what gets mounted. A hostile repo could ask for `-w ~`. Proposal (like
-`direnv allow`): on first use or whenever the file's hash changes, show what it
-requests and require approval; store approved hashes in host-only
-`~/.config/agent-box/`. Without this, in-repo config is a sandbox escape.
-
-**Open:** directory name (`.agentbox/` vs `.agtbox/`); file layout inside it;
-whether project config may only *narrow* the sandbox without the trust step.
-
-**Exclusion when mounting `~`:** hiding is a deny-list — anything forgotten
-(`.gnupg`, `.netrc`, `.aws`, `.config/gh`, `.docker/config.json`, browser
-profiles, shell history) stays visible. Default stays "mount only what's
-needed". If home-mounting becomes a supported pattern, ship a default hide list
-of well-known credential paths that users can extend.
-
----
-
-## 4. Network layer  *(largest; last; expect to iterate)*
-
-**Goal:** allow and/or block by port and by hostname, including wildcard
-hostnames (`*.github.com`).
+**Goal:** no env value (API keys, tokens) appears on a command line, where any
+user on a shared host (HPC login nodes) can read it with `ps` or
+`/proc/<pid>/cmdline` while the sandbox runs.
 
 **Found / notes for the design:**
-- Today network is fully shared in both sandboxes (no `--unshare-net`, no
-  `--network`), so host `127.0.0.1` services are reachable too.
-- Wildcard hostname rules are only practical at a **proxy** (filter on the
-  HTTP `Host` / TLS SNI / `CONNECT` target). IP-level rules from DNS lookups
-  break on CDNs and shared IPs.
-- Likely shape: unshare the network (bwrap `--unshare-net`, podman
-  `--network none` or a private network), run a filtering proxy on the host,
-  expose it inside via a bound Unix socket or a single allowed port, and set
-  `HTTP(S)_PROXY`. Needs real investigation: pasta / slirp4netns, and how each
-  harness honours proxy env vars.
-- Non-HTTP traffic: `git` over SSH (we bind `~/.ssh` so agents can push) needs
-  its own path, e.g. an ssh `ProxyCommand` through the proxy, or port rules.
-- Telling the agent its rules (readable config, item 3) saves it probing.
-- Must keep working behind corporate TLS-intercepting proxies and on HPC hosts
-  (see the CA/proxy notes in `CLAUDE.md`), and on macOS podman.
-- Stdlib-only Python constrains writing our own proxy; an external one is a new
-  dependency. **Open.**
+- Today both sandboxes get every env pair as argv: bwrap `--setenv NAME VALUE`
+  (`Bwrap.fmt_env`), podman `-e NAME=VALUE` (`Podman.fmt_env`). This covers the
+  harness run, the setup step, the skeleton copy and the toolchain install
+  (`ensure_tools` passes the whole run env, config `env` included).
+- Config `env` invites literal secrets (`"ANTHROPIC_AUTH_TOKEN=sk-…"`), and
+  bare names pass exported keys the same way, so both forms are exposed.
+- Likely shape: podman takes a bare `-e NAME` and reads the value from the
+  podman process's own env; bwrap inherits its process env unless
+  `--clearenv`, so exec it with a clean, built env instead of `--clearenv` +
+  `--setenv`. Check that `/proc/<pid>/environ` is owner-only on the target
+  hosts (it is on Linux), and that `os.execvpe` / `subprocess(env=…)` reach
+  every launch path.
+- A failed install's `CalledProcessError` traceback prints the argv, secrets
+  included; deliberately left as is (the full command helps debugging). Moving
+  values out of argv fixes that too.
+
+## 2. Network layer  *(largest; last; expect to iterate)*
+
+**Goal:** allow and/or block by port and by hostname, including wildcard
+hostnames (`*.github.com`). **Optional**, at least at first: with no
+`network` rules configured, the network stays shared as today.
+
+**What each sandbox offers (brainstormed 2026-12-13):**
+- **bwrap:** only `--unshare-net` (its own network namespace, loopback only).
+  No NAT, port forwarding or rules. Anything more comes from outside: a bound
+  Unix socket, or user-mode networking (`pasta`/`slirp4netns`, probably not
+  installed on clusters). `--seccomp` can also block internet sockets as a
+  second layer (optional).
+- **Rootless podman:** `--network none` (= `--unshare-net`); default `pasta`
+  networking (full outbound NAT, port forwards, no outbound filtering);
+  `podman network create --internal` (no route out) + a proxy container on
+  both networks as the only exit (works rootless, but two containers and
+  netavark to audit); firewall rules inside the rootless netns (messy, still no
+  hostnames). Podman has more mechanisms, but not hostname rules, so it isn't
+  the network layer by itself.
+- **Neither filters by hostname:** that needs a proxy, whichever sandbox.
+
+**Cluster findings:**
+- Container options there: bwrap (what we use), Apptainer, podman only through
+  [pseudopod](https://github.com/LLNL/pseudopod), and Charliecloud (ruled
+  out: no read-only mounts).
+- `bwrap --unshare-net` works unprivileged on the cluster (2026-12-13:
+  `bwrap --unshare-net --dev-bind / / true` → ok; `ip -br link` inside shows
+  only `lo`, UP). So the bwrap design below covers the clusters; podman via
+  pseudopod or Apptainer isn't needed for networking.
+- Apptainer (not verified): supports `--bind src:dst:ro`; unprivileged users
+  can probably use `--net --network none`, while real networks need admin
+  settings in `apptainer.conf` (`allow net users/networks`). Only worth a look
+  if bwrap stops being available somewhere.
+
+**Likely shape:**
+- One filtering proxy on the host, the same for both sandboxes, and per
+  sandbox "no network + one path to the proxy": bwrap `--unshare-net` /
+  podman `--network none`, the proxy's Unix socket bound in, and a small
+  forwarder inside listening on `127.0.0.1:<port>` and relaying to the socket;
+  `HTTP(S)_PROXY` points at that port. Prior art: Anthropic's open-source
+  sandbox-runtime does this with bwrap on Linux (check its design before
+  starting).
+- A CONNECT proxy filters HTTPS on the CONNECT host (or TLS SNI): no TLS
+  interception, no extra CA. Plain HTTP filters on `Host`. IP-level rules from
+  DNS lookups break on CDNs and shared IPs.
+- It fails closed: a tool that ignores the proxy env, or an agent that kills
+  the forwarder (same uid inside), gets no network rather than a leak.
+- No DNS inside the sandbox: the proxy resolves names, which also closes DNS
+  exfiltration.
+- Stdlib Python looks feasible for both pieces (a CONNECT-only proxy with an
+  allowlist plus the forwarder, a few hundred lines); `python3` is on the hosts
+  and in the image. Avoids a new dependency. **Open:** confirm when designing.
+- Behind a corporate proxy, ours must chain to it (forward CONNECT to the
+  host's `HTTPS_PROXY`). The host trust store and the podman cert bake-in
+  don't change: we don't intercept TLS.
+
+**Known gaps / to check:**
+- `git` over SSH (keys in the home's `~/.ssh`) needs its own path: an ssh
+  `ProxyCommand` through the proxy, or a port rule.
+- Domain fronting can get around hostname rules.
+- Proxy env support per harness: Claude Code and most CLIs honour
+  `HTTPS_PROXY`; Node's built-in `fetch` only with `NODE_USE_ENV_PROXY=1`.
+  Failing closed makes this breakage, not a leak, but test each harness.
+- Today host `127.0.0.1` services are reachable; a cut-off sandbox fixes that.
+- **macOS podman (open, to test on a Mac):** podman runs in a VM, so a host
+  Unix socket bound through the VM's shared dirs may not work. Options: run
+  the proxy inside the VM, or the `--internal` network + proxy container
+  pattern on macOS only.
+- Telling the agent its rules saves it probing. Rules go in a `network`
+  section of the JSON config files (`~/.agent-box/config.json`,
+  `~/.agent-box/config/<dir>_<hash>.json`), beside `mounts`; the agent can't
+  read those today (`~/.agent-box/` is never mounted), so exposing them
+  read-only is part of this item.
+
+## 3. GPU devices for in-sandbox inference (llama.cpp)
+
+**Goal:** let an agent run its own llama.cpp (or similar) on the GPU, opt-in,
+for faster model testing.
+
+**Found / notes for the design:**
+- `-w /dev/dri` does **not** work today (tested 2026-12-13, bwrap): the dir
+  mounts, but bwrap's `--bind` is `nodev`, so opening `/dev/dri/renderD128`
+  fails with EACCES. `--dev-bind /dev/dri /dev/dri` works (the user's real
+  `render`/`video` groups still apply inside, though they show as `nogroup`).
+- Likely shape: a new opt-in mount kind for device paths (config
+  `mounts.dev` + a flag), refused outside `/dev`, rendered as bwrap
+  `--dev-bind` and podman `--device`. Rootless podman may also need
+  `--group-add keep-groups` for the render/video group.
+- What each GPU needs:
+  - Vulkan / Mesa (llama.cpp's Vulkan backend; Intel, AMD, the Pi's v3d):
+    `/dev/dri/renderD*`. bwrap gets the ICDs from the host `/usr`; the podman
+    image would need `mesa-vulkan-drivers`. Device enumeration may need
+    `-r /sys`.
+  - NVIDIA CUDA: `/dev/nvidia0…`, `/dev/nvidiactl`, `/dev/nvidia-uvm`
+    (+ `-tools`); driver libs from the host `/usr` under bwrap; podman needs
+    CDI (nvidia-container-toolkit, `--device nvidia.com/gpu=all`).
+  - AMD ROCm: `/dev/kfd` + `/dev/dri`, and `/sys/class/kfd`.
+- macOS: podman's VM can't use Metal (only a virtualized Vulkan path with
+  libkrun/krunkit, unverified). Simpler there: run llama.cpp on the Mac and
+  point the agent at it (already supported through config `env`).
+- Security: not a filesystem escape, but GPU drivers are a large kernel attack
+  surface, so keep it opt-in. Model files are big: give them a `-w`/`-r` dir.
+
+## 4. Optional: block nested user namespaces (bwrap `--disable-userns`)
+
+**Goal:** an opt-in setting (flag or config) that stops the agent creating
+user namespaces inside the bwrap sandbox. Not on by default.
+
+**Found / notes for the design:**
+- Inside bwrap today `unshare -Ur` works, so an agent can get e.g.
+  `CAP_NET_ADMIN` in a nested namespace: the usual route to kernel bugs
+  (netfilter and similar). Podman allows it too (tested 2026-12-13).
+- `--unshare-user --disable-userns` (bubblewrap >= 0.8.0; 0.12.0 here) blocks
+  it; tested: the uid stays the user's, and a nested `bwrap` then fails with
+  "Creating new namespace failed … ENOSPC". Check the cluster's bwrap version.
+- Why not by default: it breaks everything that sandboxes itself with user
+  namespaces: Claude Code's own sandbox mode (bwrap), rootless podman/buildah
+  inside, headless Chrome/Chromium/Electron (Puppeteer, Playwright) unless
+  `--no-sandbox`, Flatpak, Apptainer.
+- Related gaps found in the same review (no work planned yet):
+  - bwrap shares the host network namespace, so host abstract Unix sockets
+    are reachable (12 seen on a desktop: systemd, D-Bus, the compositor's
+    bus); there is no file to hide, only `--unshare-net` closes it (item 2).
+    Path sockets are fine: `/run` isn't mounted, `/tmp` is private, and the
+    built-in hides cover the home's socket dirs (`find / -type s` inside
+    found none).
+  - TTY injection (`TIOCSTI`): bwrap runs on the user's real terminal
+    (host fix: `dev.tty.legacy_tiocsti=0`); podman `-t` gives the container
+    its own pty. A launcher-owned pty relay would close it for bwrap.
+  - Both sandboxes: the rw project dir lets an agent plant code the user later
+    runs on the host (`.git/hooks`, `core.hooksPath`/`core.fsmonitor` in
+    `.git/config`, `.envrc`, Makefiles, editor tasks). Needs a design;
+    `.git/config` must stay writable (`git push -u`).
+  - podman runs with `--security-opt label=disable` (no SELinux confinement
+    on SELinux hosts).

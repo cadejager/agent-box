@@ -1,77 +1,106 @@
-"""Core constants, the Bind type, env tables, and host-side source setup."""
+"""Core constants, env tables, and host-side helpers."""
+import hashlib
 import os
+import re
+import secrets
+import stat
 import sys
-from dataclasses import dataclass
 
 HOME = os.environ.get("HOME")
 if not HOME:
     print("Error: HOME is not set.", file=sys.stderr)
     sys.exit(1)
 
-ARCH = os.uname().machine
-AGENT_TOOLS = f"{HOME}/.local/share/agent-box/{ARCH}"
-AGENT_CONFIG = f"{HOME}/.config/agent-box"
-AGENT_STATE = f"{HOME}/.local/state/agent-box"
-AGENT_CACHE = f"{HOME}/.cache/agent-box"
+
+def normalize_arch(machine):
+    """macOS reports arm64 where Linux says aarch64; anything else is unchanged."""
+    return "aarch64" if machine == "arm64" else machine
+
+
+def path_id(path, sep):
+    """`<sanitized basename of realpath><sep><12 hex of sha256(realpath)>`."""
+    real = os.path.realpath(path)
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real)) or "root"
+    return f"{base}{sep}{hashlib.sha256(os.fsencode(real)).hexdigest()[:12]}"
+
+
+ARCH = normalize_arch(os.uname().machine)
+AGENT_BOX = f"{HOME}/.agent-box"
+DEFAULT_HOME = f"{AGENT_BOX}/home"
+STAMP = f"{HOME}/.local/lib/agent-box.stamp"  # sandbox path: in the home
 IMAGE = "agent-box"
-# Skill shipped with the launcher, bound read-only into each harness's skills dir
-# so it sits beside (never replaces) the skills already there.
+# The bundled skill, mounted read-only into the launched harness's skills dir.
 SKILL_NAME = "agent-box"
 SKILL_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          "skills", SKILL_NAME)
 
 
-def skill_bind(skills_dir):
-    """A read-only Bind of the bundled skill at <skills_dir>/<SKILL_NAME>."""
-    return Bind(SKILL_SRC, f"{skills_dir}/{SKILL_NAME}", "ro")
+def ensure_agent_box():
+    """Create the host-only ~/.agent-box and make it 0700 even if it existed."""
+    os.makedirs(AGENT_BOX, mode=0o700, exist_ok=True)
+    os.chmod(AGENT_BOX, 0o700)
+    return AGENT_BOX
 
 
-def claude_binds():
-    """Claude Code's config and login. Shared by every harness that can run it."""
-    return [
-        Bind(f"{AGENT_CONFIG}/claude", f"{HOME}/.claude"),
-        Bind(f"{AGENT_CONFIG}/claude.json", f"{HOME}/.claude.json", "file"),
-    ]
+def replace_file(directory, name, text, mode=0o644):
+    """Write `directory/name` via a fresh temp file + rename: readers see the old
+    or the new file, never a partial one. O_EXCL|O_NOFOLLOW never opens a planted
+    file or symlink, and the rename replaces a planted `name` itself."""
+    tmp = os.path.join(directory, f".{name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        os.fchmod(fd, mode)  # defeat umask
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+        os.replace(tmp, os.path.join(directory, name))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
-@dataclass
-class Bind:
-    """A host->sandbox mount. kind: 'dir'/'file' both emit a bind arg (file is
-    seeded '{}' if absent or empty); 'ro' is a read-only bind of an existing
-    host path (never created); 'seed' emits NO bind arg -- it is written inside an
-    already-bound dir (see core.ensure_sources)."""
-    src: str
-    dst: str
-    kind: str = "dir"
+HIDDEN_DIR = f"{AGENT_BOX}/hidden-dir"     # mounted ro over a hidden dir
+HIDDEN_FILE = f"{AGENT_BOX}/hidden-file"   # mounted ro over a hidden file
+
+
+def ensure_placeholders():
+    """Create the hide placeholders if missing and force them to mode 0000."""
+    try:
+        os.mkdir(HIDDEN_DIR, 0)
+    except FileExistsError:
+        pass
+    try:
+        os.close(os.open(HIDDEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0))
+    except FileExistsError:
+        pass
+    for path, want_dir in ((HIDDEN_DIR, True), (HIDDEN_FILE, False)):
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+        if stat.S_ISDIR(st.st_mode) != want_dir or not (want_dir or stat.S_ISREG(st.st_mode)):
+            raise SystemExit(f"Error: {path} is not a {'directory' if want_dir else 'file'}.")
+        if st.st_uid != os.getuid():
+            raise SystemExit(f"Error: {path} is owned by another user.")
+        os.chmod(path, 0)
 
 
 AGENT_ENV = [
     f"HOME={HOME}",
-    f"PATH={AGENT_TOOLS}/bin:{AGENT_TOOLS}/node/bin:/usr/bin:/bin",
-    f"npm_config_prefix={AGENT_TOOLS}",
-    f"npm_config_cache={AGENT_CACHE}/npm",
-    f"PYTHONUSERBASE={AGENT_TOOLS}",
-    f"PIP_CACHE_DIR={AGENT_CACHE}/pip",
+    f"PATH={HOME}/.local/bin:/usr/bin:/bin",
     "PIP_BREAK_SYSTEM_PACKAGES=1",
-    f"UV_CACHE_DIR={AGENT_CACHE}/uv",
-    f"UV_TOOL_DIR={AGENT_TOOLS}/uv/tools",
-    f"UV_TOOL_BIN_DIR={AGENT_TOOLS}/bin",
-    f"UV_PYTHON_INSTALL_DIR={AGENT_TOOLS}/uv/python",
-    f"UV_PYTHON_BIN_DIR={AGENT_TOOLS}/bin",
 ]
-# Generic (non-harness) env, applied for every harness. Harness-specific vars
-# (ANTHROPIC_*, OPENAI_*, OPENCODE_*, CLAUDE_CODE_*) live on the harness plugins.
-ENV_FORWARD_GENERIC = [
-    "TERM", "COLORTERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-]
-ENV_LITERAL_GENERIC = []
+# Names a config `env` entry may not set: AGENT_ENV's and npm's global prefix.
+ENV_PROTECTED = frozenset({"HOME", "PATH", "PIP_BREAK_SYSTEM_PACKAGES",
+                           "npm_config_prefix", "NPM_CONFIG_PREFIX"})
+ENV_RESERVED_PREFIX = "AGT_"  # the install's own inputs (install.agt_env)
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def arch_names(machine):
     """The per-tool spellings of the CPU arch, keyed by the placeholder that uses
-    them. A dict rather than a tuple so a future tool with a fourth spelling adds a
-    key instead of renumbering every unpack site."""
+    them."""
     if machine == "aarch64":
         return {"narch": "arm64", "goarch": "arm64", "uvarch": "aarch64"}
     if machine == "x86_64":
@@ -85,75 +114,17 @@ def _kv(entry):
     return key, val
 
 
-def resolve_env(extra_forward, extra_literal):
-    """Resolve the env allowlist to (key, value) pairs: AGENT_ENV + generic and
-    harness literals always; generic + harness forwards only when actually set on the
-    host (an unset var must not shadow mounted config)."""
+def resolve_env(files):
+    """The env as (key, value) pairs: AGENT_ENV, then the config files' `env`
+    entries (lowest file first; for one name the highest entry wins).
+    `NAME=VALUE` is always set; a bare `NAME` only when set and non-empty on the host."""
+    entries = {}
+    for entry in (e for f in files for e in f.env):
+        entries[entry.partition("=")[0]] = entry
     pairs = [_kv(e) for e in AGENT_ENV]
-    for name in [*ENV_FORWARD_GENERIC, *extra_forward]:
-        if os.environ.get(name):
+    for name, entry in entries.items():
+        if "=" in entry:
+            pairs.append(_kv(entry))
+        elif os.environ.get(name):
             pairs.append((name, os.environ[name]))
-    pairs += [_kv(e) for e in [*ENV_LITERAL_GENERIC, *extra_literal]]
     return pairs
-
-
-SHARED_BINDS = [
-    Bind(f"{AGENT_CONFIG}/git", f"{HOME}/.config/git"),
-    Bind(f"{AGENT_CONFIG}/gh", f"{HOME}/.config/gh"),
-    Bind(f"{AGENT_CONFIG}/glab", f"{HOME}/.config/glab-cli"),
-    Bind(f"{AGENT_CONFIG}/ssh", f"{HOME}/.ssh"),
-    Bind(f"{AGENT_CONFIG}/git/config", f"{HOME}/.config/git/config", "seed"),
-]
-
-
-def ensure_sources(binds):
-    """Create host-side bind sources so a fresh user can launch. `binds` is the
-    full merged list (shared + harness). dir/file -> create the dir; file -> seed
-    '{}' if absent or empty; ro -> must already exist (else exit with a clear error); seed -> create an empty file inside its (already-created) dir.
-    NB: synthetic passwd/group identity files are NOT generated here -- they are a
-    bwrap-only concern, generated in Bwrap.prepare."""
-    for d in (AGENT_TOOLS, f"{AGENT_CACHE}/npm", f"{AGENT_CACHE}/pip", f"{AGENT_CACHE}/uv"):
-        os.makedirs(d, exist_ok=True)
-    for b in binds:
-        if b.kind == "dir":
-            os.makedirs(b.src, exist_ok=True)
-        elif b.kind == "file":
-            os.makedirs(os.path.dirname(b.src), exist_ok=True)
-            if not os.path.exists(b.src) or os.path.getsize(b.src) == 0:
-                with open(b.src, "w") as fh:
-                    fh.write("{}")
-        elif b.kind == "ro":
-            if not os.path.exists(b.src):
-                print(f"Error: bundled read-only bind source is missing: {b.src}",
-                      file=sys.stderr)
-                sys.exit(1)
-        elif b.kind == "seed":
-            os.makedirs(os.path.dirname(b.src), exist_ok=True)
-            if not os.path.exists(b.src):
-                open(b.src, "w").close()
-    os.chmod(f"{AGENT_CONFIG}/ssh", 0o700)  # ssh refuses group/world-accessible ~/.ssh
-
-
-def normalize_paths(app_dir, volumes, ro_volumes):
-    """Resolve app_dir and every extra volume to an absolute path."""
-    app_dir = os.path.realpath(app_dir)
-    # dict.fromkeys dedups while preserving order: a repeated -w/-r (same path twice)
-    # is a duplicate mount destination that podman rejects with an opaque error.
-    volumes = list(dict.fromkeys(os.path.realpath(v) for v in volumes))
-    ro_volumes = list(dict.fromkeys(os.path.realpath(v) for v in ro_volumes))
-    # A bind source must exist or the engine fails with an opaque error -- check
-    # up front and fail with a clear message instead.
-    for p in [app_dir, *volumes, *ro_volumes]:
-        if not os.path.exists(p):
-            print(f"Error: path does not exist: {p}", file=sys.stderr)
-            sys.exit(1)
-    # A path given as BOTH -w (rw) and -r (ro) would be a duplicate bind target and
-    # bwrap would reject it. Read-write wins -- drop it from ro_volumes and warn.
-    kept = []
-    for ro in ro_volumes:
-        if ro in volumes:
-            print(f"Warning: {ro} given as both -w (rw) and -r (ro); binding read-write.", file=sys.stderr)
-        else:
-            kept.append(ro)
-    ro_volumes = kept
-    return app_dir, volumes, ro_volumes
