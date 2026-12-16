@@ -121,13 +121,6 @@ def _shows(e, sandbox_path, host_path):
     return os.path.realpath(seen) == os.path.realpath(host_path)
 
 
-def _shows_host(e, path):
-    """`e` (at or above `path`) shows the host's own `path` there."""
-    if e is None or e.kind not in ("rw", "ro") or e.hidden:
-        return False
-    return os.path.normpath(os.path.join(e.src, os.path.relpath(path, e.dst))) == path
-
-
 def _merge_links(entries):
     """Identical symlinks in one layer (two requests through one link) become one,
     rw if either asked for rw."""
@@ -157,32 +150,62 @@ def _same_layer_dupes(entries):
 
 
 def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
-    """A hide applies only where the host's own path is visible in the sandbox,
-    judged against the highest-layer bind at or above it."""
+    """A hide protects the host object at its real path: a placeholder goes at
+    every sandbox path where a visible bind shows that object (judged against the
+    highest-layer bind at or above it), never at a symlink."""
     binds = [e for e in entries if e.kind != "hide"]
     visible = _highest_per_path(binds)
-    out, errors = list(binds), []
+    out = list(binds)
     for h in (e for e in entries if e.kind == "hide"):
         cli = h.origin == "-x"
-        path = os.path.normpath(h.dst)
-        if os.path.lexists(path) and os.path.realpath(path) != path:
+        if not os.path.lexists(h.dst):
             if cli:
-                errors.append(f"-x {path}: it goes through a symlink; hide the real path "
-                              f"{os.path.realpath(path)} instead")
+                warnings.append(f"-x {h.dst} does not exist; nothing to hide")
+            continue
+        obj = os.path.realpath(h.dst)
+        places = []
+        for e in visible:
+            if e.kind not in ("rw", "ro") or e.hidden:
                 continue
-            path = os.path.realpath(path)
-        if not os.path.lexists(path):
-            if cli:
-                warnings.append(f"-x {path} does not exist; nothing to hide")
-            continue
-        if not _shows_host(_nearest(visible, path), path):
-            if cli:
-                warnings.append(f"-x {path} isn't visible in the sandbox; nothing to hide")
-            continue
-        src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
-        out.append(Mount(dst=path, kind="ro", src=src, layer=h.layer, origin=h.origin, hidden=True))
-    _fail(errors)
+            src = os.path.realpath(e.src)
+            if obj == src or is_within(obj, src):
+                pos = os.path.normpath(os.path.join(e.dst, os.path.relpath(obj, src)))
+                if pos not in places and _shows(_nearest(visible, pos), pos, obj):
+                    places.append(pos)
+        if not places and cli:
+            warnings.append(f"-x {h.dst} isn't visible in the sandbox; nothing to hide")
+        src = hidden_dir if os.path.isdir(obj) else hidden_file
+        out += [Mount(dst=pos, kind="ro", src=src, layer=h.layer, origin=h.origin, hidden=True)
+                for pos in places]
     return out
+
+
+def _check_hidden(entries, hides):
+    """Refuse what reaches a hidden path (the hide's path or its real path, or
+    below) without naming it: the project dir always, a symlink, and a bind that
+    went through a symlink (dst differs from its real source). Naming the exact
+    path in a higher layer (not the project dir) overrides the hide."""
+    errors = []
+    for h in hides:
+        if not os.path.lexists(h.dst):
+            continue
+        forms = {os.path.normpath(h.dst), os.path.realpath(h.dst)}
+        for e in entries:
+            if e.hidden or e.kind not in ("rw", "ro", "symlink"):
+                continue
+            if e.kind == "symlink":
+                paths = [e.dst]
+            elif e.layer == PROJECT_DIR or os.path.realpath(e.src) != os.path.normpath(e.dst):
+                paths = [e.dst, os.path.realpath(e.src)]
+            else:
+                continue
+            if not any(p == f or is_within(p, f) for p in paths for f in forms):
+                continue
+            if e.dst in forms and e.layer > h.layer and e.layer != PROJECT_DIR:
+                continue
+            errors.append(f"{e.dst} ({_who(e)}) reaches the hidden {h.dst} ({_who(h)}); "
+                          f"name {h.dst} itself in a higher layer to override the hide")
+    _fail(errors)
 
 
 def _highest_per_path(entries):
@@ -322,8 +345,10 @@ def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
            for e in entries if e.kind == "symlink" and e.dst in protected])
     bound = {e.dst for e in entries if e.kind != "symlink"}
     entries = [e for e in entries if e.kind != "symlink" or e.dst not in bound]
+    hides = [e for e in entries if e.kind == "hide"]
     entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
     entries = _highest_per_path(entries)
+    _check_hidden(entries, hides)
     _nothing_inside_hides(entries)
     entries = _missing_sources(entries, own_roots, warnings)
     links, stored = _plan_links(entries, link_roots, warnings)

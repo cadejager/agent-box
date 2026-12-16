@@ -583,6 +583,33 @@ class Volumes(LauncherTest):
         self.assertIn("not visible", p.stderr)
         self.assertNotIn(f"{self.home}/.ssh", p.stdout)
 
+    def test_project_dir_on_a_hidden_path_is_refused(self):
+        (self.home / ".aws").mkdir()
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.home / ".aws"), "bash")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hidden", err)
+
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_project_dir_through_a_link_to_a_hidden_path_is_refused(self):
+        (self.home / ".ssh").mkdir()
+        (self.app / "sub").symlink_to(self.home / ".ssh")
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.app / "sub"), "bash")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hidden", err)
+
+    def test_project_dir_inside_a_block_is_allowed(self):
+        (self.home / "src" / "p").mkdir(parents=True)
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.home / "src" / "p"), "bash")
+        self.assertEqual(rc, 0, err)
+
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_project_dir_through_own_link_opens_at_real_path(self):
+        (self.tmp / "lnk").symlink_to(self.app)
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.tmp / "lnk"), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "--chdir")
+        self.assertEqual(argv[argv.index("--chdir") + 1], str(self.app))
+
     @unittest.skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0
                          and os.readlink("/bin") == "usr/bin", "needs a root-owned /bin -> usr/bin")
     def test_real_root_owned_link_is_followed_end_to_end(self):

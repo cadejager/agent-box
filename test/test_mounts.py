@@ -315,13 +315,54 @@ class Planner(unittest.TestCase):
         p = self.plan([ro, M(f"{T}/src/nope", "hide", layer=HOST, origin="c.json")])
         self.assertEqual((self.hidden(p), p.warnings), ([], []))
 
-    def test_cli_hide_with_symlink_errors_config_hide_resolves(self):
+    def test_cli_hide_through_a_symlink_hides_the_real_path(self):
         T = self.T
         ro = M(f"{T}/cfg", "ro", layer=USER)
-        with self.assertRaises(SystemExit) as cm:
-            self.plan([ro, M(f"{T}/lnk/gh", "hide", layer=USER, origin="-x")])
-        self.assertIn(f"{T}/cfg/gh", str(cm.exception.code))
-        p = self.plan([ro, M(f"{T}/lnk/gh", "hide", layer=BUILTIN, origin="c.json")])
+        for layer, origin in ((USER, "-x"), (BUILTIN, "c.json")):
+            with self.subTest(origin=origin):
+                p = self.plan([ro, M(f"{T}/lnk/gh", "hide", layer=layer, origin=origin)])
+                self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cfg/gh"])
+
+    def test_hide_is_mapped_through_a_bind_with_a_different_source(self):
+        T = self.T
+        p = self.plan([M(f"{T}/users", "ro", src=f"{T}/cfg", layer=USER),
+                       M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="c.json")])
+        self.assertEqual([(m.dst, m.src) for m in self.hidden(p)], [(f"{T}/users/gh", self.HD)])
+
+    def test_hide_on_a_symlink_hides_the_real_object_only(self):
+        T = self.T
+        p = self.plan([M(T, "ro", layer=USER), M(f"{T}/lnk", "hide", layer=BUILTIN, origin="c.json")])
+        self.assertEqual([(m.dst, m.src) for m in self.hidden(p)], [(f"{T}/cfg", self.HD)])
+        with self.assertRaises(SystemExit):
+            self.plan([M(T, "ro", layer=USER), M(f"{T}/lnk", "hide", layer=BUILTIN, origin="c.json"),
+                       M(f"{T}/cfg/gh", "ro", layer=PROJECT, origin="p.json")])
+
+    def test_request_reaching_a_hide_through_a_root_link_is_refused(self):
+        T = self.T
+        with self.assertRaisesRegex(SystemExit, "hidden"):
+            self.plan([M(f"{T}/alias", "ro", src=f"{T}/cfg/gh", layer=USER, origin="-r"),
+                       M(f"{T}/cfg/gh", "hide", layer=HOST, origin="h.json")])
+
+    def test_link_entry_at_or_below_a_hide_is_refused(self):
+        T = self.T
+        os.makedirs(f"{T}/sec")
+        link = Mount(f"{T}/sec/x", "symlink", f"{T}/cfg", USER, "-r", want="ro", host=f"{T}/sec/x")
+        with self.assertRaisesRegex(SystemExit, "hidden"):
+            self.plan([M(f"{T}/cfg", "ro", layer=HOST), link,
+                       M(f"{T}/sec", "hide", layer=BUILTIN, origin="c.json")])
+
+    def test_project_dir_never_overrides_a_hide(self):
+        T = self.T
+        for dst in (f"{T}/cfg/gh", f"{T}/cfg/gh/x"):
+            os.makedirs(dst, exist_ok=True)
+            with self.subTest(dst=dst), self.assertRaisesRegex(SystemExit, "hidden"):
+                self.plan([M(dst, "rw", layer=PROJECT_DIR, origin="-a"),
+                           M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="c.json")])
+
+    def test_project_dir_above_a_hide_applies_the_hide(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "rw", layer=PROJECT_DIR, origin="-a"),
+                       M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="c.json")])
         self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cfg/gh"])
 
     def test_mount_inside_applied_lower_hide_errors(self):
