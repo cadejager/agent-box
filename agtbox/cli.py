@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import config, core, mounts, symlinks
+from agtbox import config, core, mounts, resolve, symlinks
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
@@ -60,12 +60,12 @@ def layer_entries(files, home, sandbox, harness, app_dir, ns):
     entries = home.mount_entries()
     entries += sandbox.mount_entries()
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
-        entries += [mounts.requested_mount(v, "rw", layer, f.path) for v in f.rw]
-        entries += [mounts.requested_mount(v, "ro", layer, f.path) for v in f.ro]
+        entries += [resolve.resolve_request(v, "rw", layer, f.path) for v in f.rw]
+        entries += [resolve.resolve_request(v, "ro", layer, f.path) for v in f.ro]
         entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
     entries.append(mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a"))
-    entries += [mounts.requested_mount(v, "rw", mounts.USER, "-w") for v in ns.volumes]
-    entries += [mounts.requested_mount(v, "ro", mounts.USER, "-r") for v in ns.ro_volumes]
+    entries += [resolve.resolve_request(v, "rw", mounts.USER, "-w") for v in ns.volumes]
+    entries += [resolve.resolve_request(v, "ro", mounts.USER, "-r") for v in ns.ro_volumes]
     entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
                 for v in ns.hides]
     if harness.skills_dir:
@@ -105,8 +105,9 @@ def _main(argv):
 
     home_origin = "-H" if ns.home else next(f.path for f in reversed(files) if f.home)
     requests = [(app_dir, "-a"), (home_root, home_origin)]
-    requests += [(e.src, e.origin) for e in entries
-                 if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")]
+    requests += [(path, e.origin) for e in entries
+                 if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")
+                 for path in (e.dst, e.src)]
     links = [e for e in entries if e.kind == "symlink" and e.layer != mounts.BUILTIN]
     mounts.check_blocks(requests, mounts.blocks_from(files), links=links)
     if sandbox.name == "podman" and sys.platform == "darwin" and not (

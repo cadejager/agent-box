@@ -23,9 +23,13 @@ from agtbox.mounts import (
     is_within,
     plan,
     print_tree,
-    requested_mount,
 )
+from agtbox.resolve import resolve_request
 from agtbox.symlinks import place
+
+
+def untrusted(path, kind, layer, origin):
+    return resolve_request(path, kind, layer, origin, trusted=lambda p: False)
 
 
 def M(dst, kind, src=None, **kw):
@@ -79,10 +83,29 @@ class Blocks(unittest.TestCase):
     def test_link_copy_checks_its_name_and_leaves_its_target_to_bind_checks(self):
         root = self.t.resolve()
         (root / "link").symlink_to("blocked")
-        link = requested_mount(str(root / "link"), "ro", USER, "-r")
+        link = untrusted(str(root / "link"), "ro", USER, "-r")
         check_blocks([], [Block(str(root / "blocked"), True, "c")], links=[link])
         with self.assertRaises(SystemExit):
             check_blocks([], [Block(str(root / "link"), False, "c")], links=[link])
+
+    def test_block_on_a_symlinked_path_protects_its_real_path_and_above(self):
+        T = self.t.resolve()
+        (T / "real").mkdir()
+        (T / "blk").symlink_to(T / "real")
+        b = [Block(str(T / "blk"), False, "c")]
+        for p in [T / "real", T]:
+            with self.subTest(p=p), self.assertRaises(SystemExit):
+                check_blocks([(str(p), "-r")], b)
+        check_blocks([(str(T / "real" / "x"), "-r")], b)
+
+    def test_request_through_a_trusted_link_to_a_blocked_path_is_refused(self):
+        T = self.t.resolve()
+        (T / "blocked").mkdir()
+        (T / "al").symlink_to(T / "blocked")
+        m = resolve_request(str(T / "al"), "ro", USER, "-r", trusted=lambda p: True)
+        self.assertEqual((m.dst, m.src), (str(T / "al"), str(T / "blocked")))
+        with self.assertRaises(SystemExit):
+            check_blocks([(m.dst, "-r"), (m.src, "-r")], [Block(str(T / "blocked"), False, "c")])
 
     def test_symlinked_block_entry_is_matched_resolved(self):
         real = self.t / "home"
@@ -132,18 +155,19 @@ class Planner(unittest.TestCase):
     def test_mount_through_symlink_plans_only_the_first_link(self):
         T = self.T
         os.symlink("missing", f"{T}/alias")
-        link = requested_mount(f"{T}/alias/subdir", "rw", USER, "-w")
-        self.assertEqual(link, Mount(f"{T}/alias", "symlink", "missing", USER, "-w"))
+        link = untrusted(f"{T}/alias/subdir", "rw", USER, "-w")
+        self.assertEqual(link, Mount(f"{T}/alias", "symlink", "missing", USER, "-w",
+                                     want="rw", host=f"{T}/alias"))
         self.assertEqual(self.plan([link]).mounts, [link])
 
     def test_link_already_visible_through_a_parent_bind(self):
         parent = M(self.T, "ro", layer=HOST)
-        link = requested_mount(f"{self.T}/lnk", "ro", USER, "-r")
+        link = untrusted(f"{self.T}/lnk", "ro", USER, "-r")
         self.assertEqual(self.plan([parent, link]).mounts, [parent])
 
     def test_symlink_in_private_storage_is_planned_without_a_bind(self):
         parent = M(self.T, "rw", src=self.OWN, layer=BUILTIN)
-        link = requested_mount(f"{self.T}/lnk", "ro", USER, "-r")
+        link = untrusted(f"{self.T}/lnk", "ro", USER, "-r")
         p = plan([parent, link], [self.OWN], self.HD, self.HF, link_roots=[self.OWN])
         self.assertEqual(p.mounts, [parent])
         self.assertEqual(p.home_links, ((link, parent),))
@@ -161,6 +185,13 @@ class Planner(unittest.TestCase):
         child = M(f"{self.T}/alias/gh", "ro", src=f"{self.T}/cfg/gh", layer=USER)
         with self.assertRaisesRegex(SystemExit, "would mount through a symlink"):
             self.plan([parent, child])
+
+    def test_identical_links_in_one_layer_are_merged(self):
+        T = self.T
+        a = Mount(f"{T}/dots", "symlink", "x", USER, "-r", want="ro", host=f"{T}/dots")
+        b = Mount(f"{T}/dots", "symlink", "x", USER, "-w", want="rw", host=f"{T}/dots")
+        links = [m for m in self.plan([a, b]).mounts if m.kind == "symlink"]
+        self.assertEqual([(m.dst, m.want) for m in links], [(f"{T}/dots", "rw")])
 
     def test_same_path_same_layer_errors(self):
         T = self.T

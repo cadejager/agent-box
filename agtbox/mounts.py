@@ -36,22 +36,6 @@ class Block:
     origin: str
 
 
-def requested_mount(path, kind, layer, origin):
-    """Stop at the first symlink component and preserve its literal target."""
-    if not os.path.isabs(path):
-        path = os.path.join(os.getcwd(), path)
-    dst = "/"
-    for part in path.split("/"):
-        dst = os.path.normpath(os.path.join(dst, part))
-        if os.path.islink(dst):
-            try:
-                target = os.readlink(dst)
-            except OSError as e:
-                raise SystemExit(f"Error: cannot read symlink {dst} ({origin}): {e}") from None
-            return Mount(dst, "symlink", target, layer, origin)
-    return Mount(dst, kind, dst, layer, origin)
-
-
 def is_within(path, parent):
     """`path` is strictly below `parent`, compared by components."""
     path, parent = os.path.normpath(path), os.path.normpath(parent)
@@ -134,6 +118,22 @@ def _shows_host(e, path):
     if e is None or e.kind not in ("rw", "ro") or e.hidden:
         return False
     return os.path.normpath(os.path.join(e.src, os.path.relpath(path, e.dst))) == path
+
+
+def _merge_links(entries):
+    """Identical symlinks in one layer (two requests through one link) become one,
+    rw if either asked for rw."""
+    out, seen = [], {}
+    for e in entries:
+        key = (e.layer, e.dst, e.src)
+        if e.kind != "symlink":
+            out.append(e)
+        elif key not in seen:
+            seen[key] = len(out)
+            out.append(e)
+        elif e.want == "rw":
+            out[seen[key]] = e
+    return out
 
 
 def _same_layer_dupes(entries):
@@ -271,6 +271,7 @@ def plan(entries, own_roots, hidden_dir, hidden_file, *, link_roots=()):
     entries inside a hide, drop or refuse missing sources, and list mountpoints
     to create. Blocks are checked separately (check_blocks)."""
     warnings, create = [], []
+    entries = _merge_links(entries)
     _same_layer_dupes(entries)
     protected = {e.dst for e in entries if e.layer == BUILTIN and e.src in link_roots}
     _fail([f"{e.dst} ({_who(e)}) cannot replace an Agent Box storage mount with a symlink"

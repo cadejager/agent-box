@@ -573,6 +573,12 @@ class Volumes(LauncherTest):
         self.assertIn("given twice in the user layer", err)
         self.assertEqual(argv, [])
 
+    @unittest.skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0
+                         and os.readlink("/bin") == "usr/bin", "needs a root-owned /bin -> usr/bin")
+    def test_real_root_owned_link_is_followed_end_to_end(self):
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "-r", "/bin", "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "/usr/bin:/bin:ro")
 
 
 class ConfigLayers(LauncherTest):
