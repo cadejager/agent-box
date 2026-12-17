@@ -54,7 +54,7 @@ def parent_dirs(mounts):
     out = []
     for m in mounts:
         d = os.path.dirname(m.dst)
-        while d != "/":
+        while d != os.path.dirname(d):
             if d not in dsts and d not in out and not any(
                     d == c or is_within(d, c) for c in covers):
                 out.append(d)

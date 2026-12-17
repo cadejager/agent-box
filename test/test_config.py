@@ -60,6 +60,11 @@ class Parse(unittest.TestCase):
         c = parse('{"mounts": {"rw": [{"dst": "~/data", "src": "/gpfs/u/data/"}]}}', "f", "/home/u")
         self.assertEqual(c.rw, [("/home/u/data", "/gpfs/u/data")])
 
+    def test_leading_double_slash_collapsed(self):
+        c = parse('{"mounts": {"ro": [{"dst": "//mnt/a", "src": "//x"}]}, "block": ["//b"]}',
+                  "f", "/h")
+        self.assertEqual((c.ro, c.block), ([("/mnt/a", "/x")], ["/b"]))
+
     def test_old_string_entry_has_specific_message(self):
         with self.assertRaises(SystemExit) as cm:
             parse('{"mounts": {"ro": ["/opt"]}}', "f.json", "/h")

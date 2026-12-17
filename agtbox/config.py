@@ -41,12 +41,12 @@ def _expand(value, path, key, home_dir, tilde=True):
     if tilde and value == "~":
         return home_dir
     if tilde and value.startswith("~/"):
-        return os.path.normpath(home_dir.rstrip("/") + value[1:])
+        return core.normpath(home_dir.rstrip("/") + value[1:])
     if not value.startswith("/"):
         if tilde:
             _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
         _fail(path, f"{key}: {value!r} must be an absolute path")
-    return os.path.normpath(value)
+    return core.normpath(value)
 
 
 def _paths(value, path, key, home_dir, tilde=True):

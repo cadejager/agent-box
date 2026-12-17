@@ -126,7 +126,7 @@ def requested(ns):
     """The command line's entries, resolved: rw and ro as {"dst", "src"} (dst is
     the path as typed, made absolute; src its realpath), hides and home realpath'd."""
     def entry(p):
-        return {"dst": tilde(os.path.abspath(p)), "src": os.path.realpath(p)}
+        return {"dst": tilde(core.normpath(os.path.abspath(p))), "src": os.path.realpath(p)}
     return ([entry(p) for p in ns.rw], [entry(p) for p in ns.ro],
             [os.path.realpath(p) for p in ns.hide],
             os.path.realpath(ns.home) if ns.home else None)

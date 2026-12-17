@@ -17,6 +17,12 @@ def normalize_arch(machine):
     return "aarch64" if machine == "arm64" else machine
 
 
+def normpath(path):
+    """os.path.normpath, with a leading // collapsed to / as well."""
+    path = os.path.normpath(path)
+    return "/" + path.lstrip("/") if path.startswith("//") else path
+
+
 def path_id(path, sep):
     """`<sanitized basename of realpath><sep><12 hex of sha256(realpath)>`."""
     real = os.path.realpath(path)

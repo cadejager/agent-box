@@ -87,6 +87,10 @@ class Render(unittest.TestCase):
                               Mount("/pe/proj5", "ro", "/t"), Mount("/proc", "proc")])
         self.assertEqual(parent_dirs(mounts), ["/mnt", "/mnt/a", "/pe"])
 
+    def test_bwrap_parent_dirs_ends_at_a_double_slash_root(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        self.assertEqual(parent_dirs([Mount("//mnt/a", "ro", "/x")]), ["//mnt"])
+
     def test_bwrap_creates_parent_dirs_0500_before_the_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap
         args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])

@@ -147,12 +147,13 @@ def _hide_path(h):
 
 
 def _highest_per_path(entries, overrides=None):
-    """Keep the highest layer per dst; record in `overrides` the highest entry
-    each winner replaced."""
+    """Keep the highest layer per dst (a hide beats a bind in its own layer);
+    record in `overrides` the highest entry each winner replaced."""
     best, losers = {}, {}
     for e in entries:
         key = os.path.normpath(e.dst)
-        if key not in best or e.layer > best[key].layer:
+        if key not in best or e.layer > best[key].layer or (
+                e.layer == best[key].layer and e.hidden and not best[key].hidden):
             if key in best:
                 losers[key] = best[key]
             best[key] = e
@@ -173,21 +174,26 @@ def _nothing_inside_hides(entries):
     _fail(errors)
 
 
+def _missing(e, own_roots):
+    """A source that doesn't exist and isn't Agent Box's own (created before launch)."""
+    return e.src is not None and not os.path.exists(e.src) and not _under(e.src, own_roots)
+
+
 def _missing_sources(entries, own_roots, warnings):
-    kept, errors = [], []
+    """Drop optional and ro entries whose source is missing (warning for ro); a
+    missing rw source is refused later, if its entry wins its path."""
+    kept = []
     for e in entries:
-        if e.src is None or os.path.exists(e.src):
+        if not _missing(e, own_roots) or (e.kind == "rw" and not e.optional):
             kept.append(e)
-        elif _under(e.src, own_roots):
-            kept.append(e)  # Agent Box's own: created before launch
-        elif e.optional:
-            pass
-        elif e.kind == "rw":
-            errors.append(f"{e.src} ({_who(e)}) does not exist")
-        else:
+        elif not e.optional:
             warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
-    _fail(errors)
     return kept
+
+
+def _missing_rw_sources(entries, own_roots):
+    _fail([f"{e.src} ({_who(e)}) does not exist"
+           for e in entries if not e.hidden and _missing(e, own_roots)])
 
 
 def _missing_mountpoints(entries, own_roots, hidden_dir, create):
@@ -230,15 +236,16 @@ def sort_mounts(entries):
 
 def plan(entries, own_roots, hidden_dir, hidden_file):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    drop or refuse missing sources, turn hides into placeholder binds, keep the
-    highest layer per path, refuse entries inside a hide, and list mountpoints to
-    create. Blocks are
-    checked separately (check_blocks)."""
+    drop missing optional/ro sources, turn hides into placeholder binds, keep the
+    highest layer per path, refuse a winning rw entry with a missing source and
+    entries inside a hide, and list mountpoints to create. Blocks are checked
+    separately (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
     entries = _missing_sources(entries, own_roots, warnings)
     entries = _resolve_hides(entries, hidden_dir, hidden_file)
     entries = _highest_per_path(entries, overrides)
+    _missing_rw_sources(entries, own_roots)
     _nothing_inside_hides(entries)
     _missing_mountpoints(entries, own_roots, hidden_dir, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,

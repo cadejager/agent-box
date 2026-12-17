@@ -229,6 +229,39 @@ class Planner(unittest.TestCase):
         self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/src/client-x"])
         self.assertIn("does not exist; skipping it", p.warnings[0])
 
+    def test_same_layer_hide_of_a_mapped_src_beats_the_bind(self):
+        T = self.T
+        p = self.plan([M(f"{T}/data", "ro", src=f"{T}/src", layer=PROJECT, origin="p.json"),
+                       M(f"{T}/src", "hide", layer=PROJECT, origin="p.json")])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/data"])
+        self.assertEqual([m.dst for m in p.mounts], [f"{T}/data"])
+        self.assertEqual(p.overrides[f"{T}/data"].kind, "ro")
+
+    def test_missing_rw_src_overridden_by_a_higher_layer_is_fine(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "rw", src=f"{T}/gone", layer=HOST),
+                       M(f"{T}/src", "rw", layer=PROJECT)])
+        self.assertEqual([(m.dst, m.layer) for m in p.mounts], [(f"{T}/src", PROJECT)])
+
+    def test_missing_optional_rw_src_is_dropped(self):
+        p = self.plan([M(f"{self.T}/gone", "rw", layer=SANDBOX, optional=True)])
+        self.assertEqual((p.mounts, p.warnings), ([], []))
+
+    def test_missing_rw_src_that_wins_is_refused(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/src", "ro", layer=HOST),
+                       M(f"{T}/src", "rw", src=f"{T}/gone", layer=PROJECT)])
+        self.assertIn(f"{T}/gone", str(cm.exception.code))
+        self.assertIn("does not exist", str(cm.exception.code))
+
+    def test_missing_rw_src_over_a_hide_is_refused(self):
+        T = self.T
+        with self.assertRaises(SystemExit):
+            self.plan([M(f"{T}/src", "rw", layer=PROJECT_DIR),
+                       M(f"{T}/src/client-x", "hide", layer=HOST),
+                       M(f"{T}/src/client-x", "rw", src=f"{T}/gone", layer=PROJECT)])
+
     def test_missing_own_src_gets_a_dir_mountpoint(self):
         p = self.plan([M("/sbx", "rw", src=self.OWN, layer=BUILTIN),
                        M("/sbx/home", "rw", src=f"{self.OWN}/not-yet/arch", layer=BUILTIN)])
