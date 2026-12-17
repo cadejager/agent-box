@@ -14,7 +14,6 @@ from agtbox.mounts import (
     PROJECT_DIR,
     SANDBOX,
     SKILL,
-    USER,
     LAYER_NAMES,
     Block,
     Mount,
@@ -48,8 +47,8 @@ class Blocks(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t, ignore_errors=True)
 
     def test_layers_are_ordered(self):
-        self.assertEqual([BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, USER, SKILL],
-                         list(range(1, 8)))
+        self.assertEqual([BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, SKILL],
+                         list(range(1, 7)))
 
     def test_blocks_from_strips_star(self):
         f = ConfigFile(path="c.json", block=["/a", "/b/*"])

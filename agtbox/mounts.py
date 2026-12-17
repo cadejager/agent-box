@@ -7,9 +7,9 @@ from typing import Optional
 
 from agtbox import core, paths
 
-BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, USER, SKILL = range(1, 8)
+BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, SKILL = range(1, 7)
 LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
-               PROJECT_DIR: "project dir", PROJECT: "project", USER: "user", SKILL: "skill"}
+               PROJECT_DIR: "project dir", PROJECT: "project", SKILL: "skill"}
 
 
 @dataclass(frozen=True)

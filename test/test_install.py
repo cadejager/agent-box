@@ -47,21 +47,21 @@ class AgtEnv(unittest.TestCase):
     def test_agt_env(self):
         from agtbox import core
         from agtbox.harnesses.claude import Claude
-        pairs = dict(install.agt_env(Claude(), True))
+        pairs = dict(install.agt_env(Claude.packages, True))
         self.assertEqual(pairs["AGT_PREFIX"], f"{core.HOME}/.local")
         self.assertEqual(pairs["AGT_STAMP"], core.STAMP)
         self.assertNotIn("AGT_TOOLS", pairs)
 
     def test_carries_packages_and_do_core(self):
         from agtbox.harnesses.claude import Claude
-        pairs = dict(install.agt_env(Claude(), do_core=True))
+        pairs = dict(install.agt_env(Claude.packages, do_core=True))
         self.assertEqual(pairs["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
         self.assertEqual(pairs["AGT_DO_CORE"], "1")
 
     def test_arch_vars_no_longer_cross_the_boundary(self):
         # Arch is substituted in Python and baked into the script literals.
         from agtbox.harnesses.claude import Claude
-        pairs = dict(install.agt_env(Claude(), do_core=True))
+        pairs = dict(install.agt_env(Claude.packages, do_core=True))
         self.assertNotIn("AGT_NARCH", pairs)
         self.assertNotIn("AGT_GOARCH", pairs)
 
@@ -80,11 +80,21 @@ class InstallEnvContents(unittest.TestCase):
         sandbox = mock.Mock()
         sandbox.install_machine.return_value = "x86_64"
         with mock.patch("sys.stderr", io.StringIO()):
-            install.ensure_tools(ctx, sandbox, force=False)
+            install.ensure_tools(ctx, sandbox)
         pairs = sandbox.install.call_args.args[2]
         self.assertEqual(pairs[:2], ctx.env)
         self.assertEqual(dict(pairs)["AGT_NPM_PKGS"], "@anthropic-ai/claude-code")
         self.assertEqual(dict(pairs)["AGT_DO_CORE"], "1")
+
+    def test_update_all_installs_core_and_every_package(self):
+        from types import SimpleNamespace
+        ctx = SimpleNamespace(env=[("HOME", "/h")])
+        sandbox = mock.Mock()
+        sandbox.install_machine.return_value = "x86_64"
+        install.update_all(ctx, sandbox, ["a", "b"])
+        pairs = dict(sandbox.install.call_args.args[2])
+        self.assertEqual((pairs["AGT_NPM_PKGS"], pairs["AGT_DO_CORE"]), ("a b", "1"))
+        self.assertEqual(pairs["HOME"], "/h")
 
 
 class ResolveRedirect(unittest.TestCase):

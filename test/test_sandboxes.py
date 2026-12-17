@@ -14,7 +14,7 @@ from unittest.mock import mock_open
 import agtbox.core
 from agtbox.context import RunContext
 from agtbox.home import Home
-from agtbox.mounts import PROJECT_DIR, SANDBOX, SKILL, USER, Mount, sort_mounts
+from agtbox.mounts import PROJECT, PROJECT_DIR, SANDBOX, SKILL, Mount, sort_mounts
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -31,8 +31,8 @@ def unit_ctx(harness, sandbox_entries=(), volumes=(), ro_volumes=(), **kw):
     run = builtin + [Mount("/app", "rw", "/app", PROJECT_DIR, "-a")]
     if harness is not None and harness.skills_dir:
         run.append(Mount(f"/h/{harness.skills_dir}/agent-box", "ro", agtbox.core.SKILL_SRC, SKILL))
-    run += [Mount(v, "rw", v, USER, "-w") for v in volumes]
-    run += [Mount(v, "ro", v, USER, "-r") for v in ro_volumes]
+    run += [Mount(v, "rw", v, PROJECT, "p.json") for v in volumes]
+    run += [Mount(v, "ro", v, PROJECT, "p.json") for v in ro_volumes]
     kw.setdefault("env", [("HOME", "/h")])
     kw.setdefault("project_dir", "/app")
     return RunContext(harness=harness, home=home, mounts=sort_mounts(run),

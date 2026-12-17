@@ -2,11 +2,13 @@ import argparse
 import os
 import sys
 
-from agtbox import config, core, mounts, paths
+from agtbox import config, configure, core, mounts, paths
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
-from agtbox.home import SKEL_CMD, Home, ensure_private_tree
-from agtbox.install import ensure_tools
+from agtbox.home import SKEL_CMD, Home
+from agtbox.install import ensure_tools, update_all
+
+COMMANDS = ("update", "build", "show", "create", "add")
 
 
 def build_parser(sandbox_names, harness_names):
@@ -14,27 +16,38 @@ def build_parser(sandbox_names, harness_names):
         prog="agtbox.py", allow_abbrev=False,
         description="Run an AI coding agent in an unprivileged sandbox.",
         epilog="Pass harness args after `--`, e.g. `%(prog)s claude -- --resume`.")
-    p.add_argument("-a", dest="project_dir", default=os.getcwd(), metavar="DIR",
-                   help="project directory, bound at the same path inside (default: cwd)")
-    p.add_argument("-w", dest="volumes", action="append", default=[], metavar="VOL",
-                   help="extra dir, bound read-write at the same path (repeatable)")
-    p.add_argument("-r", dest="ro_volumes", action="append", default=[], metavar="VOL",
-                   help="extra dir, bound read-only at the same path (repeatable)")
-    p.add_argument("-x", dest="hides", action="append", default=[], metavar="PATH",
-                   help="hide a path's contents inside the sandbox (repeatable)")
-    p.add_argument("-H", "--home", dest="home", default=None, metavar="PATH",
-                   help="the Agent Box home dir, mounted as $HOME inside "
-                        "(default: from the config files, normally ~/.agent-box/home)")
-    p.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
-                   help="sandbox (default: auto -- highest priority available)")
-    p.add_argument("-b", dest="rebuild", action="store_true",
+    sandbox = argparse.ArgumentParser(add_help=False)
+    sandbox.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
+                         help="sandbox (default: auto -- highest priority available)")
+    project = argparse.ArgumentParser(add_help=False)
+    project.add_argument("-p", "--project", dest="project", metavar="DIR",
+                         help="project directory (default: the current directory)")
+    home = argparse.ArgumentParser(add_help=False)
+    home.add_argument("-H", "--home", dest="home", metavar="HOME",
+                      help="the Agent Box home dir, mounted as $HOME inside "
+                           "(default: from the config files, normally ~/.agent-box/home)")
+    sub = p.add_subparsers(dest="command", metavar="COMMAND", required=True)
+    for name in harness_names:
+        sub.add_parser(name, parents=[sandbox, project], allow_abbrev=False,
+                       help=f"run {name} in the sandbox",
+                       epilog=f"Pass {name}'s own args after `--`.")
+    sub.add_parser("update", parents=[sandbox, home], allow_abbrev=False,
+                   help="refresh the toolchain and every harness's packages in a home")
+    sub.add_parser("build", parents=[sandbox], allow_abbrev=False,
                    help="update the sandbox image (no-op for sandboxes without one)")
-    p.add_argument("-u", "--update", dest="update", action="store_true",
-                   help="refresh the toolchain + the harness's packages, then run")
-    p.add_argument("--print-mounts", dest="print_mounts", action="store_true",
-                   help="print the planned mounts as a tree and exit")
-    p.add_argument("harness", choices=tuple(harness_names),
-                   help="the harness to run (or `bash` for an audit shell)")
+    sub.add_parser("show", parents=[sandbox, project], allow_abbrev=False,
+                   help="print the project's configuration and planned mounts")
+    for name, text in (("create", "write a new project config"),
+                       ("add", "add to the project config")):
+        c = sub.add_parser(name, parents=[project, home], allow_abbrev=False, help=text)
+        c.add_argument("-w", dest="rw", action="append", default=[], metavar="PATH",
+                       help="mount PATH read-write (repeatable)")
+        c.add_argument("-r", dest="ro", action="append", default=[], metavar="PATH",
+                       help="mount PATH read-only (repeatable)")
+        c.add_argument("-x", dest="hide", action="append", default=[], metavar="PATH",
+                       help="hide PATH's contents inside the sandbox (repeatable)")
+        c.add_argument("-y", dest="yes", action="store_true",
+                       help="apply without asking for confirmation")
     return p
 
 
@@ -53,29 +66,8 @@ def resolve_sandbox(name, sandboxes):
     sys.exit(1)
 
 
-def layer_entries(files, home, sandbox, harness, project_dir, ns):
-    """Every layer's mounts, lowest first: built-in, sandbox, host, project dir,
-    project config, the command line, the skill."""
-    builtin, host, project = files
-    real = os.path.realpath
-    entries = home.mount_entries()
-    entries += sandbox.mount_entries()
-    for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
-        entries += [mounts.Mount(dst, "rw", src, layer, f.path) for dst, src in f.rw]
-        entries += [mounts.Mount(dst, "ro", src, layer, f.path) for dst, src in f.ro]
-        entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
-    entries.append(mounts.Mount(project_dir, "rw", project_dir, mounts.PROJECT_DIR, "-a"))
-    entries += [mounts.Mount(real(v), "rw", real(v), mounts.USER, "-w") for v in ns.volumes]
-    entries += [mounts.Mount(real(v), "ro", real(v), mounts.USER, "-r") for v in ns.ro_volumes]
-    entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
-                for v in ns.hides]
-    if harness.skills_dir:
-        entries.append(mounts.skill_mount(harness.skills_dir))
-    return entries
-
-
 def main(argv=None):
-    """Ctrl-C before the harness takes over ends the launch with status 130."""
+    """Ctrl-C before the harness takes over ends with status 130."""
     try:
         _main(argv)
     except KeyboardInterrupt:
@@ -92,45 +84,92 @@ def _main(argv):
 
     sandboxes = discover_sandboxes()
     harnesses = discover_harnesses()
-    ns = build_parser(list(sandboxes), list(harnesses)).parse_args(left)
+    parser = build_parser(list(sandboxes), list(harnesses))
+    ns = parser.parse_args(left)
+    if extra and ns.command not in harnesses:
+        parser.error("arguments after -- are only for a harness")
 
-    sandbox = resolve_sandbox(ns.sandbox, sandboxes)
-    harness = harnesses[ns.harness]()
+    if ns.command == "build":
+        resolve_sandbox(ns.sandbox, sandboxes).rebuild()
+    elif ns.command == "update":
+        _update(ns, sandboxes, harnesses)
+    elif ns.command in ("create", "add"):
+        configure.run_create_add(ns, sandboxes)
+    elif ns.command == "show":
+        _show(ns, sandboxes)
+    else:
+        _launch(ns, extra, sandboxes, harnesses)
 
-    project_dir = os.path.realpath(ns.project_dir)
-    # Read only: nothing is created until every check has passed.
-    files = config.load_layers(project_dir, core.HOME, core.AGENT_BOX)
-    home_root = os.path.realpath(ns.home or next(f.home for f in reversed(files) if f.home))
-    home = Home(home_root)
-    entries = layer_entries(files, home, sandbox, harness, project_dir, ns)  # pass 2
 
-    home_origin = "-H" if ns.home else next(f.path for f in reversed(files) if f.home)
-    requests = [(project_dir, "-a"), (home_root, home_origin)]
-    requests += [(e.src, e.origin) for e in entries
-                 if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")]
-    mounts.check_blocks(requests, mounts.blocks_from(files))
+def _project_dir(ns):
+    return os.path.realpath(ns.project or os.getcwd())
+
+
+def _project_files(project_dir):
+    """The three layers, or None when the project has no config."""
+    if not os.path.lexists(config.project_path(project_dir, core.AGENT_BOX)):
+        return None
+    return config.load_layers(project_dir, core.HOME, core.AGENT_BOX)
+
+
+def _check_macos_home(sandbox, base):
     if sandbox.name == "podman" and sys.platform == "darwin" and not (
-            mounts.is_within(home_root, os.path.realpath(core.HOME))):
+            mounts.is_within(base, os.path.realpath(core.HOME))):
         sys.exit(f"Error: the home must be under $HOME with podman on macOS "
-                 f"(the VM can't reach {home_root}).")
+                 f"(the VM can't reach {base}).")
 
-    own = [home.root, home.tmp_dir, core.AGENT_BOX]
-    plan = mounts.plan(entries, own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+
+def _own(home):
+    return [home.root, home.tmp_dir, core.AGENT_BOX]
+
+
+def _plan(files, project_dir, sandbox, sandboxes, skills_dir):
+    """Check the configured paths and plan the mounts: (home, entries, plan)."""
+    project = files[2]
+    if not project.home:
+        sys.exit(f"Error: {project.path}: no home set; this config predates agtbox.py create. "
+                 f"Remove it and run agtbox.py create.")
+    home = Home(project.home)
+    configure.check_config(files, project.home, project_dir,
+                           configure.system_dsts(home, sandboxes))
+    _check_macos_home(sandbox, home.base)
+    entries = configure.layer_entries(files, home, sandbox, project_dir, skills_dir)
+    plan = mounts.plan(entries, _own(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+    return home, entries, plan
+
+
+def _install_plan(entries, home):
+    """The install's mounts: the built-in and sandbox layers only, no hides."""
+    return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
+                        and e.kind != "hide"], _own(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+
+
+def _show(ns, sandboxes):
+    sandbox = resolve_sandbox(ns.sandbox, sandboxes)
+    project_dir = _project_dir(ns)
+    files = _project_files(project_dir)
+    if files is None:
+        print(f"{project_dir} is not configured for Agent Box")
+        sys.exit(1)
+    home, _entries, plan = _plan(files, project_dir, sandbox, sandboxes, "")
+    env_names = [k for k, _ in core.resolve_env(files)]
+    configure.print_show(files, project_dir, home, plan, env_names, sys.stdout)
+
+
+def _launch(ns, extra, sandboxes, harnesses):
+    sandbox = resolve_sandbox(ns.sandbox, sandboxes)
+    harness = harnesses[ns.command]()
+    project_dir = _project_dir(ns)
+    files = _project_files(project_dir)
+    if files is None:
+        sys.exit(f"Error: no Agent Box config for {project_dir}.\n"
+                 f"Run `agtbox.py create` there to set one up.")
+    home, entries, plan = _plan(files, project_dir, sandbox, sandboxes, harness.skills_dir)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)
-    if ns.print_mounts:
-        mounts.print_tree(plan, core.HOME, sys.stdout)
-        return
-    install = mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
-                           and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
+    install = _install_plan(entries, home)
 
     core.ensure_agent_box()
-    ensure_private_tree(core.AGENT_BOX, ["config"])
-    for path in (config.host_path(core.AGENT_BOX), config.project_path(project_dir, core.AGENT_BOX)):
-        try:
-            config.write_new(path, config.SKELETON)
-        except FileExistsError:
-            pass
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
     for c in plan.create:
@@ -138,11 +177,7 @@ def _main(argv):
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
-                     mounts=plan.mounts,
-                     install_mounts=install.mounts, extra_args=extra)
-
-    if ns.rebuild:
-        sandbox.rebuild()
+                     mounts=plan.mounts, install_mounts=install.mounts, extra_args=extra)
     sandbox.prepare(ctx)
     try:
         code, _ = sandbox.capture(ctx, SKEL_CMD)
@@ -150,5 +185,26 @@ def _main(argv):
         os.chmod(home.root, 0o700)  # cp -a copies /etc/skel's own mode onto the root
     if code != 0:
         print("Agent Box: warning: couldn't copy /etc/skel into the home.", file=sys.stderr)
-    ensure_tools(ctx, sandbox, force=ns.update)
+    ensure_tools(ctx, sandbox)
     harness.run(sandbox, ctx)
+
+
+def _update(ns, sandboxes, harnesses):
+    sandbox = resolve_sandbox(ns.sandbox, sandboxes)
+    files = config.load_base(core.HOME, core.AGENT_BOX)
+    base = os.path.realpath(ns.home) if ns.home else config.default_home(*files)
+    mounts.check_blocks([(base, "-H" if ns.home else "home")], mounts.blocks_from(files))
+    home = Home(base)
+    _check_macos_home(sandbox, home.base)
+    print(f"Agent Box: updating the toolchain in {home.root}", file=sys.stderr)
+    install = _install_plan(home.mount_entries() + sandbox.mount_entries(), home)
+
+    core.ensure_agent_box()
+    home.prepare()
+    for c in install.create:
+        paths.ensure_mountpoint(*c)
+    ctx = RunContext(harness=None, env=core.resolve_env(files), home=home,
+                     install_mounts=install.mounts)
+    sandbox.prepare(ctx)
+    packages = sorted({p for h in harnesses.values() for p in h.packages})
+    update_all(ctx, sandbox, packages)

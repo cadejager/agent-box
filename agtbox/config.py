@@ -163,11 +163,15 @@ def project_path(project_dir, agent_box):
 
 def load_layers(project_dir, home_dir, agent_box):
     """(built-in, host, project). The built-in file must exist; nothing is created."""
+    return (*load_base(home_dir, agent_box),
+            load(project_path(project_dir, agent_box), home_dir, "project"))
+
+
+def load_base(home_dir, agent_box):
+    """(built-in, host). The built-in file must exist; nothing is created."""
     if not os.path.isfile(BUILTIN_PATH):
         raise SystemExit(f"Error: the built-in config {BUILTIN_PATH} is missing.")
-    return (load(BUILTIN_PATH, home_dir, "builtin"),
-            load(host_path(agent_box), home_dir, "host"),
-            load(project_path(project_dir, agent_box), home_dir, "project"))
+    return load(BUILTIN_PATH, home_dir, "builtin"), load(host_path(agent_box), home_dir, "host")
 
 
 def default_home(builtin, host):

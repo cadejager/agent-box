@@ -1,0 +1,87 @@
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agtbox import configure, core
+from agtbox.config import ConfigFile
+
+SYSTEM = ["/", "/dev", "/etc", "/proc", "/tmp", "/usr", "/h"]
+
+
+def files(rw=(), ro=(), hide=(), block=()):
+    builtin = ConfigFile(path="builtin.json", kind="builtin", block=list(block), exists=True)
+    host = ConfigFile(path="host.json", kind="host", exists=False)
+    project = ConfigFile(path="p.json", kind="project", rw=list(rw), ro=list(ro),
+                         hide=list(hide), exists=True)
+    return builtin, host, project
+
+
+class CheckConfig(unittest.TestCase):
+    def setUp(self):
+        self.T = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.T, ignore_errors=True)
+        for d in ("home", "proj", "real"):
+            (self.T / d).mkdir()
+        (self.T / "link").symlink_to(self.T / "real")
+        patcher = mock.patch.object(core, "HOME", "/h")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def check(self, fs, home=None):
+        configure.check_config(fs, str(home or self.T / "home"), str(self.T / "proj"), SYSTEM)
+
+    def refused(self, fs, home=None):
+        with self.assertRaises(SystemExit) as cm:
+            self.check(fs, home)
+        return str(cm.exception.code)
+
+    def test_check_config_refuses_symlinked_src(self):
+        msg = self.refused(files(ro=[("/h/data", str(self.T / "link/x"))]))
+        self.assertIn(f"Error: {self.T / 'link'} is a symlink (in src of ~/data, p.json).", msg)
+        self.assertIn("Recreate the entry with agtbox.py add.", msg)
+
+    def test_check_config_refuses_symlinked_home(self):
+        msg = self.refused(files(), home=self.T / "link/box")
+        self.assertIn("is a symlink (in home, p.json)", msg)
+
+    def test_check_config_refuses_symlinked_existing_hide(self):
+        (self.T / "real/secret").write_text("")
+        msg = self.refused(files(hide=[str(self.T / "link/secret")]))
+        self.assertIn("(in hide, p.json)", msg)
+        self.check(files(hide=[str(self.T / "link/missing")]))   # a missing hide: not walked
+
+    def test_check_config_refuses_dst_over_system_mount(self):
+        for dst in ("/usr", "/", "/h", "/etc"):
+            with self.subTest(dst=dst):
+                msg = self.refused(files(ro=[(dst, str(self.T / "real"))]))
+                self.assertIn("would replace the sandbox's", msg)
+
+    def test_dst_inside_system_mount_allowed(self):
+        self.check(files(rw=[("/h/data", str(self.T / "real")), ("/tmp/x", str(self.T / "real"))]))
+
+    def test_blocks_apply_to_dst(self):
+        msg = self.refused(files(ro=[("/secret", str(self.T / "real"))], block=["/secret"]))
+        self.assertIn("refusing to mount /secret (p.json)", msg)
+
+    def test_every_problem_listed(self):
+        msg = self.refused(files(ro=[("/usr", str(self.T / "link")),
+                                     ("/opt/x", str(self.T / "link"))]))
+        self.assertEqual(msg.count("Error: "), 3)
+
+
+class LayerEntries(unittest.TestCase):
+    def test_no_sandbox_layer_when_sandbox_is_none(self):
+        from agtbox.home import Home
+        from agtbox.mounts import PROJECT, PROJECT_DIR, SANDBOX
+        fs = files(rw=[("/h/d", "/real/d")], hide=["/real/d/.env"])
+        entries = configure.layer_entries(fs, Home("/base"), None, "/proj", "")
+        self.assertFalse([e for e in entries if e.layer == SANDBOX])
+        self.assertIn(("/h/d", "rw", "/real/d", PROJECT), [(e.dst, e.kind, e.src, e.layer) for e in entries])
+        self.assertIn(("/proj", PROJECT_DIR), [(e.dst, e.layer) for e in entries])
+
+
+if __name__ == "__main__":
+    unittest.main()
