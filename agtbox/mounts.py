@@ -127,7 +127,7 @@ def _resolve_hides(entries, hidden_dir, hidden_file):
     visible = [b for b in _highest_per_path(binds) if b.kind in ("rw", "ro") and not b.hidden]
     out = list(binds)
     for h in (e for e in entries if e.kind == "hide"):
-        path = os.path.realpath(h.dst) if h.layer == BUILTIN else os.path.normpath(h.dst)
+        path = _hide_path(h)
         if not os.path.lexists(path):
             continue
         src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
@@ -139,6 +139,27 @@ def _resolve_hides(entries, hidden_dir, hidden_file):
                 out.append(Mount(dst=place, kind="ro", src=src, layer=h.layer,
                                  origin=h.origin, hidden=True))
     return out
+
+
+def _hide_path(h):
+    """A hide's host path: built-in hides realpath'd, the others as configured."""
+    return os.path.realpath(h.dst) if h.layer == BUILTIN else os.path.normpath(h.dst)
+
+
+def _mapped_into_hides(entries):
+    """Refuse a host/project bind that shows a hidden host path, or something
+    inside one, under another name (dst != src)."""
+    hides = [(_hide_path(h), h) for h in entries if h.kind == "hide"]
+    errors = []
+    for e in entries:
+        if e.layer not in (HOST, PROJECT) or e.kind not in ("rw", "ro") or e.dst == e.src:
+            continue
+        for path, h in hides:
+            if e.src == path or is_within(e.src, path):
+                errors.append(f"{e.dst} ({_who(e)}) shows {e.src}, which is hidden by {h.dst} "
+                              f"({_who(h)}); mount {path} at its own path to override the hide")
+                break
+    _fail(errors)
 
 
 def _highest_per_path(entries, overrides=None):
@@ -197,7 +218,10 @@ def _missing_mountpoints(entries, own_roots, hidden_dir, create):
             continue
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
-        is_dir = e.src == hidden_dir if e.hidden else (e.src is None or os.path.isdir(e.src))
+        if e.hidden:
+            is_dir = e.src == hidden_dir
+        else:  # a missing source here is Agent Box's own, created as a dir
+            is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
         if parent.kind == "rw":
             if paths.mountpoint_exists(parent.src, rel):
                 continue
@@ -221,16 +245,18 @@ def sort_mounts(entries):
 
 
 def plan(entries, own_roots, hidden_dir, hidden_file):
-    """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    turn hides into placeholder binds, keep the highest layer per path, refuse
-    entries inside a hide, drop or refuse missing sources, and list mountpoints
-    to create. Blocks are checked separately (check_blocks)."""
+    """Resolve the entries into the mounts to render: refuse same-layer duplicates
+    and binds that show a hidden path under another name, drop or refuse missing
+    sources, turn hides into placeholder binds, keep the highest layer per path,
+    refuse entries inside a hide, and list mountpoints to create. Blocks are
+    checked separately (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
+    _mapped_into_hides(entries)
+    entries = _missing_sources(entries, own_roots, warnings)
     entries = _resolve_hides(entries, hidden_dir, hidden_file)
     entries = _highest_per_path(entries, overrides)
     _nothing_inside_hides(entries)
-    entries = _missing_sources(entries, own_roots, warnings)
     _missing_mountpoints(entries, own_roots, hidden_dir, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
                 overrides=overrides)

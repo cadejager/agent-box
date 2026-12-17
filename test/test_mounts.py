@@ -214,6 +214,52 @@ class Planner(unittest.TestCase):
         self.assertEqual(self.hidden(p), [])
         self.assertIn(M(f"{T}/cfg/gh", "ro", layer=PROJECT, origin="p.json"), p.mounts)
 
+    def test_mapped_src_inside_a_hide_is_refused(self):
+        T = self.T
+        os.makedirs(f"{T}/src/proj/secret/sub")
+        for layer in (PROJECT, BUILTIN):
+            with self.subTest(layer=layer), self.assertRaises(SystemExit) as cm:
+                self.plan([M(f"{T}/src/proj", "rw", layer=PROJECT_DIR),
+                           M(f"{T}/src/proj/secret", "hide", layer=layer),
+                           M("/data", "ro", src=f"{T}/src/proj/secret/sub", layer=PROJECT,
+                             origin="p.json")])
+            self.assertIn(f"{T}/src/proj/secret", str(cm.exception.code))
+            self.assertIn("p.json", str(cm.exception.code))
+
+    def test_mapped_src_inside_an_unapplied_builtin_hide_is_refused(self):
+        T = self.T
+        os.symlink(f"{T}/cfg/gh", f"{T}/ghlink")   # the hide is reached through a link
+        with self.assertRaises(SystemExit):
+            self.plan([M(f"{T}/ghlink", "hide", layer=BUILTIN),
+                       M("/elsewhere/hosts.yml", "ro", src=f"{T}/cfg/gh/hosts.yml",
+                         layer=PROJECT)])
+
+    def test_mapped_src_equal_to_a_hide_is_refused(self):
+        T = self.T
+        with self.assertRaises(SystemExit):
+            self.plan([M(f"{T}/cfg/gh", "hide", layer=BUILTIN),
+                       M("/gh", "ro", src=f"{T}/cfg/gh", layer=HOST)])
+
+    def test_typed_path_inside_an_unapplied_hide_is_allowed(self):
+        # `-r ~/.ssh/known_hosts`: the hide of ~/.ssh isn't applied (nothing shows it).
+        T = self.T
+        p = self.plan([M(f"{T}/cfg/gh", "hide", layer=BUILTIN),
+                       M(f"{T}/cfg/gh/hosts.yml", "ro", layer=PROJECT)])
+        self.assertEqual([m.dst for m in p.mounts], [f"{T}/cfg/gh/hosts.yml"])
+
+    def test_hide_kept_when_the_bind_over_it_has_a_missing_src(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "rw", layer=PROJECT_DIR),
+                       M(f"{T}/src/client-x", "hide", layer=HOST),
+                       M(f"{T}/src/client-x", "ro", src=f"{T}/gone", layer=PROJECT)])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/src/client-x"])
+        self.assertIn("does not exist; skipping it", p.warnings[0])
+
+    def test_missing_own_src_gets_a_dir_mountpoint(self):
+        p = self.plan([M("/sbx", "rw", src=self.OWN, layer=BUILTIN),
+                       M("/sbx/home", "rw", src=f"{self.OWN}/not-yet/arch", layer=BUILTIN)])
+        self.assertEqual(p.create, [(self.OWN, "home", True)])
+
     def test_override_recorded_and_printed(self):
         T = self.T
         p = self.plan([M(f"{T}/cfg", "ro", layer=HOST),
