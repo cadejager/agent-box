@@ -49,11 +49,26 @@ def _follow(link, trusted, links, origin):
     return host, links
 
 
+def _no_dotdot_after_link(path, origin):
+    """Refuse a '..' that leaves a symlink: the kernel would follow the link first,
+    the lexical form would not, so the two name different places."""
+    raw = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    acc = "/"
+    for part in raw.split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." and os.path.islink(acc):
+            raise SystemExit(f"Error: {path} ({origin}) has '..' after the symlink {acc}; "
+                             f"give the path without '..'")
+        acc = os.path.dirname(acc) if part == ".." else os.path.join(acc, part)
+
+
 def resolve_request(path, kind, layer, origin, trusted=None):
     """A bind Mount(dst=path as typed, src=host path), or a symlink Mount at the
     first untrusted link (src = its text, made absolute if a trusted link moved
     its directory)."""
     trusted = trusted or is_trusted
+    _no_dotdot_after_link(path, origin)
     path = os.path.abspath(path)
     dst, host, links = "/", "/", 0
     for part in [p for p in path.split("/") if p]:
@@ -63,6 +78,9 @@ def resolve_request(path, kind, layer, origin, trusted=None):
             host = cand
             continue
         if not trusted(cand):
+            rest = os.path.relpath(path, dst)
+            if rest != "." and not os.path.exists(os.path.join(cand, rest)):
+                return Mount(path, kind, os.path.join(cand, rest), layer, origin)
             text = os.readlink(cand)
             if not os.path.isabs(text) and os.path.dirname(cand) != os.path.dirname(dst):
                 text = os.path.normpath(os.path.join(os.path.dirname(cand), text))

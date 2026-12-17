@@ -154,11 +154,13 @@ class Planner(unittest.TestCase):
     def test_mount_through_symlink_plans_only_the_first_link(self):
         T = self.T
         os.symlink("missing", f"{T}/alias")
-        link = untrusted(f"{T}/alias/subdir", "rw", USER, "-w")
-        self.assertEqual(link, Mount(f"{T}/alias", "symlink", "missing", USER, "-w",
-                                     want="rw", host=f"{T}/alias"))
+        self.assertEqual(untrusted(f"{T}/alias", "rw", USER, "-w"),
+                         Mount(f"{T}/alias", "symlink", "missing", USER, "-w",
+                               want="rw", host=f"{T}/alias"))
         with self.assertRaisesRegex(SystemExit, "not visible"):
-            self.plan([link])
+            self.plan([untrusted(f"{T}/alias", "rw", USER, "-w")])
+        with self.assertRaisesRegex(SystemExit, "does not exist"):
+            self.plan([untrusted(f"{T}/alias/subdir", "rw", USER, "-w")])
 
     def test_link_already_visible_through_a_parent_bind(self):
         parent = M(self.T, "ro", layer=HOST)
@@ -228,6 +230,44 @@ class Planner(unittest.TestCase):
         p = self.plan([M(f"{T}/cfg", "rw", layer=HOST), self.link(f"{T}/x", f"{T}/cfg/gh")])
         self.assertIn(f"{T}/x", " ".join(p.warnings))
         self.assertEqual(len(self.links_in(p)), 1)
+
+    def test_link_mode_comes_from_the_final_target_through_links(self):
+        T = self.T
+        os.makedirs(f"{T}/ro")
+        os.symlink(f"{T}/cfg/gh", f"{T}/ro/a")
+        binds = [M(f"{T}/ro", "ro", layer=HOST), M(f"{T}/cfg", "rw", layer=HOST)]
+        p = self.plan(binds + [self.link(f"{T}/x", f"{T}/ro/a", want="rw")])
+        self.assertEqual(p.warnings, [])
+        p = self.plan(binds + [self.link(f"{T}/x", f"{T}/ro/a")])
+        self.assertIn("writable", " ".join(p.warnings))
+
+    def test_rw_link_whose_final_target_is_read_only_is_an_error(self):
+        T = self.T
+        os.makedirs(f"{T}/ro")
+        os.symlink(f"{T}/ro", f"{T}/cfg/to-ro")
+        binds = [M(f"{T}/ro", "ro", layer=HOST), M(f"{T}/cfg", "rw", layer=HOST)]
+        with self.assertRaisesRegex(SystemExit, "read-only"):
+            self.plan(binds + [self.link(f"{T}/x", f"{T}/cfg/to-ro", want="rw")])
+
+    def test_link_through_a_link_to_something_unmounted_is_not_visible(self):
+        T = self.T
+        os.symlink(f"{T}/src/proj", f"{T}/cfg/out")
+        with self.assertRaisesRegex(SystemExit, "not visible"):
+            self.plan([M(f"{T}/cfg", "rw", layer=HOST), self.link(f"{T}/x", f"{T}/cfg/out")])
+
+    def test_dangling_link_is_not_visible(self):
+        T = self.T
+        with self.assertRaisesRegex(SystemExit, "not visible"):
+            self.plan([M(f"{T}/cfg", "rw", layer=HOST), self.link(f"{T}/x", f"{T}/cfg/gone")])
+
+    def test_missing_user_source_in_owned_storage_is_not_created(self):
+        T = self.T
+        home = M(f"{T}/h", "rw", src=self.OWN, layer=BUILTIN, origin="built-in")
+        p = self.plan([home, M(f"{T}/h/nothere", "ro", src=f"{self.OWN}/nothere", layer=USER, origin="-r")])
+        self.assertEqual(p.mountpoints, ())
+        self.assertIn("does not exist", " ".join(p.warnings))
+        with self.assertRaisesRegex(SystemExit, "does not exist"):
+            self.plan([home, M(f"{T}/h/nothere", "rw", src=f"{self.OWN}/nothere", layer=USER, origin="-w")])
 
     def test_link_with_mounts_beneath_it_is_an_error(self):
         T = self.T

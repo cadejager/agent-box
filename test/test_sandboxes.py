@@ -107,6 +107,17 @@ class Render(unittest.TestCase):
         self.assertEqual(os.readlink(f"{root}/img"), "/other")
         self.assertEqual(os.readlink(f"{root}/new/l"), "/x")
 
+    def test_bootstrap_skips_a_link_whose_parent_is_a_file_in_the_image(self):
+        from agtbox.symlinks import bootstrap
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        open(f"{root}/afile", "w").close()
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            bootstrap([("/afile/l", "/x"), ("/ok/l", "/x")], root=root)
+        self.assertIn("warning", err.getvalue())
+        self.assertEqual(os.readlink(f"{root}/ok/l"), "/x")
+
     def test_podman_renders_binds_only(self):
         from agtbox.sandboxes.podman import Podman
         p = Podman()

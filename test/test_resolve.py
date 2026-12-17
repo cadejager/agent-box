@@ -25,6 +25,33 @@ class Resolve(unittest.TestCase):
     def r(self, path):
         return resolve_request(path, "ro", USER, "-r", trusted=lambda p: p in self.trusted)
 
+    def test_dotdot_after_an_untrusted_link_is_refused(self):
+        T = self.T
+        os.symlink(f"{T}/deep/x", f"{T}/a/lnk")
+        with self.assertRaisesRegex(SystemExit, r"'\.\.' after the symlink"):
+            self.r(f"{T}/a/lnk/../b")
+
+    def test_dotdot_after_a_trusted_link_is_refused(self):
+        T = self.T
+        with self.assertRaisesRegex(SystemExit, r"'\.\.' after the symlink"):
+            self.r(f"{T}/pe/../a")
+
+    def test_dotdot_without_a_link_is_lexical(self):
+        T = self.T
+        self.assertEqual(self.r(f"{T}/a/b/../b").dst, f"{T}/a/b")
+
+    def test_missing_path_behind_an_untrusted_link_is_a_missing_bind(self):
+        T = self.T
+        os.symlink(f"{T}/deep", f"{T}/a/lnk")
+        m = self.r(f"{T}/a/lnk/nothere")
+        self.assertEqual((m.dst, m.kind), (f"{T}/a/lnk/nothere", "ro"))
+        self.assertFalse(os.path.exists(m.src))
+
+    def test_existing_path_behind_an_untrusted_link_places_the_link(self):
+        T = self.T
+        os.symlink(f"{T}/deep", f"{T}/a/lnk")
+        self.assertEqual(self.r(f"{T}/a/lnk/x").kind, "symlink")
+
     def test_plain_path_is_a_bind_at_the_same_path(self):
         T = self.T
         self.assertEqual(self.r(f"{T}/a/b"), Mount(f"{T}/a/b", "ro", f"{T}/a/b", USER, "-r"))
@@ -40,7 +67,7 @@ class Resolve(unittest.TestCase):
 
     def test_untrusted_link_is_placed_with_its_text(self):
         T = self.T
-        self.assertEqual(self.r(f"{T}/pe/proj5/src"),
+        self.assertEqual(self.r(f"{T}/pe/proj5"),
                          Mount(f"{T}/pe/proj5", "symlink", "/elsewhere", USER, "-r",
                                want="ro", host=f"{T}/mnt/pe/arch/proj5"))
 

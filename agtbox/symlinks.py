@@ -76,6 +76,8 @@ def _walk(root, parents, rootfs_only):
                 st = None
             if st is None:
                 _mkdir(name, fd)
+            elif rootfs_only and not stat.S_ISDIR(st.st_mode):
+                raise Skip(name)
             child = os.open(name, DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -108,6 +110,8 @@ def ensure_mountpoint(root, rel, is_dir):
                         pass
                 _writable(fd, create)
             st = _lstat(name, fd)
+            if st is None:
+                raise OSError(errno.ENOENT, f"{rel} disappeared while being created")
         if stat.S_ISDIR(st.st_mode) != is_dir:
             raise OSError(errno.EEXIST, f"{rel} is in the way and of the wrong type")
     finally:

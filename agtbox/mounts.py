@@ -236,7 +236,7 @@ def _missing_sources(entries, own_roots, warnings):
     for e in entries:
         if e.kind == "symlink" or e.src is None or os.path.exists(e.src):
             kept.append(e)
-        elif _under(e.src, own_roots):
+        elif (e.hidden or e.layer in (BUILTIN, SANDBOX, SKILL)) and _under(e.src, own_roots):
             kept.append(e)  # Agent Box's own: created before launch
         elif e.optional:
             pass
@@ -283,17 +283,56 @@ def _owner(path):
         return "?"
 
 
+def _seen(e, sandbox_path):
+    """The host path a bind `e` shows at `sandbox_path` (at or below its dst)."""
+    return os.path.normpath(os.path.join(e.src, os.path.relpath(sandbox_path, e.dst)))
+
+
+def _sandbox_realpath(binds, path):
+    """`path` with every symlink the sandbox would meet followed, each read from
+    the host through the bind that shows it; None after too many links."""
+    parts = [p for p in path.split("/") if p]
+    cur, hops = "/", 0
+    while parts:
+        part = parts.pop(0)
+        if part in (".", ".."):
+            cur = os.path.dirname(cur) if part == ".." else cur
+            continue
+        nxt = os.path.join(cur, part)
+        cover = _nearest(binds, nxt)
+        if cover is None or cover.kind not in ("rw", "ro") or cover.hidden:
+            cur = nxt
+            continue
+        host = _seen(cover, nxt)
+        if not os.path.islink(host):
+            cur = nxt
+            continue
+        hops += 1
+        if hops > 40:
+            return None
+        text = os.readlink(host)
+        parts = [p for p in text.split("/") if p] + parts
+        if os.path.isabs(text):
+            cur = "/"
+    return cur
+
+
 def _check_link(link, binds, warnings, errors):
-    """The link's target must be the host's own path in the sandbox, with the mode
-    the request asked for (ro into rw only warns)."""
+    """The link must reach, in the sandbox, the same existing host object it reaches
+    on the host, with the mode the request asked for (ro into rw only warns); links
+    on the way are followed as the sandbox would follow them."""
     text = link.src
     in_sandbox = text if os.path.isabs(text) else os.path.normpath(
         os.path.join(os.path.dirname(link.dst), text))
     on_host = os.path.realpath(os.path.join(os.path.dirname(link.host), text))
-    cover = _nearest(binds, in_sandbox)
+    final = _sandbox_realpath(binds, in_sandbox)
+    cover = _nearest(binds, final) if final else None
     what = (f"{link.dst} ({_who(link)}) is a symlink owned by uid {_owner(link.host)} "
             f"pointing to {text}")
-    if not _shows(cover, in_sandbox, on_host):
+    visible = (cover is not None and cover.kind in ("rw", "ro") and not cover.hidden
+               and os.path.exists(_seen(cover, final))
+               and os.path.realpath(_seen(cover, final)) == on_host)
+    if not visible:
         errors.append(f"{what}, which is not visible in the sandbox; mount {on_host} directly")
     elif link.want == "rw" and cover.kind == "ro":
         errors.append(f"{what}, which is read-only in the sandbox; mount it with -w {on_host}")

@@ -105,5 +105,11 @@ class Owned(unittest.TestCase):
         self.assertEqual(os.readlink(f"{self.root}/l"), "/new")
 
 
+    def test_entry_gone_right_after_creation_is_an_oserror(self):
+        with mock.patch("agtbox.symlinks._lstat", side_effect=[None, None]), \
+                self.assertRaises(OSError):
+            ensure_mountpoint(self.root, "m", is_dir=True)
+
+
 if __name__ == "__main__":
     unittest.main()
