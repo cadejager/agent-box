@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from agtbox import core
-from agtbox.home import ensure_private_tree
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
@@ -19,6 +18,7 @@ MOUNT_KEYS = tuple(SKELETON["mounts"])
 
 @dataclass
 class ConfigFile:
+    """One parsed layer. rw/ro: (dst, src) pairs; kind: builtin, host or project."""
     path: str
     home: Optional[str] = None
     block: list = field(default_factory=list)
@@ -26,29 +26,49 @@ class ConfigFile:
     ro: list = field(default_factory=list)
     hide: list = field(default_factory=list)
     env: list = field(default_factory=list)
+    kind: str = "host"
+    exists: bool = False
 
 
 def _fail(path, msg):
     raise SystemExit(f"Error: {path}: {msg}")
 
 
-def _expand(value, path, key, home_dir):
-    """Absolute, `~` or `~/...` only; `~` expands to home_dir."""
+def _expand(value, path, key, home_dir, tilde=True):
+    """Absolute, or (when `tilde`) `~` or `~/...`, which expand to home_dir."""
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
-    if value == "~":
+    if tilde and value == "~":
         return home_dir
-    if value.startswith("~/"):
-        return home_dir.rstrip("/") + value[1:]
+    if tilde and value.startswith("~/"):
+        return os.path.normpath(home_dir.rstrip("/") + value[1:])
     if not value.startswith("/"):
-        _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
-    return value
+        if tilde:
+            _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
+        _fail(path, f"{key}: {value!r} must be an absolute path")
+    return os.path.normpath(value)
 
 
-def _paths(value, path, key, home_dir):
+def _paths(value, path, key, home_dir, tilde=True):
     if not isinstance(value, list):
         _fail(path, f"{key}: expected a list of paths")
-    return [_expand(v, path, key, home_dir) for v in value]
+    return [_expand(v, path, key, home_dir, tilde) for v in value]
+
+
+def _entries(value, path, key, home_dir, tilde_src):
+    """`{"dst": ..., "src": ...}` mappings, as (dst, src) pairs."""
+    if not isinstance(value, list):
+        _fail(path, f'{key}: expected a list of {{"dst": ..., "src": ...}} entries')
+    out = []
+    for e in value:
+        if isinstance(e, str):
+            _fail(path, f'{key}: {json.dumps(e)} is an old-format entry; entries are now '
+                        f'{{"dst": ..., "src": ...}}. Recreate it with agtbox.py create or add.')
+        if not isinstance(e, dict) or set(e) != {"dst", "src"}:
+            _fail(path, f'{key}: expected {{"dst": ..., "src": ...}}, got {json.dumps(e)}')
+        out.append((_expand(e["dst"], path, f"{key}: dst", home_dir),
+                    _expand(e["src"], path, f"{key}: src", home_dir, tilde_src)))
+    return out
 
 
 def _env(value, path):
@@ -72,7 +92,7 @@ def _env(value, path):
     return value
 
 
-def parse(text, path, home_dir):
+def parse(text, path, home_dir, kind="host"):
     try:
         data = json.loads(text)
     except ValueError as e:
@@ -82,11 +102,12 @@ def parse(text, path, home_dir):
     for k in data:
         if k not in TOP_KEYS:
             _fail(path, f"unknown key {k!r} (known: {', '.join(TOP_KEYS)})")
-    c = ConfigFile(path=path)
+    c = ConfigFile(path=path, kind=kind, exists=True)
+    builtin = kind == "builtin"
     home = data.get("home", "")
     if not isinstance(home, str):
         _fail(path, f"home: expected a path string, got {json.dumps(home)}")
-    c.home = _expand(home, path, "home", home_dir) if home else None
+    c.home = _expand(home, path, "home", home_dir, kind != "project") if home else None
     c.block = _paths(data.get("block", []), path, "block", home_dir)
     for b in c.block:
         if "*" in b.removesuffix("/*"):
@@ -97,63 +118,58 @@ def parse(text, path, home_dir):
     for k in mounts:
         if k not in MOUNT_KEYS:
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
-    for k in MOUNT_KEYS:
-        setattr(c, k, _paths(mounts.get(k, []), path, f"mounts.{k}", home_dir))
+    c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir, builtin)
+    c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir, builtin)
+    c.hide = _paths(mounts.get("hide", []), path, "mounts.hide", home_dir, builtin)
     c.env = _env(data.get("env", []), path)
     return c
 
 
-def _write_skeleton(path):
-    """Create `path` as the skeleton, never visible half-written: write a temp
-    file, then hard-link it into place (fails if the name exists, so a
-    concurrent launch that got there first wins)."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".skeleton-")
+def to_text(data):
+    return json.dumps(data, indent=2) + "\n"
+
+
+def write_new(path, data):
+    """Create `path` (mode 0600) holding `data`, never visible half-written: a
+    temp file hard-linked into place. FileExistsError if `path` exists."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".new-")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(SKELETON, indent=2) + "\n")
-        try:
-            os.link(tmp, path)
-        except FileExistsError:
-            pass
+            f.write(to_text(data))
+        os.link(tmp, path)
     finally:
         os.unlink(tmp)
 
 
-def load(path, home_dir, create):
+def load(path, home_dir, kind):
+    """A missing file reads as an empty layer (exists=False); nothing is created."""
     if not os.path.lexists(path):
-        if not create:
-            return ConfigFile(path=path)
-        _write_skeleton(path)
+        return ConfigFile(path=path, kind=kind)
     try:
         with open(path) as f:
             text = f.read()
     except OSError as e:
         _fail(path, f"can't read it ({e.strerror})")
-    return parse(text, path, home_dir)
+    return parse(text, path, home_dir, kind)
+
+
+def host_path(agent_box):
+    return f"{agent_box}/config.json"
 
 
 def project_path(project_dir, agent_box):
     return f"{agent_box}/config/{core.path_id(project_dir, '_')}.json"
 
 
-def load_layers(project_dir, home_dir, agent_box, create):
-    """(built-in, host, project). The built-in file must exist; host and project
-    files are created as skeletons when `create`."""
+def load_layers(project_dir, home_dir, agent_box):
+    """(built-in, host, project). The built-in file must exist; nothing is created."""
     if not os.path.isfile(BUILTIN_PATH):
         raise SystemExit(f"Error: the built-in config {BUILTIN_PATH} is missing.")
-    builtin = load(BUILTIN_PATH, home_dir, create=False)
-    if create:
-        ensure_private_tree(agent_box, ["config"])
-    host = load(f"{agent_box}/config.json", home_dir, create)
-    project = load(project_path(project_dir, agent_box), home_dir, create)
-    return builtin, host, project
+    return (load(BUILTIN_PATH, home_dir, "builtin"),
+            load(host_path(agent_box), home_dir, "host"),
+            load(project_path(project_dir, agent_box), home_dir, "project"))
 
 
-def resolve_home(files, cli_home):
-    """Pass 1: -H, else the highest layer that sets `home`."""
-    home = cli_home
-    if home is None:
-        for f in files:
-            if f.home is not None:
-                home = f.home
-    return os.path.realpath(home)
+def default_home(builtin, host):
+    """The home base for `create`/`update`: the host's, else the built-in one, resolved."""
+    return os.path.realpath(host.home or builtin.home)

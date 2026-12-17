@@ -14,8 +14,10 @@ from agtbox.config import (
     ConfigFile,
     load,
     parse,
+    default_home,
     project_path,
-    resolve_home,
+    to_text,
+    write_new,
 )
 
 
@@ -46,12 +48,51 @@ class Parse(unittest.TestCase):
 
     def test_builtin_config_env_terminal_and_locale_only(self):
         # No proxies and nothing harness-specific: the user configures those.
-        self.assertEqual(load(BUILTIN_PATH, "/h", create=False).env,
+        self.assertEqual(load(BUILTIN_PATH, "/h", "builtin").env,
                          ["TERM", "COLORTERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE"])
 
     def test_tilde_expands_and_star_kept(self):
-        c = parse('{"home":"~/b","block":["~","~/x/*"],"mounts":{"ro":["/uenv"]}}', "f", "/h")
-        self.assertEqual((c.home, c.block, c.ro), ("/h/b", ["/h", "/h/x/*"], ["/uenv"]))
+        c = parse('{"home":"~/b","block":["~","~/x/*"],'
+                  '"mounts":{"ro":[{"dst":"/uenv","src":"/uenv"}]}}', "f", "/h")
+        self.assertEqual((c.home, c.block, c.ro), ("/h/b", ["/h", "/h/x/*"], [("/uenv", "/uenv")]))
+
+    def test_mapping_entries_parse_and_expand(self):
+        c = parse('{"mounts": {"rw": [{"dst": "~/data", "src": "/gpfs/u/data/"}]}}', "f", "/home/u")
+        self.assertEqual(c.rw, [("/home/u/data", "/gpfs/u/data")])
+
+    def test_old_string_entry_has_specific_message(self):
+        with self.assertRaises(SystemExit) as cm:
+            parse('{"mounts": {"ro": ["/opt"]}}', "f.json", "/h")
+        msg = str(cm.exception.code)
+        self.assertIn("f.json", msg)
+        self.assertIn("old-format entry", msg)
+        self.assertIn("agtbox.py create", msg)
+
+    def test_entry_needs_exactly_dst_and_src(self):
+        for e in ['{"dst":"/a"}', '{"dst":"/a","src":"/a","x":1}', '{"dst":"/a","src":3}', '[]']:
+            with self.subTest(e=e), self.assertRaises(SystemExit) as cm:
+                parse('{"mounts":{"rw":[%s]}}' % e, "f", "/h")
+            self.assertIn("mounts.rw", str(cm.exception.code))
+
+    def test_tilde_src_and_hide_only_in_builtin(self):
+        for text in ['{"mounts":{"ro":[{"dst":"/a","src":"~/x"}]}}', '{"mounts":{"hide":["~/x"]}}']:
+            for kind in ("host", "project"):
+                with self.subTest(text=text, kind=kind), self.assertRaises(SystemExit) as cm:
+                    parse(text, "f", "/h", kind)
+                self.assertIn("must be an absolute path", str(cm.exception.code))
+        c = parse('{"mounts":{"ro":[{"dst":"/a","src":"~/x"}],"hide":["~/y"]}}', "f", "/h", "builtin")
+        self.assertEqual((c.ro, c.hide), ([("/a", "/h/x")], ["/h/y"]))
+
+    def test_tilde_dst_allowed_everywhere(self):
+        for kind in ("builtin", "host", "project"):
+            c = parse('{"mounts":{"rw":[{"dst":"~/d","src":"/d"}]}}', "f", "/h", kind)
+            self.assertEqual(c.rw, [("/h/d", "/d")])
+
+    def test_project_home_must_be_absolute(self):
+        with self.assertRaises(SystemExit) as cm:
+            parse('{"home":"~/h"}', "f", "/h", "project")
+        self.assertIn("must be an absolute path", str(cm.exception.code))
+        self.assertEqual(parse('{"home":"~/h"}', "f", "/h", "host").home, "/h/h")
 
     def test_errors_name_the_file(self):
         for text in ['{', '{"hom":""}', '{"mounts":{"block":[]}}', '{"mounts":{"rw":"x"}}',
@@ -76,31 +117,26 @@ class Load(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def test_load_creates_skeleton_0600_only_when_asked(self):
+    def test_load_never_creates(self):
         f = self.tmp / "c.json"
-        c = load(str(f), "/h", create=False)
+        c = load(str(f), "/h", "host")
         self.assertFalse(f.exists())
-        self.assertEqual((c.home, c.rw), (None, []))
-        load(str(f), "/h", create=True)
-        self.assertEqual(json.loads(f.read_text()), SKELETON)
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        self.assertFalse(c.exists)
+        self.assertEqual((c.home, c.rw, c.kind), (None, [], "host"))
+        f.write_text("{}")
+        self.assertTrue(load(str(f), "/h", "host").exists)
 
-    def test_load_existing_file_raced_in_is_read(self):
+    def test_write_new_is_exclusive_and_0600(self):
         f = self.tmp / "c.json"
-        real_link = os.link
-
-        def racing_link(src, dst, *a, **kw):
-            if dst == str(f):
-                f.write_text('{"home": "/z"}')
-                raise FileExistsError(dst)
-            return real_link(src, dst, *a, **kw)
-
-        with mock.patch("os.link", racing_link):
-            c = load(str(f), "/h", create=True)
-        self.assertEqual(c.home, "/z")
+        write_new(str(f), {"home": "/a"})
+        self.assertEqual(f.read_text(), to_text({"home": "/a"}))
+        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        with self.assertRaises(FileExistsError):
+            write_new(str(f), {"home": "/b"})
+        self.assertEqual(json.loads(f.read_text()), {"home": "/a"})
         self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])  # temp file removed
 
-    def test_concurrent_skeleton_creation_never_reads_a_partial_file(self):
+    def test_concurrent_creation_never_reads_a_partial_file(self):
         import threading
         files = [str(self.tmp / f"c{i}.json") for i in range(150)]
         errors = []
@@ -109,7 +145,11 @@ class Load(unittest.TestCase):
             barrier.wait()
             for f in files:
                 try:
-                    load(f, "/h", create=True)
+                    write_new(f, SKELETON)
+                except FileExistsError:
+                    pass
+                try:
+                    load(f, "/h", "host")
                 except SystemExit as e:
                     errors.append(str(e.code))
 
@@ -123,7 +163,7 @@ class Load(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(os.path.basename(f) for f in files))
 
     def test_builtin_config_is_valid_and_has_spec_entries(self):
-        c = load(BUILTIN_PATH, "/h", create=False)
+        c = load(BUILTIN_PATH, "/h", "builtin")
         self.assertEqual(c.home, "/h/.agent-box/home")
         for b in ["/h", "/h/.agent-box", "/h/.agent-box/config.json", "/h/.agent-box/config/*",
                   "/run/*", "/var/run/*", "/proc/*"]:
@@ -136,22 +176,14 @@ class Load(unittest.TestCase):
     def test_missing_builtin_is_an_error(self):
         with mock.patch.object(config, "BUILTIN_PATH", str(self.tmp / "nope.json")), \
              self.assertRaises(SystemExit):
-            config.load_layers("/src/p", "/h", str(self.tmp / "ab"), create=False)
-
-    def test_load_layers_creates_host_and_project_skeletons(self):
-        ab = self.tmp / "ab"
-        ab.mkdir()
-        files = config.load_layers("/src/p", "/h", str(ab), create=True)
-        self.assertEqual(len(files), 3)
-        self.assertTrue((ab / "config.json").exists())
-        self.assertTrue(Path(project_path("/src/p", str(ab))).exists())
-        self.assertEqual(stat.S_IMODE((ab / "config").stat().st_mode), 0o700)
+            config.load_layers("/src/p", "/h", str(self.tmp / "ab"))
 
     def test_load_layers_without_create_writes_nothing(self):
         ab = self.tmp / "ab"
         ab.mkdir()
-        config.load_layers("/src/p", "/h", str(ab), create=False)
+        files = config.load_layers("/src/p", "/h", str(ab))
         self.assertEqual(list(ab.iterdir()), [])
+        self.assertEqual([f.kind for f in files], ["builtin", "host", "project"])
 
 
 class Helpers(unittest.TestCase):
@@ -159,13 +191,15 @@ class Helpers(unittest.TestCase):
         self.assertRegex(project_path("/src/my proj", "/h/.agent-box"),
                          r"^/h/\.agent-box/config/my_proj_[0-9a-f]{12}\.json$")
 
-    def test_resolve_home_precedence(self):
-        def f(home):
-            return ConfigFile(path="x", home=home, block=[], rw=[], ro=[], hide=[])
-        self.assertEqual(resolve_home([f("/a"), f(None), f("/b")], None), "/b")
-        self.assertEqual(resolve_home([f("/a"), f(None), f(None)], None), "/a")
-        self.assertEqual(resolve_home([f("/a"), f("/b")], "/c"), "/c")
-
+    def test_default_home_prefers_host_and_resolves(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "real").mkdir()
+        (tmp / "link").symlink_to(tmp / "real")
+        builtin = ConfigFile(path="b", home="/b/home")
+        self.assertEqual(default_home(builtin, ConfigFile(path="h", home=str(tmp / "link/h"))),
+                         str(tmp / "real/h"))
+        self.assertEqual(default_home(builtin, ConfigFile(path="h")), "/b/home")
 
 if __name__ == "__main__":
     unittest.main()

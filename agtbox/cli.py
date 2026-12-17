@@ -5,7 +5,7 @@ import sys
 from agtbox import config, core, mounts
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
-from agtbox.home import SKEL_CMD, Home
+from agtbox.home import SKEL_CMD, Home, ensure_private_tree
 from agtbox.install import ensure_tools
 
 
@@ -61,8 +61,8 @@ def layer_entries(files, home, sandbox, harness, project_dir, ns):
     entries = home.mount_entries()
     entries += sandbox.mount_entries()
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
-        entries += [mounts.Mount(real(v), "rw", real(v), layer, f.path) for v in f.rw]
-        entries += [mounts.Mount(real(v), "ro", real(v), layer, f.path) for v in f.ro]
+        entries += [mounts.Mount(dst, "rw", src, layer, f.path) for dst, src in f.rw]
+        entries += [mounts.Mount(dst, "ro", src, layer, f.path) for dst, src in f.ro]
         entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
     entries.append(mounts.Mount(project_dir, "rw", project_dir, mounts.PROJECT_DIR, "-a"))
     entries += [mounts.Mount(real(v), "rw", real(v), mounts.USER, "-w") for v in ns.volumes]
@@ -99,8 +99,8 @@ def _main(argv):
 
     project_dir = os.path.realpath(ns.project_dir)
     # Read only: nothing is created until every check has passed.
-    files = config.load_layers(project_dir, core.HOME, core.AGENT_BOX, create=False)
-    home_root = config.resolve_home(files, ns.home)                       # pass 1
+    files = config.load_layers(project_dir, core.HOME, core.AGENT_BOX)
+    home_root = os.path.realpath(ns.home or next(f.home for f in reversed(files) if f.home))
     home = Home(home_root)
     entries = layer_entries(files, home, sandbox, harness, project_dir, ns)  # pass 2
 
@@ -125,7 +125,12 @@ def _main(argv):
                            and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
 
     core.ensure_agent_box()
-    config.load_layers(project_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
+    ensure_private_tree(core.AGENT_BOX, ["config"])
+    for path in (config.host_path(core.AGENT_BOX), config.project_path(project_dir, core.AGENT_BOX)):
+        try:
+            config.write_new(path, config.SKELETON)
+        except FileExistsError:
+            pass
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
     for d in plan.create:

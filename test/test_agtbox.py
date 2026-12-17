@@ -641,7 +641,8 @@ class ConfigLayers(LauncherTest):
         self.assertNoArg(argv, str(other))
 
     def test_host_config_adds_ro_mount_and_missing_ro_warns(self):
-        self.write_host({"mounts": {"ro": [str(self.ro), str(self.tmp / "missing")]}})
+        self.write_host({"mounts": {"ro": [{"dst": str(p), "src": str(p)}
+                                          for p in (self.ro, self.tmp / "missing")]}})
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "claude")
         self.assertEqual(rc, 0, err)
         self.assertBind(argv, "--ro-bind", self.ro, self.ro)
