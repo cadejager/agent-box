@@ -218,7 +218,7 @@ def run_create_add(ns, sandboxes):
         print(f"  will create the host config {host.path}", file=out)
     new_dsts = {_expand(e["dst"]) for e in rw + ro}
     for dst, lost in sorted(plan.overrides.items()):
-        if dst in new_dsts:
+        if dst in new_dsts or (not lost.hidden and lost.src in hides):
             what = "hide" if lost.hidden else lost.kind
             print(f"  {tilde(dst)} overrides {mounts.LAYER_NAMES[lost.layer]} {what}", file=out)
     for w in plan.warnings:

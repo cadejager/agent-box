@@ -1002,6 +1002,15 @@ class CreateAdd(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"{self.proj} overrides project dir rw", p.stdout)
 
+    def test_add_previews_the_mount_a_new_hide_overrides(self):
+        link = self.tmp / "rwlink"
+        link.symlink_to(self.rw)
+        p = self._run(["create", "-y", "-r", str(link)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self._run(["add", "-y", "-x", str(self.rw)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"{link} overrides project ro", p.stdout)
+
     def test_create_starts_no_sandbox(self):
         empty = self.tmp / "empty"
         empty.mkdir()
