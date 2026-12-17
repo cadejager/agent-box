@@ -92,7 +92,7 @@ class Bwrap(Sandbox):
         return bw
 
     def build_run_argv(self, ctx, cmd=None, tty=None):  # bwrap never allocates a TTY
-        bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.app_dir]
+        bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.project_dir]
         return ["bwrap", *bw, "--", *(cmd or self.command(ctx))]
 
     def install_machine(self):

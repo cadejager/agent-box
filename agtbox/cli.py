@@ -14,7 +14,7 @@ def build_parser(sandbox_names, harness_names):
         prog="agtbox.py", allow_abbrev=False,
         description="Run an AI coding agent in an unprivileged sandbox.",
         epilog="Pass harness args after `--`, e.g. `%(prog)s claude -- --resume`.")
-    p.add_argument("-a", dest="app_dir", default=os.getcwd(), metavar="DIR",
+    p.add_argument("-a", dest="project_dir", default=os.getcwd(), metavar="DIR",
                    help="project directory, bound at the same path inside (default: cwd)")
     p.add_argument("-w", dest="volumes", action="append", default=[], metavar="VOL",
                    help="extra dir, bound read-write at the same path (repeatable)")
@@ -53,7 +53,7 @@ def resolve_sandbox(name, sandboxes):
     sys.exit(1)
 
 
-def layer_entries(files, home, sandbox, harness, app_dir, ns):
+def layer_entries(files, home, sandbox, harness, project_dir, ns):
     """Every layer's mounts, lowest first: built-in, sandbox, host, project dir,
     project config, the command line, the skill."""
     builtin, host, project = files
@@ -64,7 +64,7 @@ def layer_entries(files, home, sandbox, harness, app_dir, ns):
         entries += [mounts.Mount(real(v), "rw", real(v), layer, f.path) for v in f.rw]
         entries += [mounts.Mount(real(v), "ro", real(v), layer, f.path) for v in f.ro]
         entries += [mounts.Mount(v, "hide", None, layer, f.path) for v in f.hide]
-    entries.append(mounts.Mount(app_dir, "rw", app_dir, mounts.PROJECT_DIR, "-a"))
+    entries.append(mounts.Mount(project_dir, "rw", project_dir, mounts.PROJECT_DIR, "-a"))
     entries += [mounts.Mount(real(v), "rw", real(v), mounts.USER, "-w") for v in ns.volumes]
     entries += [mounts.Mount(real(v), "ro", real(v), mounts.USER, "-r") for v in ns.ro_volumes]
     entries += [mounts.Mount(os.path.abspath(v), "hide", None, mounts.USER, "-x")
@@ -97,15 +97,15 @@ def _main(argv):
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     harness = harnesses[ns.harness]()
 
-    app_dir = os.path.realpath(ns.app_dir)
+    project_dir = os.path.realpath(ns.project_dir)
     # Read only: nothing is created until every check has passed.
-    files = config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=False)
+    files = config.load_layers(project_dir, core.HOME, core.AGENT_BOX, create=False)
     home_root = config.resolve_home(files, ns.home)                       # pass 1
     home = Home(home_root)
-    entries = layer_entries(files, home, sandbox, harness, app_dir, ns)  # pass 2
+    entries = layer_entries(files, home, sandbox, harness, project_dir, ns)  # pass 2
 
     home_origin = "-H" if ns.home else next(f.path for f in reversed(files) if f.home)
-    requests = [(app_dir, "-a"), (home_root, home_origin)]
+    requests = [(project_dir, "-a"), (home_root, home_origin)]
     requests += [(e.src, e.origin) for e in entries
                  if e.layer in (mounts.HOST, mounts.PROJECT, mounts.USER) and e.kind in ("rw", "ro")]
     mounts.check_blocks(requests, mounts.blocks_from(files))
@@ -125,14 +125,15 @@ def _main(argv):
                            and e.kind != "hide"], own, core.HIDDEN_DIR, core.HIDDEN_FILE)
 
     core.ensure_agent_box()
-    config.load_layers(app_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
+    config.load_layers(project_dir, core.HOME, core.AGENT_BOX, create=True)  # skeletons
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
     for d in plan.create:
         os.makedirs(d, exist_ok=True)
 
     env = core.resolve_env(files)
-    ctx = RunContext(harness=harness, env=env, app_dir=app_dir, home=home, mounts=plan.mounts,
+    ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
+                     mounts=plan.mounts,
                      install_mounts=install.mounts, extra_args=extra)
 
     if ns.rebuild:

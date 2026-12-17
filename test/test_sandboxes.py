@@ -34,7 +34,7 @@ def unit_ctx(harness, sandbox_entries=(), volumes=(), ro_volumes=(), **kw):
     run += [Mount(v, "rw", v, USER, "-w") for v in volumes]
     run += [Mount(v, "ro", v, USER, "-r") for v in ro_volumes]
     kw.setdefault("env", [("HOME", "/h")])
-    kw.setdefault("app_dir", "/app")
+    kw.setdefault("project_dir", "/app")
     return RunContext(harness=harness, home=home, mounts=sort_mounts(run),
                       install_mounts=sort_mounts(builtin), **kw)
 

@@ -111,7 +111,7 @@ class Layouts(unittest.TestCase):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
                           env=core.resolve_env([]),
-                          app_dir=str(path or self.project))
+                          project_dir=str(path or self.project))
 
     def files(self, path=None):
         pid = project_id(str(path or self.project))

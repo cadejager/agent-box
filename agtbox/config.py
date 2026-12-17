@@ -132,11 +132,11 @@ def load(path, home_dir, create):
     return parse(text, path, home_dir)
 
 
-def project_path(app_dir, agent_box):
-    return f"{agent_box}/config/{core.path_id(app_dir, '_')}.json"
+def project_path(project_dir, agent_box):
+    return f"{agent_box}/config/{core.path_id(project_dir, '_')}.json"
 
 
-def load_layers(app_dir, home_dir, agent_box, create):
+def load_layers(project_dir, home_dir, agent_box, create):
     """(built-in, host, project). The built-in file must exist; host and project
     files are created as skeletons when `create`."""
     if not os.path.isfile(BUILTIN_PATH):
@@ -145,7 +145,7 @@ def load_layers(app_dir, home_dir, agent_box, create):
     if create:
         ensure_private_tree(agent_box, ["config"])
     host = load(f"{agent_box}/config.json", home_dir, create)
-    project = load(project_path(app_dir, agent_box), home_dir, create)
+    project = load(project_path(project_dir, agent_box), home_dir, create)
     return builtin, host, project
 
 
