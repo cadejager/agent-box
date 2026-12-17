@@ -681,7 +681,7 @@ class ConfigLayers(LauncherTest):
     def test_launch_from_subdir_of_configured_project_is_refused(self):
         sub = self.app / "sub"
         sub.mkdir()
-        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(sub))
+        rc, _argv, err = self.launch("claude", "-s", "bwrap", cwd=str(sub))
         self.assertEqual(rc, 1, err)
         self.assertIn(f"no Agent Box config for {sub}.", err)
 
@@ -703,7 +703,7 @@ class ConfigLayers(LauncherTest):
     def test_old_project_config_without_home_is_refused(self):
         from agtbox.config import SKELETON
         self.configure().write_text(json.dumps(SKELETON))
-        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        rc, _argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
         self.assertIn("agtbox.py create", err)
 
@@ -726,7 +726,7 @@ class ConfigLayers(LauncherTest):
         data = json.loads(pfile.read_text())
         data["home"] = str(link)
         pfile.write_text(json.dumps(data))
-        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        rc, _argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
         self.assertIn(f"{link} is a symlink (in home", err)
 
@@ -760,7 +760,7 @@ class ConfigLayers(LauncherTest):
         cfg = json.loads(pfile.read_text())
         cfg["mounts"]["ro"] = [{"dst": "/usr", "src": str(self.ro)}]
         pfile.write_text(json.dumps(cfg))
-        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        rc, _argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
         self.assertIn("would replace the sandbox's /usr", err)
 
@@ -804,7 +804,7 @@ class ConfigLayers(LauncherTest):
         p = self._run(["show", "-s", "bwrap"])
         self.assertEqual(p.returncode, 0, p.stderr)
         rel = os.path.relpath(self.app, "/tmp")   # shown under its parent, /tmp
-        app = [ln for ln in p.stdout.splitlines() if ln.strip().startswith(rel + " ")][0]
+        app = next(ln for ln in p.stdout.splitlines() if ln.strip().startswith(rel + " "))
         self.assertTrue(app.rstrip().endswith("project  [overrides project dir rw]"), app)
         self.assertIn("env: HOME PATH PIP_BREAK_SYSTEM_PACKAGES", p.stdout)
         self.assertIn("(not present)", p.stdout)      # no host config written
@@ -888,13 +888,13 @@ class CreateAdd(LauncherTest):
                 self.assertFalse(self.pfile().exists())
 
     def test_create_prompt_yes_writes(self):
-        rc, out, err = self.run_tty(["create", "-w", str(self.rw)], "y\n")
+        rc, _out, err = self.run_tty(["create", "-w", str(self.rw)], "y\n")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("WARNING", err)
         self.assertTrue(self.pfile().exists())
 
     def test_ctrl_c_at_prompt_exits_130_writes_nothing(self):
-        rc, out, err = self.run_tty(["create", "-w", str(self.rw)], interrupt=True)
+        rc, _out, err = self.run_tty(["create", "-w", str(self.rw)], interrupt=True)
         self.assertEqual(rc, 130, err)
         self.assertNotIn("Traceback", err)
         self.assertFalse(self.pfile().exists())

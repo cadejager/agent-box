@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from agtbox import core
 from agtbox.mounts import BUILTIN, Mount
-from agtbox.paths import ensure_home_dir  # noqa: F401 (re-exported)
+from agtbox.paths import ensure_home_dir
 
 # Fills in what /etc/skel has and the home lacks; -n never overwrites.
 SKEL_CMD = ["/bin/sh", "-c", 'if [ -d /etc/skel ]; then cp -an /etc/skel/. "$HOME"/; fi']

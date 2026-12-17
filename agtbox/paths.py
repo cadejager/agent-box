@@ -4,7 +4,6 @@ import os
 import stat
 
 
-
 def _parts(rel):
     return [p for p in rel.split("/") if p]
 

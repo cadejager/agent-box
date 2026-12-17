@@ -10,11 +10,11 @@ from agtbox.config import ConfigFile
 from agtbox.mounts import (
     BUILTIN,
     HOST,
+    LAYER_NAMES,
     PROJECT,
     PROJECT_DIR,
     SANDBOX,
     SKILL,
-    LAYER_NAMES,
     Block,
     Mount,
     Plan,
@@ -224,7 +224,7 @@ class Planner(unittest.TestCase):
         self.assertNotIn(f"{T}/cfg", p.overrides)
         out = io.StringIO()
         print_tree(p, "/nowhere", out)
-        line = [ln for ln in out.getvalue().splitlines() if ln.strip().startswith("gh ")][0]
+        line = next(ln for ln in out.getvalue().splitlines() if ln.strip().startswith("gh "))
         self.assertTrue(line.endswith("project  [overrides built-in hide]"), line)
 
     def test_every_tree_line_names_its_layer(self):

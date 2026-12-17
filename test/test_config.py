@@ -12,9 +12,9 @@ from agtbox.config import (
     BUILTIN_PATH,
     SKELETON,
     ConfigFile,
+    default_home,
     load,
     parse,
-    default_home,
     project_path,
     to_text,
     write_new,
@@ -71,7 +71,7 @@ class Parse(unittest.TestCase):
     def test_entry_needs_exactly_dst_and_src(self):
         for e in ['{"dst":"/a"}', '{"dst":"/a","src":"/a","x":1}', '{"dst":"/a","src":3}', '[]']:
             with self.subTest(e=e), self.assertRaises(SystemExit) as cm:
-                parse('{"mounts":{"rw":[%s]}}' % e, "f", "/h")
+                parse(f'{{"mounts":{{"rw":[{e}]}}}}', "f", "/h")
             self.assertIn("mounts.rw", str(cm.exception.code))
 
     def test_tilde_src_and_hide_only_in_builtin(self):
