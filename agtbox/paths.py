@@ -3,11 +3,32 @@ mountpoint under a root without following links."""
 import os
 import stat
 
-from agtbox.home import ensure_home_dir
 
 
 def _parts(rel):
     return [p for p in rel.split("/") if p]
+
+
+def ensure_home_dir(root, rel, mode=0o777):
+    """Walk the home-relative `rel` from `root` one component at a time with lstat,
+    creating missing ones (`mode` on creation, umask applies). Refuse any component
+    that is a symlink or not a directory."""
+    path = root
+    for part in [p for p in rel.split("/") if p]:
+        path = os.path.join(path, part)
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            try:
+                os.mkdir(path, mode)
+            except FileExistsError:
+                pass  # created concurrently: validated below like any other
+            st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+        if not stat.S_ISDIR(st.st_mode):
+            raise SystemExit(f"Error: {path} is not a directory.")
+    return path
 
 
 def first_symlink(path):

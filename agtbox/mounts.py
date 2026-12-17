@@ -2,10 +2,10 @@
 block list, resolved (hides, layer precedence, missing paths) and sorted parent
 before child. Sandboxes only render the result."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
-from agtbox import core
+from agtbox import core, paths
 
 BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, USER, SKILL = range(1, 8)
 LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
@@ -80,8 +80,9 @@ def check_blocks(requests, blocks):
 @dataclass
 class Plan:
     mounts: list        # sorted, ready to render
-    create: list        # host dirs to create before launch
+    create: list        # (root, rel, is_dir) mountpoints to create before launch
     warnings: list      # message bodies; the caller prefixes and prints them
+    overrides: dict = field(default_factory=dict)  # dst -> the highest entry it replaced
 
 
 def _fail(errors):
@@ -106,13 +107,6 @@ def _nearest(entries, dst):
     return best
 
 
-def _shows_host(e, path):
-    """`e` (at or above `path`) shows the host's own `path` there."""
-    if e is None or e.kind not in ("rw", "ro") or e.hidden:
-        return False
-    return os.path.normpath(os.path.join(e.src, os.path.relpath(path, e.dst))) == path
-
-
 def _same_layer_dupes(entries):
     seen, errors = {}, []
     for e in entries:
@@ -125,41 +119,42 @@ def _same_layer_dupes(entries):
     _fail(errors)
 
 
-def _resolve_hides(entries, hidden_dir, hidden_file, warnings):
-    """A hide applies only where the host's own path is visible in the sandbox,
-    judged against the highest-layer bind at or above it."""
+def _resolve_hides(entries, hidden_dir, hidden_file):
+    """A hide names a host object: a placeholder goes wherever a visible bind shows
+    it (bind.dst + its path below bind.src), unless a deeper bind shows something
+    else there. Built-in hides are realpath'd; a missing or unseen hide is skipped."""
     binds = [e for e in entries if e.kind != "hide"]
-    visible = _highest_per_path(binds)
-    out, errors = list(binds), []
+    visible = [b for b in _highest_per_path(binds) if b.kind in ("rw", "ro") and not b.hidden]
+    out = list(binds)
     for h in (e for e in entries if e.kind == "hide"):
-        cli = h.origin == "-x"
-        path = os.path.normpath(h.dst)
-        if os.path.lexists(path) and os.path.realpath(path) != path:
-            if cli:
-                errors.append(f"-x {path}: it goes through a symlink; hide the real path "
-                              f"{os.path.realpath(path)} instead")
-                continue
-            path = os.path.realpath(path)
+        path = os.path.realpath(h.dst) if h.layer == BUILTIN else os.path.normpath(h.dst)
         if not os.path.lexists(path):
-            if cli:
-                warnings.append(f"-x {path} does not exist; nothing to hide")
-            continue
-        if not _shows_host(_nearest(visible, path), path):
-            if cli:
-                warnings.append(f"-x {path} isn't visible in the sandbox; nothing to hide")
             continue
         src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
-        out.append(Mount(dst=path, kind="ro", src=src, layer=h.layer, origin=h.origin, hidden=True))
-    _fail(errors)
+        for b in visible:
+            if path != b.src and not is_within(path, b.src):
+                continue
+            place = os.path.normpath(os.path.join(b.dst, os.path.relpath(path, b.src)))
+            if _nearest(visible, place) is b:
+                out.append(Mount(dst=place, kind="ro", src=src, layer=h.layer,
+                                 origin=h.origin, hidden=True))
     return out
 
 
-def _highest_per_path(entries):
-    best = {}
+def _highest_per_path(entries, overrides=None):
+    """Keep the highest layer per dst; record in `overrides` the highest entry
+    each winner replaced."""
+    best, losers = {}, {}
     for e in entries:
         key = os.path.normpath(e.dst)
         if key not in best or e.layer > best[key].layer:
+            if key in best:
+                losers[key] = best[key]
             best[key] = e
+        elif key not in losers or e.layer > losers[key].layer:
+            losers[key] = e
+    if overrides is not None:
+        overrides.update(losers)
     return [e for e in entries if best[os.path.normpath(e.dst)] is e]
 
 
@@ -190,22 +185,33 @@ def _missing_sources(entries, own_roots, warnings):
     return kept
 
 
-def _missing_mountpoints(entries, own_roots, create):
+def _missing_mountpoints(entries, own_roots, hidden_dir, create):
+    """Each mount's mountpoint on the host, inside its nearest parent bind. Under a
+    rw parent the path is walked with lstat (no symlinks); missing parts are
+    created in Agent Box's own storage, or for built-in/skill entries, and are an
+    error anywhere else."""
     errors = []
     for e in entries:
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
         if parent is None or parent.kind not in ("rw", "ro"):
             continue
-        mp = os.path.normpath(os.path.join(parent.src, os.path.relpath(e.dst, parent.dst)))
-        if os.path.lexists(mp):
-            continue
-        if _under(mp, own_roots):
-            continue  # inside Agent Box's own dirs: the sandbox creates it
-        if e.layer in (BUILTIN, SKILL):
-            create.append(mp)  # always mounted, even inside a host tree
+        rel = os.path.relpath(e.dst, parent.dst)
+        mp = os.path.normpath(os.path.join(parent.src, rel))
+        is_dir = e.src == hidden_dir if e.hidden else (e.src is None or os.path.isdir(e.src))
+        if parent.kind == "rw":
+            if paths.mountpoint_exists(parent.src, rel):
+                continue
+            if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
+                create.append((parent.src, rel, is_dir))
+                continue
         else:
-            errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
-                          f"({_who(parent)}); create it or mount something narrower")
+            if os.path.lexists(mp) or _under(mp, own_roots):
+                continue
+            if e.layer in (BUILTIN, SKILL):
+                create.append((parent.src, rel, is_dir))
+                continue
+        errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
+                      f"({_who(parent)}); create it or mount something narrower")
     _fail(errors)
 
 
@@ -219,14 +225,15 @@ def plan(entries, own_roots, hidden_dir, hidden_file):
     turn hides into placeholder binds, keep the highest layer per path, refuse
     entries inside a hide, drop or refuse missing sources, and list mountpoints
     to create. Blocks are checked separately (check_blocks)."""
-    warnings, create = [], []
+    warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
-    entries = _resolve_hides(entries, hidden_dir, hidden_file, warnings)
-    entries = _highest_per_path(entries)
+    entries = _resolve_hides(entries, hidden_dir, hidden_file)
+    entries = _highest_per_path(entries, overrides)
     _nothing_inside_hides(entries)
     entries = _missing_sources(entries, own_roots, warnings)
-    _missing_mountpoints(entries, own_roots, create)
-    return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings)
+    _missing_mountpoints(entries, own_roots, hidden_dir, create)
+    return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
+                overrides=overrides)
 
 
 def _tilde(path, home_dir):
@@ -247,13 +254,18 @@ def print_tree(p, home_dir, out):
         else:
             kind = m.kind
             src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
-        rows.append(("  " * len(stack) + name, kind, src, LAYER_NAMES[m.layer]))
+        layer = LAYER_NAMES[m.layer]
+        old = p.overrides.get(os.path.normpath(m.dst))
+        if old is not None:
+            layer += f"  [overrides {LAYER_NAMES[old.layer]} {'hide' if old.hidden else old.kind}]"
+        rows.append(("  " * len(stack) + name, kind, src, layer))
         stack.append(m)
     widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
     for r in rows:
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
-    for c in p.create:
-        print(f"create: {_tilde(c, home_dir)}", file=out)
+    for root, rel, is_dir in p.create:
+        path = os.path.join(root, rel)
+        print(f"create: {_tilde(path, home_dir)} ({'dir' if is_dir else 'file'})", file=out)
 
 
 def skill_mount(skills_dir):

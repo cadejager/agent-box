@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import config, core, mounts
+from agtbox import config, core, mounts, paths
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home, ensure_private_tree
@@ -133,8 +133,8 @@ def _main(argv):
             pass
     core.ensure_placeholders()
     home.prepare(harness.skills_dir)
-    for d in plan.create:
-        os.makedirs(d, exist_ok=True)
+    for c in plan.create:
+        paths.ensure_mountpoint(*c)
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
