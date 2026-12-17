@@ -1011,6 +1011,21 @@ class CreateAdd(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"{link} overrides project ro", p.stdout)
 
+    def test_add_hide_of_an_already_overridden_src_previews_no_override(self):
+        dst, other = self.tmp / "mnt", self.tmp / "other"
+        other.mkdir()
+        self.ab.mkdir(exist_ok=True)
+        (self.ab / "config.json").write_text(json.dumps(
+            {"mounts": {"ro": [{"dst": str(dst), "src": str(self.rw)}]}}))
+        p = self._run(["create", "-y"], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        data = json.loads(self.pfile().read_text())
+        data["mounts"]["ro"] = [{"dst": str(dst), "src": str(other)}]
+        self.pfile().write_text(json.dumps(data))
+        p = self._run(["add", "-y", "-x", str(self.rw)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn(f"{dst} overrides", p.stdout)
+
     def test_create_starts_no_sandbox(self):
         empty = self.tmp / "empty"
         empty.mkdir()
