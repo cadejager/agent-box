@@ -119,10 +119,6 @@ def _check_macos_home(sandbox, base):
                  f"(the VM can't reach {base}).")
 
 
-def _own(home):
-    return [home.root, home.tmp_dir, core.AGENT_BOX]
-
-
 def _plan(files, project_dir, sandbox, sandboxes, skills_dir):
     """Check the configured paths and plan the mounts: (home, entries, plan)."""
     project = files[2]
@@ -133,15 +129,15 @@ def _plan(files, project_dir, sandbox, sandboxes, skills_dir):
     configure.check_config(files, project.home, project_dir,
                            configure.system_dsts(home, sandboxes))
     _check_macos_home(sandbox, home.base)
-    entries = configure.layer_entries(files, home, sandbox, project_dir, skills_dir)
-    plan = mounts.plan(entries, _own(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+    entries, plan = configure.plan_for(files, home, sandbox, project_dir, skills_dir)
     return home, entries, plan
 
 
 def _install_plan(entries, home):
     """The install's mounts: the built-in and sandbox layers only, no hides."""
     return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
-                        and e.kind != "hide"], _own(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+                        and e.kind != "hide"], configure.own_roots(home),
+                       core.HIDDEN_DIR, core.HIDDEN_FILE)
 
 
 def _show(ns, sandboxes):
@@ -162,8 +158,7 @@ def _launch(ns, extra, sandboxes, harnesses):
     project_dir = _project_dir(ns)
     files = _project_files(project_dir)
     if files is None:
-        sys.exit(f"Error: no Agent Box config for {project_dir}.\n"
-                 f"Run `agtbox.py create` there to set one up.")
+        sys.exit(configure.unconfigured(project_dir))
     home, entries, plan = _plan(files, project_dir, sandbox, sandboxes, harness.skills_dir)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)

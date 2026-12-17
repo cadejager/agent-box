@@ -72,6 +72,24 @@ class CheckConfig(unittest.TestCase):
         self.assertEqual(msg.count("Error: "), 3)
 
 
+class Requested(unittest.TestCase):
+    def test_requested_resolves_and_tildes(self):
+        from types import SimpleNamespace
+        T = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, T, ignore_errors=True)
+        (T / "h").mkdir()
+        (T / "real").mkdir()
+        (T / "h/link").symlink_to(T / "real")
+        ns = SimpleNamespace(rw=[str(T / "h/link")], ro=[str(T / "real")],
+                             hide=[str(T / "h/link/x")], home=str(T / "h/link"))
+        with mock.patch.object(core, "HOME", str(T / "h")):
+            rw, ro, hide, home = configure.requested(ns)
+            self.assertEqual(configure.tilde(str(T / "h")), "~")
+        self.assertEqual(rw, [{"dst": "~/link", "src": str(T / "real")}])
+        self.assertEqual(ro, [{"dst": str(T / "real"), "src": str(T / "real")}])
+        self.assertEqual((hide, home), ([str(T / "real/x")], str(T / "real")))
+
+
 class LayerEntries(unittest.TestCase):
     def test_no_sandbox_layer_when_sandbox_is_none(self):
         from agtbox.home import Home

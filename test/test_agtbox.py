@@ -99,6 +99,8 @@ class LauncherTest(unittest.TestCase):
         from agtbox.config import SKELETON, project_path
         ab = self.home / ".agent-box"
         (ab / "config").mkdir(parents=True, exist_ok=True)
+        for d in (ab, ab / "config"):
+            d.chmod(0o700)
         data = json.loads(json.dumps(SKELETON))
         data["home"] = os.path.realpath(home or self.base)
         for key, items in (("rw", rw), ("ro", ro)):
@@ -812,6 +814,186 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"~/.agent-box/home/{ARCH} ", p.stdout)   # tree shows $HOME as ~
         self.assertNotIn(f"_{ARCH}", p.stdout)
+
+class CreateAdd(LauncherTest):
+    """`create`/`add`: resolve, validate, preview, confirm, write."""
+
+    def setUp(self):
+        super().setUp()
+        self.ab = self.home / ".agent-box"
+        self.proj = self.tmp / "proj"
+        self.proj.mkdir()
+
+    def pfile(self, project=None):
+        from agtbox.config import project_path
+        return Path(project_path(str(project or self.proj), str(self.ab)))
+
+    def run_tty(self, args, answer=None, interrupt=False, cwd=None):
+        """Run agtbox with a pty as stdin; type `answer`, or send SIGINT once the
+        prompt shows. Returns (rc, stdout, stderr)."""
+        import pty
+        import signal
+        import time
+        master, slave = pty.openpty()
+        env = dict(os.environ, HOME=str(self.home), PYTHONPATH=str(REPO),
+                   PATH=f"{self.stub}:{os.environ['PATH']}")
+        proc = subprocess.Popen([sys.executable, "-m", "agtbox", *args], stdin=slave,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                cwd=cwd or str(self.proj))
+        os.close(slave)
+        try:
+            if interrupt:
+                out = b""
+                deadline = time.time() + 20
+                while b"Apply these changes?" not in out and time.time() < deadline:
+                    out += os.read(proc.stdout.fileno(), 4096)
+                proc.send_signal(signal.SIGINT)
+                rest, err = proc.communicate(timeout=20)
+                return proc.returncode, (out + rest).decode(), err.decode()
+            os.write(master, answer.encode())
+            out, err = proc.communicate(timeout=20)
+            return proc.returncode, out.decode(), err.decode()
+        finally:
+            os.close(master)
+
+    def test_create_with_y_writes_0600_and_prints_warning(self):
+        p = self._run(["create", "-y", "-w", str(self.rw), "-r", str(self.ro)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("WARNING: -y: applying the changes above without confirmation.", p.stderr)
+        self.assertIn(f"rw  {self.rw} \u2192 {self.rw}", p.stdout)
+        self.assertIn(f"will create the host config {self.ab / 'config.json'}", p.stdout)
+        self.assertIn(f"project: {self.proj}", p.stdout)          # the show output follows
+        data = json.loads(self.pfile().read_text())
+        self.assertEqual(data["home"], os.path.realpath(self.base))
+        self.assertEqual(data["mounts"]["rw"], [{"dst": str(self.rw), "src": str(self.rw)}])
+        self.assertEqual(data["mounts"]["ro"], [{"dst": str(self.ro), "src": str(self.ro)}])
+        for f in (self.pfile(), self.ab / "config.json"):
+            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600, f)
+
+    def test_create_without_tty_or_y_writes_nothing(self):
+        shutil.rmtree(self.ab)
+        p = self._run(["create", "-w", str(self.rw)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("rerun with -y", p.stderr)
+        self.assertIn(f"rw  {self.rw}", p.stdout)                 # the preview was shown
+        self.assertFalse(self.ab.exists())
+
+    def test_create_prompt_no_and_eof_write_nothing(self):
+        for answer in ("n\n", "\n", "\x04"):
+            with self.subTest(answer=answer):
+                rc, out, err = self.run_tty(["create", "-w", str(self.rw)], answer)
+                self.assertEqual(rc, 1, err)
+                self.assertIn("Apply these changes? [y/N]", out)
+                self.assertIn("Nothing changed.", out)
+                self.assertFalse(self.pfile().exists())
+
+    def test_create_prompt_yes_writes(self):
+        rc, out, err = self.run_tty(["create", "-w", str(self.rw)], "y\n")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("WARNING", err)
+        self.assertTrue(self.pfile().exists())
+
+    def test_ctrl_c_at_prompt_exits_130_writes_nothing(self):
+        rc, out, err = self.run_tty(["create", "-w", str(self.rw)], interrupt=True)
+        self.assertEqual(rc, 130, err)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(self.pfile().exists())
+
+    def test_create_twice_refused(self):
+        self.assertEqual(self._run(["create", "-y"], cwd=str(self.proj)).returncode, 0)
+        p = self._run(["create", "-y"], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn(f"{self.proj} is already configured", p.stderr)
+        self.assertIn("agtbox.py add", p.stderr)
+
+    def test_add_without_config_refused(self):
+        p = self._run(["add", "-y", "-r", str(self.ro)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn(f"no Agent Box config for {self.proj}", p.stderr)
+
+    def test_add_duplicate_dst_refused(self):
+        self.configure(ro=[self.ro])
+        p = self._run(["add", "-y", "-w", str(self.ro)])
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("already in the project config", p.stderr)
+
+    def test_add_keeps_unrelated_keys_and_appends(self):
+        pfile = self.configure(ro=[self.ro])
+        data = json.loads(pfile.read_text())
+        data["env"] = ["FOO=1"]
+        pfile.write_text(json.dumps(data))
+        p = self._run(["add", "-y", "-w", str(self.rw)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        data = json.loads(pfile.read_text())
+        self.assertEqual(data["env"], ["FOO=1"])
+        self.assertEqual([e["src"] for e in data["mounts"]["ro"]], [str(self.ro)])
+        self.assertEqual([e["src"] for e in data["mounts"]["rw"]], [str(self.rw)])
+        self.assertEqual(stat.S_IMODE(pfile.stat().st_mode), 0o600)
+
+    def test_create_through_a_symlink_then_launch(self):
+        link = self.tmp / "link"
+        link.symlink_to(self.rw)
+        p = self._run(["create", "-y", "-w", str(link)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"rw  {link} \u2192 {self.rw}  (through a symlink)", p.stdout)
+        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(self.proj))
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--bind", self.rw, link)
+        self.assertBind(argv, "--bind", self.proj, self.proj)
+
+    def test_dst_under_home_is_written_with_tilde(self):
+        d = self.home / "data"
+        d.mkdir()
+        p = self._run(["create", "-y", "-r", str(d)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["ro"],
+                         [{"dst": "~/data", "src": str(d)}])
+
+    def test_create_refuses_missing_src(self):
+        p = self._run(["create", "-y", "-w", str(self.tmp / "nope")], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("does not exist", p.stderr)
+        self.assertFalse(self.pfile().exists())
+
+    def test_create_refuses_blocked_path(self):
+        p = self._run(["create", "-y", "-r", str(self.home)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("refusing to mount", p.stderr)
+        self.assertFalse(self.pfile().exists())
+
+    def test_nonexistent_hide_warned_in_preview(self):
+        env = self.proj / ".env"
+        p = self._run(["create", "-y", "-x", str(env)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"hide  {env}  (does not exist yet; nothing is hidden until it does)", p.stdout)
+        self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["hide"], [str(env)])
+
+    def test_home_flag_is_resolved_and_add_shows_the_change(self):
+        real = self.tmp / "realbox"
+        real.mkdir()
+        link = self.tmp / "linkbox"
+        link.symlink_to(real)
+        p = self._run(["create", "-y", "-H", str(link)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(self.pfile().read_text())["home"], str(real))
+        p = self._run(["add", "-y", "-H", str(self.base)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"home: {real} \u2192 {self.base}", p.stdout)
+
+    def test_create_previews_overrides(self):
+        p = self._run(["create", "-y", "-r", str(self.proj)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"{self.proj} overrides project dir rw", p.stdout)
+
+    def test_create_starts_no_sandbox(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        p = self._run(["create", "-y", "-w", str(self.rw)], cwd=str(self.proj),
+                      path=f"{empty}:/usr/bin:/bin")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith(("ARG:", "BUILD:"))])
+        self.assertFalse((self.root / ".ssh").exists())
+
 
 class EngineSelect(LauncherTest):
     def test_default_prefers_bwrap(self):
