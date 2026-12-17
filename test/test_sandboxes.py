@@ -80,6 +80,20 @@ class Render(unittest.TestCase):
             p.fmt_mount(Mount("/dev", "dev"))
         self.assertEqual(p.mount_entries(), [])
 
+    def test_bwrap_parent_dirs_only_uncovered_parents_first(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        mounts = sort_mounts([Mount("/usr", "ro", "/usr"), Mount("/mnt/a/proj", "rw", "/mnt/a/proj"),
+                              Mount("/h", "rw", "/box"), Mount("/h/x", "ro", "/x"),
+                              Mount("/pe/proj5", "ro", "/t"), Mount("/proc", "proc")])
+        self.assertEqual(parent_dirs(mounts), ["/mnt", "/mnt/a", "/pe"])
+
+    def test_bwrap_creates_parent_dirs_0500_before_the_mounts(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
+        self.assertEqual(args[1:9], ["--perms", "0500", "--dir", "/mnt",
+                                     "--perms", "0500", "--dir", "/mnt/a"])
+        self.assertLess(args.index("/mnt/a"), args.index("--bind"))
+
     def test_bwrap_sandbox_layer_has_no_machine_specific_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap
         entries = Bwrap().mount_entries()

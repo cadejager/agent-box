@@ -51,7 +51,7 @@ def build_parser(sandbox_names, harness_names):
     return p
 
 
-def resolve_sandbox(name, sandboxes):
+def resolve_sandbox(name, sandboxes, required=True):
     if name:
         cls = sandboxes[name]
         if not cls.is_available():
@@ -61,6 +61,8 @@ def resolve_sandbox(name, sandboxes):
     for _name, cls in sorted(sandboxes.items(), key=lambda kv: kv[1].priority, reverse=True):
         if cls.is_available():
             return cls()
+    if not required:
+        return None
     print(f"Error: no sandbox found (need one of: {', '.join(sorted(sandboxes))}).",
           file=sys.stderr)
     sys.exit(1)
@@ -113,21 +115,20 @@ def _project_files(project_dir):
 
 
 def _check_macos_home(sandbox, base):
-    if sandbox.name == "podman" and sys.platform == "darwin" and not (
+    if sandbox is not None and sandbox.name == "podman" and sys.platform == "darwin" and not (
             mounts.is_within(base, os.path.realpath(core.HOME))):
         sys.exit(f"Error: the home must be under $HOME with podman on macOS "
                  f"(the VM can't reach {base}).")
 
 
-def _plan(files, project_dir, sandbox, sandboxes, skills_dir):
+def _plan(files, project_dir, sandbox, skills_dir):
     """Check the configured paths and plan the mounts: (home, entries, plan)."""
     project = files[2]
     if not project.home:
         sys.exit(f"Error: {project.path}: no home set; this config predates agtbox.py create. "
                  f"Remove it and run agtbox.py create.")
     home = Home(project.home)
-    configure.check_config(files, project.home, project_dir,
-                           configure.system_dsts(home, sandboxes))
+    configure.check_config(files, project.home, project_dir)
     _check_macos_home(sandbox, home.base)
     entries, plan = configure.plan_for(files, home, sandbox, project_dir, skills_dir)
     return home, entries, plan
@@ -141,15 +142,15 @@ def _install_plan(entries, home):
 
 
 def _show(ns, sandboxes):
-    sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     project_dir = _project_dir(ns)
     files = _project_files(project_dir)
     if files is None:
         print(f"{project_dir} is not configured for Agent Box")
         sys.exit(1)
-    home, _entries, plan = _plan(files, project_dir, sandbox, sandboxes, "")
+    sandbox = resolve_sandbox(ns.sandbox, sandboxes, required=False)
+    home, _entries, plan = _plan(files, project_dir, sandbox, "")
     env_names = [k for k, _ in core.resolve_env(files)]
-    configure.print_show(files, project_dir, home, plan, env_names, sys.stdout)
+    configure.print_show(files, project_dir, home, plan, env_names, sys.stdout, sandbox)
 
 
 def _launch(ns, extra, sandboxes, harnesses):
@@ -159,7 +160,7 @@ def _launch(ns, extra, sandboxes, harnesses):
     files = _project_files(project_dir)
     if files is None:
         sys.exit(configure.unconfigured(project_dir))
-    home, entries, plan = _plan(files, project_dir, sandbox, sandboxes, harness.skills_dir)
+    home, entries, plan = _plan(files, project_dir, sandbox, harness.skills_dir)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)
     install = _install_plan(entries, home)

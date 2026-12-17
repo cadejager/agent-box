@@ -49,10 +49,9 @@ def _fail(errors):
         raise SystemExit("\n".join(f"Error: {e}" for e in errors))
 
 
-def check_config(files, home_base, project_dir, system):
-    """Blocks (project dir, home, every host/project src and dst), no dst over a
-    system mount, and no symlink in the home, a host/project src or an existing
-    host/project hide."""
+def check_config(files, home_base, project_dir):
+    """Blocks (project dir, home, every host/project src and dst) and no symlink in
+    the home, a host/project src or an existing host/project hide."""
     user = [f for f in files if f.kind in ("host", "project")]
     project = files[2]
     requests = [(project_dir, "project dir"), (home_base, f"home, {project.path}")]
@@ -61,31 +60,38 @@ def check_config(files, home_base, project_dir, system):
             requests += [(src, f.path), (dst, f.path)]
     mounts.check_blocks(requests, mounts.blocks_from(files))
 
-    errors = []
+    checks = [(home_base, "home", project.path)]
     for f in user:
+        checks += [(src, f"mounted at {tilde(dst)}", f.path) for dst, src in f.rw + f.ro]
+        checks += [(h, "hidden", f.path) for h in f.hide if os.path.lexists(h)]
+    errors = []
+    for path, what, origin in checks:
+        link = paths.first_symlink(path)
+        if link is not None:
+            errors.append(f"{path} ({what}, {origin}) contains a symlink: {link}")
+    _fail(errors)
+
+
+def check_system_dsts(files, system):
+    """No host/project dst equal to or containing a system mount (create/add)."""
+    errors = []
+    for f in (f for f in files if f.kind in ("host", "project")):
         for dst, _src in f.rw + f.ro:
             hit = next((s for s in system if dst == s or mounts.is_within(s, dst)), None)
             if hit is not None:
                 errors.append(f"{tilde(dst)} ({f.path}) would replace the sandbox's {hit}")
-    checks = [(home_base, "home", project.path)]
-    for f in user:
-        checks += [(src, f"src of {tilde(dst)}", f.path) for dst, src in f.rw + f.ro]
-        checks += [(h, "hide", f.path) for h in f.hide if os.path.lexists(h)]
-    for path, what, origin in checks:
-        link = paths.first_symlink(path)
-        if link is not None:
-            errors.append(f"{link} is a symlink (in {what}, {origin}). "
-                          f"Recreate the entry with agtbox.py add.")
     _fail(errors)
 
 
-def print_show(files, project_dir, home, plan, env_names, out):
-    """The config files, project, home, mount tree, env names and warnings."""
+def print_show(files, project_dir, home, plan, env_names, out, sandbox=None):
+    """The config files, project, sandbox, home, mount tree, env names and warnings."""
     print("config:", file=out)
     for f in files:
         name = "built-in" if f.kind == "builtin" else f.kind
         print(f"  {name:<8}  {f.path}{'' if f.exists else '  (not present)'}", file=out)
     print(f"project: {project_dir}", file=out)
+    print(f"sandbox: {sandbox.name if sandbox else 'none (its own mounts are added at launch)'}",
+          file=out)
     print(f"home: {home.base} ({home.root})", file=out)
     print("mounts:", file=out)
     for line in _tree_lines(plan):
@@ -191,7 +197,8 @@ def run_create_add(ns, sandboxes):
     project = config.parse(config.to_text(data), pfile, core.HOME, "project")
     files = (builtin, host, project)
     home = Home(project.home)
-    check_config(files, project.home, project_dir, system_dsts(home, sandboxes))
+    check_config(files, project.home, project_dir)
+    check_system_dsts(files, system_dsts(home, sandboxes))
     _entries, plan = plan_for(files, home, None, project_dir, "")
 
     out = sys.stdout

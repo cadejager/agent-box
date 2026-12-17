@@ -713,8 +713,8 @@ class ConfigLayers(LauncherTest):
         self.configure(ro=[link])
         rc, argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
-        self.assertIn(f"Error: {link} is a symlink (in src of {link}", err)
-        self.assertIn("Recreate the entry with agtbox.py add.", err)
+        self.assertIn(f"Error: {link} (mounted at {link}", err)
+        self.assertIn(f"contains a symlink: {link}", err)
         self.assertEqual(argv, [])
 
     def test_symlinked_home_refused_at_launch(self):
@@ -728,7 +728,7 @@ class ConfigLayers(LauncherTest):
         pfile.write_text(json.dumps(data))
         rc, _argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
-        self.assertIn(f"{link} is a symlink (in home", err)
+        self.assertIn(f"{link} (home, ", err)
 
     def test_symlink_planted_in_home_mountpoint_refused(self):
         data = self.tmp / "data"
@@ -740,7 +740,8 @@ class ConfigLayers(LauncherTest):
         (self.root / "data").symlink_to("/")
         rc, argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
-        self.assertIn(f"{self.root / 'data'} is a symlink", err)
+        self.assertIn(f"{self.root / 'data'} (mountpoint for {self.home / 'data'}) "
+                      f"contains a symlink: {self.root / 'data'}", err)
         self.assertEqual(argv, [])
 
     def test_mapped_mount_lands_at_its_dst_and_mountpoint_is_created(self):
@@ -755,14 +756,14 @@ class ConfigLayers(LauncherTest):
         self.assertBind(argv, "--bind", data, self.home / "data")
         self.assertTrue((self.root / "data").is_dir())
 
-    def test_dst_over_a_system_mount_refused(self):
+    def test_hand_written_dst_over_a_system_mount_is_launched(self):
         pfile = self.configure()
         cfg = json.loads(pfile.read_text())
         cfg["mounts"]["ro"] = [{"dst": "/usr", "src": str(self.ro)}]
         pfile.write_text(json.dumps(cfg))
-        rc, _argv, err = self.launch("claude", "-s", "bwrap")
-        self.assertEqual(rc, 1, err)
-        self.assertIn("would replace the sandbox's /usr", err)
+        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--ro-bind", self.ro, "/usr")
 
     def test_home_from_project_config_gets_arch_subdir(self):
         other = self.tmp / "other"
@@ -791,6 +792,16 @@ class ConfigLayers(LauncherTest):
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
         self.assertFalse((self.ab / "hidden-dir").exists())
         self.assertFalse(self.root.joinpath(".ssh").exists())
+
+    def test_show_needs_no_sandbox(self):
+        empty = self.tmp / "nobin"
+        empty.mkdir()
+        p = self._run(["show"], path=str(empty))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("sandbox: none (its own mounts are added at launch)", p.stdout)
+        self.assertIn("project dir", p.stdout)
+        p = self._run(["show", "-s", "bwrap"])
+        self.assertIn("sandbox: bwrap", p.stdout)
 
     def test_show_unconfigured_exits_1(self):
         other = self.tmp / "unconfigured"
@@ -959,6 +970,12 @@ class CreateAdd(LauncherTest):
         p = self._run(["create", "-y", "-r", str(self.home)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("refusing to mount", p.stderr)
+        self.assertFalse(self.pfile().exists())
+
+    def test_create_refuses_dst_over_a_system_mount(self):
+        p = self._run(["create", "-y", "-r", "/usr"], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("would replace the sandbox's /usr", p.stderr)
         self.assertFalse(self.pfile().exists())
 
     def test_nonexistent_hide_warned_in_preview(self):

@@ -51,8 +51,8 @@ class MountpointExists(PathsTest):
     def test_mountpoint_exists_refuses_symlink_parent_and_final(self):
         (self.tmp / "real/b").mkdir(parents=True)
         (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertRefused("is a symlink", paths.mountpoint_exists, str(self.tmp), "link/b")
-        self.assertRefused("is a symlink", paths.mountpoint_exists, str(self.tmp), "link")
+        self.assertRefused("contains a symlink", paths.mountpoint_exists, str(self.tmp), "link/b")
+        self.assertRefused("contains a symlink", paths.mountpoint_exists, str(self.tmp), "link")
 
     def test_mountpoint_exists_refuses_file_parent(self):
         (self.tmp / "a").write_text("")
@@ -72,7 +72,9 @@ class EnsureMountpoint(PathsTest):
         st = os.lstat(self.tmp / "x/f")
         self.assertTrue(stat.S_ISREG(st.st_mode))
         self.assertEqual(st.st_size, 0)
-        self.assertEqual(stat.S_IMODE(st.st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o400)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x/y").st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x").st_mode) & 0o200, 0o200)
 
     def test_ensure_mountpoint_keeps_existing(self):
         (self.tmp / "d").mkdir()
@@ -85,8 +87,8 @@ class EnsureMountpoint(PathsTest):
         (self.tmp / "d").mkdir()
         (self.tmp / "f").write_text("")
         (self.tmp / "link").symlink_to(self.tmp / "d")
-        self.assertRefused("is a symlink", paths.ensure_mountpoint, str(self.tmp), "link", True)
-        self.assertRefused("is a symlink", paths.ensure_mountpoint, str(self.tmp), "link/x", True)
+        self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link", True)
+        self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link/x", True)
         self.assertRefused("is a directory", paths.ensure_mountpoint, str(self.tmp), "d", False)
         self.assertRefused("is not a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
 

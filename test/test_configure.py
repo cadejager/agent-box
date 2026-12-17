@@ -31,7 +31,7 @@ class CheckConfig(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def check(self, fs, home=None):
-        configure.check_config(fs, str(home or self.T / "home"), str(self.T / "proj"), SYSTEM)
+        configure.check_config(fs, str(home or self.T / "home"), str(self.T / "proj"))
 
     def refused(self, fs, home=None):
         with self.assertRaises(SystemExit) as cm:
@@ -40,36 +40,40 @@ class CheckConfig(unittest.TestCase):
 
     def test_check_config_refuses_symlinked_src(self):
         msg = self.refused(files(ro=[("/h/data", str(self.T / "link/x"))]))
-        self.assertIn(f"Error: {self.T / 'link'} is a symlink (in src of ~/data, p.json).", msg)
-        self.assertIn("Recreate the entry with agtbox.py add.", msg)
+        self.assertIn(f"Error: {self.T / 'link/x'} (mounted at ~/data, p.json) "
+                      f"contains a symlink: {self.T / 'link'}", msg)
 
     def test_check_config_refuses_symlinked_home(self):
         msg = self.refused(files(), home=self.T / "link/box")
-        self.assertIn("is a symlink (in home, p.json)", msg)
+        self.assertIn("(home, p.json) contains a symlink", msg)
 
     def test_check_config_refuses_symlinked_existing_hide(self):
         (self.T / "real/secret").write_text("")
         msg = self.refused(files(hide=[str(self.T / "link/secret")]))
-        self.assertIn("(in hide, p.json)", msg)
+        self.assertIn("(hidden, p.json) contains a symlink", msg)
         self.check(files(hide=[str(self.T / "link/missing")]))   # a missing hide: not walked
 
-    def test_check_config_refuses_dst_over_system_mount(self):
+    def test_system_dsts_refuses_dst_over_system_mount(self):
         for dst in ("/usr", "/", "/h", "/etc"):
-            with self.subTest(dst=dst):
-                msg = self.refused(files(ro=[(dst, str(self.T / "real"))]))
-                self.assertIn("would replace the sandbox's", msg)
+            with self.subTest(dst=dst), self.assertRaises(SystemExit) as cm:
+                configure.check_system_dsts(files(ro=[(dst, str(self.T / "real"))]), SYSTEM)
+            self.assertIn("would replace the sandbox's", str(cm.exception.code))
 
     def test_dst_inside_system_mount_allowed(self):
-        self.check(files(rw=[("/h/data", str(self.T / "real")), ("/tmp/x", str(self.T / "real"))]))
+        configure.check_system_dsts(files(rw=[("/h/data", str(self.T / "real")),
+                                              ("/tmp/x", str(self.T / "real"))]), SYSTEM)
+
+    def test_launch_check_leaves_a_hand_written_dst_over_a_system_mount(self):
+        self.check(files(ro=[("/usr", str(self.T / "real"))]))
 
     def test_blocks_apply_to_dst(self):
         msg = self.refused(files(ro=[("/secret", str(self.T / "real"))], block=["/secret"]))
         self.assertIn("refusing to mount /secret (p.json)", msg)
 
     def test_every_problem_listed(self):
-        msg = self.refused(files(ro=[("/usr", str(self.T / "link")),
+        msg = self.refused(files(ro=[("/h/a", str(self.T / "link")),
                                      ("/opt/x", str(self.T / "link"))]))
-        self.assertEqual(msg.count("Error: "), 3)
+        self.assertEqual(msg.count("Error: "), 2)
 
 
 class Requested(unittest.TestCase):

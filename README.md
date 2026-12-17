@@ -54,7 +54,7 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | `<harness>` | Run `claude`, `opencode`, `codex`, `pi` or `bash` in the project's sandbox |
 | `create` | Write a new project config (fails if there is one) |
 | `add` | Add mounts or hides to the project config, or change its home (`-H`) |
-| `show` | Print the project's config files, home, planned mounts (with layers and overrides) and env names; changes nothing |
+| `show` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) and env names; changes nothing, and works with no sandbox installed (without the sandbox's own mounts) |
 | `update` | Refresh the core toolchain and every harness's packages in a home; works in any directory |
 | `build` | Update the sandbox image: fetches the current base image and rebuilds only what changed (podman; no-op under bwrap) |
 
@@ -207,7 +207,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 
 - **One home per arch.** The home you configure (the project config's `home`, set by `create`/`add`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Both the home you configure and its arch dir must be private to you (not a symlink, not owned by someone else, not group/world-writable).
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
-- **Mounting paths under your home.** A project or mount whose path is under `$HOME` is mounted at that path *inside the Agent Box home*; the launcher creates the empty mountpoint directory there (never deleted; the bundled skill tells agents it's just a mountpoint). A project at `~` itself, or `~`, `~/.agent-box` or a parent of either as a mount or home, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
+- **Mounting paths under your home.** A project or mount whose path is under `$HOME` is mounted at that path *inside the Agent Box home*; the launcher creates the empty mountpoint there, read-only (a 0500 directory or 0400 file, never deleted; the bundled skill tells agents it's just a mountpoint), so writing to it after the mount is removed fails instead of quietly writing into the home. Under bwrap, the directories bwrap itself makes to reach a mount outside every other mount (e.g. `/mnt` for a `/mnt/data` mount) are read-only too. A project at `~` itself, or `~`, `~/.agent-box` or a parent of either as a mount or home, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
 
 ## Mounts: config files, hides and blocks
 
@@ -227,7 +227,7 @@ A higher layer replaces a lower one at the **same path** (a project `ro` entry f
 Mounts are set up **outside a launch**, with `create` (a new project) and `add` (more for an existing one), so their warnings and questions show in a plain terminal before any TUI starts. Both:
 
 1. **Resolve each path once.** `-w PATH`/`-r PATH` become `{"dst": PATH, "src": realpath(PATH)}`: the sandbox sees the mount at the path you typed (written `~/…` under `$HOME`), backed by the real directory behind any symlinks. `-x PATH` and `-H HOME` are resolved to their real paths too.
-2. **Check everything before writing:** every source exists, blocks allow both sides, no `dst` replaces a system mount (`/`, `/usr`, `/etc`, `/tmp`, `$HOME`, …; a mount inside one, like `~/data`, is fine), `add` doesn't repeat a `dst` already in the project config, and the whole config plans without error. No sandbox is started.
+2. **Check everything before writing:** every source exists, blocks allow both sides, no `dst` replaces a system mount (`/`, `/usr`, `/etc`, `/tmp`, `$HOME`, …; a mount inside one, like `~/data`, is fine; launches don't repeat this check, so a hand-edited config can do it on purpose), `add` doesn't repeat a `dst` already in the project config, and the whole config plans without error. No sandbox is started.
 3. **Preview** each entry as `dst → src`, marked `(through a symlink)` when the two differ, plus any `home` change, every override it introduces, every warning, and whether the host config skeleton is about to be written.
 4. **Ask** `Apply these changes? [y/N]`. With `-y` it applies without asking but still prints the preview, followed by a warning. Without a terminal and without `-y` it stops and changes nothing.
 5. **Write** the files (mode 0600) and print what `show` prints.
@@ -237,7 +237,7 @@ There is no replace or remove command: edit the project file for that. The proje
 **Launches never resolve a symlink.** They check that every configured host path (the home, each `src`, each existing host/project hide) still contains no symlink anywhere from `/`, and that no mountpoint inside a writable tree (the home, `/tmp`, the project, an `rw` mount) has been turned into one, and refuse to start otherwise:
 
 ```
-Error: /home/you/data is a symlink (in src of ~/data, project config). Recreate the entry with agtbox.py add.
+Error: /home/you/data (mounted at ~/data, /home/you/.agent-box/config/…json) contains a symlink: /home/you/data
 ```
 
 Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with a message: remove the project file and run `create` again.

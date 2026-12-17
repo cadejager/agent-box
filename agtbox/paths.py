@@ -8,6 +8,11 @@ def _parts(rel):
     return [p for p in rel.split("/") if p]
 
 
+def refuse_link(path, link, what=""):
+    """Exit: `path` (described by `what`) has the symlink `link` in it."""
+    raise SystemExit(f"Error: {path}{f' ({what})' if what else ''} contains a symlink: {link}")
+
+
 def ensure_home_dir(root, rel, mode=0o777):
     """Walk the home-relative `rel` from `root` one component at a time with lstat,
     creating missing ones (`mode` on creation, umask applies). Refuse any component
@@ -24,7 +29,7 @@ def ensure_home_dir(root, rel, mode=0o777):
                 pass  # created concurrently: validated below like any other
             st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
-            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+            refuse_link(os.path.join(root, rel), path)
         if not stat.S_ISDIR(st.st_mode):
             raise SystemExit(f"Error: {path} is not a directory.")
     return path
@@ -46,10 +51,11 @@ def first_symlink(path):
     return None
 
 
-def mountpoint_exists(root, rel):
+def mountpoint_exists(root, rel, what=""):
     """Walk `rel` under `root` with lstat: False at the first missing component,
     True if all of it exists. Refuses a symlink component and a parent component
-    that is not a directory. `root` itself is not checked."""
+    that is not a directory (`what` describes the path in the error). `root`
+    itself is not checked."""
     path = root
     parts = _parts(rel)
     for i, part in enumerate(parts):
@@ -59,7 +65,7 @@ def mountpoint_exists(root, rel):
         except FileNotFoundError:
             return False
         if stat.S_ISLNK(st.st_mode):
-            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+            refuse_link(os.path.join(root, rel), path, what)
         if i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
             raise SystemExit(f"Error: {path} is not a directory.")
     return True
@@ -68,7 +74,7 @@ def mountpoint_exists(root, rel):
 def _check_type(path, is_dir):
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
-        raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+        refuse_link(path, path)
     if is_dir and not stat.S_ISDIR(st.st_mode):
         raise SystemExit(f"Error: {path} is not a directory.")
     if not is_dir and stat.S_ISDIR(st.st_mode):
@@ -76,19 +82,22 @@ def _check_type(path, is_dir):
 
 
 def ensure_mountpoint(root, rel, is_dir):
-    """Create the mountpoint `root/rel` (a dir, or an empty 0600 file) and its
-    missing parent dirs, refusing any symlink or wrong-type component. Returns
-    the full path."""
+    """Create the mountpoint `root/rel` (a 0500 dir, or an empty 0400 file) and
+    its missing parent dirs, refusing any symlink or wrong-type component.
+    Returns the full path."""
     parent = ensure_home_dir(root, os.path.dirname(rel.strip("/")))
     path = os.path.join(parent, os.path.basename(rel.rstrip("/")))
     try:
         if is_dir:
-            os.mkdir(path, 0o755)
+            os.mkdir(path, 0o500)
         else:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            os.fchmod(fd, 0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+            os.fchmod(fd, 0o400)
             os.close(fd)
     except FileExistsError:
         pass  # existing (or created concurrently): validated below
+    except PermissionError:
+        raise SystemExit(f"Error: can't create the mountpoint {path}: {parent} "
+                         f"is not writable.") from None
     _check_type(path, is_dir)
     return path

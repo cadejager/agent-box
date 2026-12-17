@@ -214,32 +214,6 @@ class Planner(unittest.TestCase):
         self.assertEqual(self.hidden(p), [])
         self.assertIn(M(f"{T}/cfg/gh", "ro", layer=PROJECT, origin="p.json"), p.mounts)
 
-    def test_mapped_src_inside_a_hide_is_refused(self):
-        T = self.T
-        os.makedirs(f"{T}/src/proj/secret/sub")
-        for layer in (PROJECT, BUILTIN):
-            with self.subTest(layer=layer), self.assertRaises(SystemExit) as cm:
-                self.plan([M(f"{T}/src/proj", "rw", layer=PROJECT_DIR),
-                           M(f"{T}/src/proj/secret", "hide", layer=layer),
-                           M("/data", "ro", src=f"{T}/src/proj/secret/sub", layer=PROJECT,
-                             origin="p.json")])
-            self.assertIn(f"{T}/src/proj/secret", str(cm.exception.code))
-            self.assertIn("p.json", str(cm.exception.code))
-
-    def test_mapped_src_inside_an_unapplied_builtin_hide_is_refused(self):
-        T = self.T
-        os.symlink(f"{T}/cfg/gh", f"{T}/ghlink")   # the hide is reached through a link
-        with self.assertRaises(SystemExit):
-            self.plan([M(f"{T}/ghlink", "hide", layer=BUILTIN),
-                       M("/elsewhere/hosts.yml", "ro", src=f"{T}/cfg/gh/hosts.yml",
-                         layer=PROJECT)])
-
-    def test_mapped_src_equal_to_a_hide_is_refused(self):
-        T = self.T
-        with self.assertRaises(SystemExit):
-            self.plan([M(f"{T}/cfg/gh", "hide", layer=BUILTIN),
-                       M("/gh", "ro", src=f"{T}/cfg/gh", layer=HOST)])
-
     def test_typed_path_inside_an_unapplied_hide_is_allowed(self):
         # `-r ~/.ssh/known_hosts`: the hide of ~/.ssh isn't applied (nothing shows it).
         T = self.T
@@ -338,7 +312,7 @@ class Planner(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
                        M("/sbx/home/data", "rw", src=f"{T}/src/proj", layer=PROJECT)])
-        self.assertIn("is a symlink", str(cm.exception.code))
+        self.assertIn("contains a symlink", str(cm.exception.code))
 
     def test_symlink_parent_component_refused(self):
         T = self.T
@@ -346,7 +320,7 @@ class Planner(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
                        M("/sbx/home/a/gh", "ro", src=f"{T}/src/proj", layer=PROJECT)])
-        self.assertIn("is a symlink", str(cm.exception.code))
+        self.assertIn("contains a symlink", str(cm.exception.code))
 
     def test_symlink_in_project_tree_mountpoint_refused(self):
         T = self.T
@@ -354,7 +328,7 @@ class Planner(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self.plan([M(f"{T}/src/proj", "rw", layer=PROJECT_DIR),
                        M(f"{T}/src/proj/l", "ro", src=f"{T}/cfg", layer=PROJECT)])
-        self.assertIn("is a symlink", str(cm.exception.code))
+        self.assertIn("contains a symlink", str(cm.exception.code))
 
     def test_ro_parent_not_walked(self):
         T = self.T
