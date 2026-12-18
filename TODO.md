@@ -1,6 +1,6 @@
 # TODO — roadmap
 
-Four pieces of work left (the harnesses rename, the Agent Box home dir, mount
+Five pieces of work left (the harnesses rename, the Agent Box home dir, mount
 ordering + hide + block + JSON config layers, and env in the config layers are
 done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
@@ -171,3 +171,16 @@ user namespaces inside the bwrap sandbox. Not on by default.
     `.git/config` must stay writable (`git push -u`).
   - podman runs with `--security-opt label=disable` (no SELinux confinement
     on SELinux hosts).
+
+## 5. MicroVM sandboxes (one VM per launch)
+
+The experimental backends are opt-in with `-s krun` on Linux and
+`-s container` on Apple Silicon. Each launch gives the workload a guest
+kernel. The network and mounted paths still follow the runtime and project
+configuration.
+
+**Open:** trial on real hosts with KVM and Apple Silicon. Check a fresh toolchain
+install, UID/GID of newly written files, nested read-only binds, directory and
+file hides, interactive TTY and signal handling, and HTTPS with a custom CA.
+Measure startup and file I/O before deciding whether either backend should
+participate in automatic selection.

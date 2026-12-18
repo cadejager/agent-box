@@ -9,7 +9,7 @@ class Discovery(unittest.TestCase):
         self.assertEqual(list(harnesses), ["bash", "claude", "codex", "opencode", "pi"])
 
     def test_finds_all_sandboxes_sorted(self):
-        self.assertEqual(list(discovery.discover_sandboxes()), ["bwrap", "podman"])
+        self.assertEqual(list(discovery.discover_sandboxes()), ["bwrap", "container", "krun", "podman"])
 
     def test_classes_registered_from_their_own_module(self):
         # A class is registered only from the module that defines it.

@@ -383,6 +383,64 @@ class BwrapArgv(unittest.TestCase):
             self.assertNotIn(gone, argv)
 
 
+class MicroVMArgv(unittest.TestCase):
+    def test_krun_is_used_for_launch_install_and_arch_probe(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.krun import Krun
+
+        sandbox = Krun()
+        ctx = unit_ctx(Bash(), volumes=["/extra"])
+        launch = sandbox.build_run_argv(ctx, tty=True)
+        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+            sandbox.install(ctx, "SCRIPT", ctx.env)
+            install = run.call_args.args[0]
+            sandbox.install_machine()
+            probe = run.call_args.args[0]
+        for argv in (launch, install, probe):
+            self.assertEqual(argv[:3], ["podman", "--remote=false", "run"])
+            self.assertIn("--runtime=krun", argv)
+        self.assertIn("-t", launch)
+        self.assertIn("/extra:/extra", launch)
+        self.assertNotIn("/extra:/extra", install)
+        self.assertEqual(probe[-2:], ["uname", "-m"])
+
+    def test_container_renders_mounts_and_masks_for_a_nonroot_guest(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.container import Container
+
+        ctx = unit_ctx(Bash())
+        ctx.mounts += [Mount("/app/data", "ro", "/source"),
+                       Mount("/app/private", "ro", "/placeholder", hidden=True)]
+        with mock.patch("agtbox.sandboxes.container.os.getuid", return_value=501), \
+             mock.patch("agtbox.sandboxes.container.os.getgid", return_value=20):
+            argv = Container().build_run_argv(ctx, ["bash", "-c", "true"], tty=False)
+        self.assertEqual(argv[:3], ["container", "run", "--rm"])
+        self.assertEqual(argv[argv.index("--user") + 1], "501:20")
+        self.assertLess(argv.index("/app:/app"), argv.index("/source:/app/data:ro"))
+        self.assertEqual(argv[argv.index("--masked-path") + 1], "/app/private")
+        self.assertNotIn("/placeholder:/app/private:ro", argv)
+        self.assertNotIn("--security-opt", argv)
+        self.assertNotIn("-t", argv)
+        self.assertEqual(argv[-4:], ["localhost/agent-box:latest", "bash", "-c", "true"])
+
+    def test_microvms_require_explicit_selection_even_when_available(self):
+        from agtbox.cli import resolve_sandbox
+        from agtbox.discovery import discover_sandboxes
+        from agtbox.sandboxes.bwrap import Bwrap
+        from agtbox.sandboxes.container import Container
+        from agtbox.sandboxes.krun import Krun
+        from agtbox.sandboxes.podman import Podman
+
+        sandboxes = discover_sandboxes()
+        with mock.patch.object(Container, "is_available", return_value=True), \
+             mock.patch.object(Krun, "is_available", return_value=True), \
+             mock.patch.object(Bwrap, "is_available", return_value=False), \
+             mock.patch.object(Podman, "is_available", return_value=True):
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Podman)
+            self.assertIsInstance(resolve_sandbox("container", sandboxes), Container)
+            self.assertIsInstance(resolve_sandbox("krun", sandboxes), Krun)
+
+
 class PodmanArgv(unittest.TestCase):
     def test_tty_false_never_allocates_a_tty(self):
         from unittest import mock

@@ -8,7 +8,8 @@ from abc import ABC, abstractmethod
 
 class Sandbox(ABC):
     name = ""
-    priority = 0
+    priority = 0  # None means explicit selection only
+    requirements = "Install its CLI and make it available on PATH."
 
     @classmethod
     def is_available(cls):

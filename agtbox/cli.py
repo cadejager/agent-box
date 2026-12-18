@@ -52,10 +52,11 @@ def resolve_sandbox(name, sandboxes, required=True):
     if name:
         cls = sandboxes[name]
         if not cls.is_available():
-            print(f"Error: sandbox '{name}' is selected but not installed.", file=sys.stderr)
+            print(f"Error: sandbox '{name}' is unavailable. {cls.requirements}", file=sys.stderr)
             sys.exit(1)
         return cls()
-    for _name, cls in sorted(sandboxes.items(), key=lambda kv: kv[1].priority, reverse=True):
+    candidates = (cls for cls in sandboxes.values() if cls.priority is not None)
+    for cls in sorted(candidates, key=lambda cls: cls.priority, reverse=True):
         if cls.is_available():
             return cls()
     if not required:
