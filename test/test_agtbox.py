@@ -674,7 +674,7 @@ class ConfigLayers(LauncherTest):
             rc, argv, err = self.launch("claude", "-s", sb, cwd=str(other))
             self.assertEqual(rc, 1, err)
             self.assertEqual(err, f"Error: no Agent Box config for {other}.\n"
-                                  f"Run `agtbox.py create` there to set one up.\n")
+                                  f"Run `agtbox.py config` there to set one up.\n")
             self.assertEqual(argv, [])
         self.assertFalse(self.ab.exists())
 
@@ -705,7 +705,7 @@ class ConfigLayers(LauncherTest):
         self.configure().write_text(json.dumps(SKELETON))
         rc, _argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 1, err)
-        self.assertIn("agtbox.py create", err)
+        self.assertIn("agtbox.py config", err)
 
     def test_symlinked_src_refused_at_launch(self):
         link = self.tmp / "link"
@@ -783,8 +783,8 @@ class ConfigLayers(LauncherTest):
         self.assertLess(self.assertBind(argv, "--ro-bind", dot, dot), skill)
         self.assertTrue((dot / "skills/agent-box").is_dir())
 
-    def test_show_has_no_side_effects(self):
-        p = self._run(["show", "-s", "bwrap"])
+    def test_config_without_flags_has_no_side_effects(self):
+        p = self._run(["config", "-s", "bwrap"])
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("/tmp", p.stdout)
         self.assertIn("project dir", p.stdout)
@@ -793,26 +793,27 @@ class ConfigLayers(LauncherTest):
         self.assertFalse((self.ab / "hidden-dir").exists())
         self.assertFalse(self.root.joinpath(".ssh").exists())
 
-    def test_show_needs_no_sandbox(self):
+    def test_config_needs_no_sandbox(self):
         empty = self.tmp / "nobin"
         empty.mkdir()
-        p = self._run(["show"], path=str(empty))
+        p = self._run(["config"], path=str(empty))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("sandbox: none (its own mounts are added at launch)", p.stdout)
         self.assertIn("project dir", p.stdout)
-        p = self._run(["show", "-s", "bwrap"])
+        p = self._run(["config", "-s", "bwrap"])
         self.assertIn("sandbox: bwrap", p.stdout)
 
-    def test_show_unconfigured_exits_1(self):
+    def test_config_unconfigured_previews_a_new_config(self):
         other = self.tmp / "unconfigured"
         other.mkdir()
-        p = self._run(["show", "-s", "bwrap"], cwd=str(other))
-        self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertEqual(p.stdout, f"{other} is not configured for Agent Box\n")
+        p = self._run(["config", "-s", "bwrap"], cwd=str(other))
+        self.assertEqual(p.returncode, 1, p.stderr)   # no terminal to confirm on
+        self.assertIn("(new)", p.stdout)
+        self.assertIn("project dir", p.stdout)
 
-    def test_show_prints_layers_and_overrides(self):
+    def test_config_prints_layers_and_overrides(self):
         self.configure(rw=[self.app], ro=[self.ro])
-        p = self._run(["show", "-s", "bwrap"])
+        p = self._run(["config", "-s", "bwrap"])
         self.assertEqual(p.returncode, 0, p.stderr)
         rel = os.path.relpath(self.app, "/tmp")   # shown under its parent, /tmp
         app = next(ln for ln in p.stdout.splitlines() if ln.strip().startswith(rel + " "))
@@ -820,14 +821,14 @@ class ConfigLayers(LauncherTest):
         self.assertIn("env: HOME PATH PIP_BREAK_SYSTEM_PACKAGES", p.stdout)
         self.assertIn("(not present)", p.stdout)      # no host config written
 
-    def test_show_shows_the_arch_home(self):
-        p = self._run(["show", "-s", "bwrap"])
+    def test_config_shows_the_arch_home(self):
+        p = self._run(["config", "-s", "bwrap"])
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"~/.agent-box/home/{ARCH} ", p.stdout)   # tree shows $HOME as ~
         self.assertNotIn(f"_{ARCH}", p.stdout)
 
 class CreateAdd(LauncherTest):
-    """`create`/`add`: resolve, validate, preview, confirm, write."""
+    """`config` with changes: resolve, validate, preview, confirm, write."""
 
     def setUp(self):
         super().setUp()
@@ -868,12 +869,13 @@ class CreateAdd(LauncherTest):
             os.close(master)
 
     def test_create_with_y_writes_0600_and_prints_warning(self):
-        p = self._run(["create", "-y", "-w", str(self.rw), "-r", str(self.ro)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-w", str(self.rw), "-r", str(self.ro)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("WARNING: -y: applying the changes above without confirmation.", p.stderr)
         self.assertIn(f"rw  {self.rw} \u2192 {self.rw}", p.stdout)
         self.assertIn(f"will create the host config {self.ab / 'config.json'}", p.stdout)
-        self.assertIn(f"project: {self.proj}", p.stdout)          # the show output follows
+        self.assertIn(f"project: {self.proj}", p.stdout)          # the resulting report
+        self.assertIn(f"Wrote {self.pfile()}.", p.stdout)
         data = json.loads(self.pfile().read_text())
         self.assertEqual(data["home"], os.path.realpath(self.base))
         self.assertEqual(data["mounts"]["rw"], [{"dst": str(self.rw), "src": str(self.rw)}])
@@ -883,7 +885,7 @@ class CreateAdd(LauncherTest):
 
     def test_create_without_tty_or_y_writes_nothing(self):
         shutil.rmtree(self.ab)
-        p = self._run(["create", "-w", str(self.rw)], cwd=str(self.proj))
+        p = self._run(["config", "-w", str(self.rw)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("rerun with -y", p.stderr)
         self.assertIn(f"rw  {self.rw}", p.stdout)                 # the preview was shown
@@ -892,39 +894,44 @@ class CreateAdd(LauncherTest):
     def test_create_prompt_no_and_eof_write_nothing(self):
         for answer in ("n\n", "\n", "\x04"):
             with self.subTest(answer=answer):
-                rc, out, err = self.run_tty(["create", "-w", str(self.rw)], answer)
+                rc, out, err = self.run_tty(["config", "-w", str(self.rw)], answer)
                 self.assertEqual(rc, 1, err)
                 self.assertIn("Apply these changes? [y/N]", out)
                 self.assertIn("Nothing changed.", out)
                 self.assertFalse(self.pfile().exists())
 
     def test_create_prompt_yes_writes(self):
-        rc, _out, err = self.run_tty(["create", "-w", str(self.rw)], "y\n")
+        rc, _out, err = self.run_tty(["config", "-w", str(self.rw)], "y\n")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("WARNING", err)
         self.assertTrue(self.pfile().exists())
 
     def test_ctrl_c_at_prompt_exits_130_writes_nothing(self):
-        rc, _out, err = self.run_tty(["create", "-w", str(self.rw)], interrupt=True)
+        rc, _out, err = self.run_tty(["config", "-w", str(self.rw)], interrupt=True)
         self.assertEqual(rc, 130, err)
         self.assertNotIn("Traceback", err)
         self.assertFalse(self.pfile().exists())
 
-    def test_create_twice_refused(self):
-        self.assertEqual(self._run(["create", "-y"], cwd=str(self.proj)).returncode, 0)
-        p = self._run(["create", "-y"], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertIn(f"{self.proj} is already configured", p.stderr)
-        self.assertIn("agtbox.py add", p.stderr)
+    def test_config_again_without_flags_only_prints(self):
+        self.assertEqual(self._run(["config", "-y"], cwd=str(self.proj)).returncode, 0)
+        before = self.pfile().read_text()
+        p = self._run(["config"], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(str(self.pfile()), p.stdout)
+        self.assertNotIn("Changes to", p.stdout)
+        self.assertNotIn("WARNING", p.stderr)
+        self.assertEqual(self.pfile().read_text(), before)
 
-    def test_add_without_config_refused(self):
-        p = self._run(["add", "-y", "-r", str(self.ro)], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertIn(f"no Agent Box config for {self.proj}", p.stderr)
+    def test_config_with_flags_creates_a_missing_config(self):
+        p = self._run(["config", "-y", "-r", str(self.ro)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"Changes to {self.pfile()}  (new):", p.stdout)
+        self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["ro"],
+                         [{"dst": str(self.ro), "src": str(self.ro)}])
 
     def test_add_duplicate_dst_refused(self):
         self.configure(ro=[self.ro])
-        p = self._run(["add", "-y", "-w", str(self.ro)])
+        p = self._run(["config", "-y", "-w", str(self.ro)])
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("already in the project config", p.stderr)
 
@@ -933,7 +940,7 @@ class CreateAdd(LauncherTest):
         data = json.loads(pfile.read_text())
         data["env"] = ["FOO=1"]
         pfile.write_text(json.dumps(data))
-        p = self._run(["add", "-y", "-w", str(self.rw)])
+        p = self._run(["config", "-y", "-w", str(self.rw)])
         self.assertEqual(p.returncode, 0, p.stderr)
         data = json.loads(pfile.read_text())
         self.assertEqual(data["env"], ["FOO=1"])
@@ -944,7 +951,7 @@ class CreateAdd(LauncherTest):
     def test_create_through_a_symlink_then_launch(self):
         link = self.tmp / "link"
         link.symlink_to(self.rw)
-        p = self._run(["create", "-y", "-w", str(link)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-w", str(link)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"rw  {link} \u2192 {self.rw}  (through a symlink)", p.stdout)
         rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(self.proj))
@@ -955,32 +962,31 @@ class CreateAdd(LauncherTest):
     def test_dst_under_home_is_written_with_tilde(self):
         d = self.home / "data"
         d.mkdir()
-        p = self._run(["create", "-y", "-r", str(d)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-r", str(d)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["ro"],
                          [{"dst": "~/data", "src": str(d)}])
 
     def test_create_refuses_missing_src(self):
-        p = self._run(["create", "-y", "-w", str(self.tmp / "nope")], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-w", str(self.tmp / "nope")], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("does not exist", p.stderr)
         self.assertFalse(self.pfile().exists())
 
     def test_create_refuses_blocked_path(self):
-        p = self._run(["create", "-y", "-r", str(self.home)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-r", str(self.home)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("refusing to mount", p.stderr)
         self.assertFalse(self.pfile().exists())
 
-    def test_create_refuses_dst_over_a_system_mount(self):
-        p = self._run(["create", "-y", "-r", "/usr"], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertIn("would replace the sandbox's /usr", p.stderr)
-        self.assertFalse(self.pfile().exists())
+    def test_dst_over_a_sandbox_mount_shows_in_the_tree(self):
+        p = self._run(["config", "-y", "-s", "bwrap", "-r", "/usr"], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("[overrides sandbox ro]", p.stdout)
 
     def test_nonexistent_hide_warned_in_preview(self):
         env = self.proj / ".env"
-        p = self._run(["create", "-y", "-x", str(env)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-x", str(env)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"hide  {env}  (does not exist yet; nothing is hidden until it does)", p.stdout)
         self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["hide"], [str(env)])
@@ -990,46 +996,31 @@ class CreateAdd(LauncherTest):
         real.mkdir()
         link = self.tmp / "linkbox"
         link.symlink_to(real)
-        p = self._run(["create", "-y", "-H", str(link)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-H", str(link)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(self.pfile().read_text())["home"], str(real))
-        p = self._run(["add", "-y", "-H", str(self.base)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-H", str(self.base)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"home: {real} \u2192 {self.base}", p.stdout)
 
     def test_create_previews_overrides(self):
-        p = self._run(["create", "-y", "-r", str(self.proj)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-r", str(self.proj)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"{self.proj} overrides project dir rw", p.stdout)
+        self.assertIn("project  [overrides project dir rw]", p.stdout.split("Wrote")[0])
 
     def test_add_previews_the_mount_a_new_hide_overrides(self):
         link = self.tmp / "rwlink"
         link.symlink_to(self.rw)
-        p = self._run(["create", "-y", "-r", str(link)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-r", str(link)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
-        p = self._run(["add", "-y", "-x", str(self.rw)], cwd=str(self.proj))
+        p = self._run(["config", "-y", "-x", str(self.rw)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"{link} overrides project ro", p.stdout)
-
-    def test_add_hide_of_an_already_overridden_src_previews_no_override(self):
-        dst, other = self.tmp / "mnt", self.tmp / "other"
-        other.mkdir()
-        self.ab.mkdir(exist_ok=True)
-        (self.ab / "config.json").write_text(json.dumps(
-            {"mounts": {"ro": [{"dst": str(dst), "src": str(self.rw)}]}}))
-        p = self._run(["create", "-y"], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        data = json.loads(self.pfile().read_text())
-        data["mounts"]["ro"] = [{"dst": str(dst), "src": str(other)}]
-        self.pfile().write_text(json.dumps(data))
-        p = self._run(["add", "-y", "-x", str(self.rw)], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertNotIn(f"{dst} overrides", p.stdout)
+        self.assertIn("project  [overrides project ro]", p.stdout)
 
     def test_create_starts_no_sandbox(self):
         empty = self.tmp / "empty"
         empty.mkdir()
-        p = self._run(["create", "-y", "-w", str(self.rw)], cwd=str(self.proj),
+        p = self._run(["config", "-y", "-w", str(self.rw)], cwd=str(self.proj),
                       path=f"{empty}:/usr/bin:/bin")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith(("ARG:", "BUILD:"))])
@@ -1337,7 +1328,7 @@ class ShimEntryPoint(unittest.TestCase):
         self.assertIn("usage:", p.stdout.lower())
         for harness in ("bash", "claude", "codex", "opencode", "pi"):
             self.assertIn(harness, p.stdout)         # dynamically-discovered harness choices
-        for command in ("update", "build", "show", "create", "add"):
+        for command in ("update", "build", "config"):
             self.assertIn(command, p.stdout)       # the commands next to the harnesses
 
     def test_bad_harness_via_shim_exits_2(self):

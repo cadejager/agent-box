@@ -40,17 +40,17 @@ class Parser(unittest.TestCase):
         self.assertEqual(self.parse("bash", "--project", "/y").project, "/y")
         self.assertIsNone(self.parse("claude").project)
 
-    def test_create_add_flags(self):
-        ns = self.parse("create", "-w", "/a", "-w", "/b", "-r", "/c", "-x", "/d", "-H", "/h", "-y")
+    def test_config_flags(self):
+        ns = self.parse("config", "-w", "/a", "-w", "/b", "-r", "/c", "-x", "/d", "-H", "/h", "-y")
         self.assertEqual((ns.rw, ns.ro, ns.hide, ns.home, ns.yes),
                          (["/a", "/b"], ["/c"], ["/d"], "/h", True))
-        ns = self.parse("add", "-p", "/p")
-        self.assertEqual((ns.command, ns.project, ns.rw, ns.yes), ("add", "/p", [], False))
+        ns = self.parse("config", "-p", "/p", "-s", "bwrap")
+        self.assertEqual((ns.command, ns.project, ns.rw, ns.yes, ns.sandbox),
+                         ("config", "/p", [], False, "bwrap"))
 
-    def test_update_build_show_flags(self):
+    def test_update_build_flags(self):
         self.assertEqual(self.parse("update", "-s", "podman", "--home", "/h").home, "/h")
         self.assertEqual(self.parse("build", "-s", "bwrap").sandbox, "bwrap")
-        self.assertEqual(self.parse("show", "-p", "/p").project, "/p")
 
     def test_old_top_level_flags_are_gone(self):
         for args in (["-a", "/x", "claude"], ["claude", "-w", "/x"], ["claude", "-u"],
@@ -61,7 +61,7 @@ class Parser(unittest.TestCase):
 
     def test_a_command_is_required_and_each_has_its_own_help(self):
         self.assertEqual(self.exits(), 2)
-        for cmd in ("show", "claude", "create", "update", "build", "add"):
+        for cmd in ("config", "claude", "update", "build"):
             self.assertEqual(self.exits(cmd, "-h"), 0)
 
     def test_bad_sandbox_exits_2(self):
@@ -69,7 +69,7 @@ class Parser(unittest.TestCase):
 
     def test_args_after_dashdash_only_for_a_harness(self):
         with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
-            cli.main(["show", "--", "x"])
+            cli.main(["config", "--", "x"])
         self.assertEqual(cm.exception.code, 2)
 
 

@@ -315,7 +315,7 @@ class Layouts(unittest.TestCase):
         sandbox = self.sandbox()
         with launch_lock(lock, "/first/project"):
             code, _ = self.launch(sandbox)
-        self.assertIn("Agent Box: OpenCode is already locked by another launch.", code)
+        self.assertIn("Agent Box: this project is already locked by another launch.", code)
         self.assertIn("project /first/project", code)
         self.assertIn(f"rm -- {shlex.quote(str(lock))}", code)
         self.assertEqual(sandbox.method_calls, [])
@@ -378,7 +378,7 @@ class LaunchLock(unittest.TestCase):
             with self.assertRaises(SystemExit) as failure, launch_lock(self.lock, "/other-project"):
                 self.fail("second owner entered")
             message = str(failure.exception)
-            self.assertIn("Agent Box: OpenCode is already locked by another launch.", message)
+            self.assertIn("Agent Box: this project is already locked by another launch.", message)
             self.assertIn("frontend-1", message)
             self.assertIn("project /project", message)
             self.assertIn(str(os.getpid()), message)

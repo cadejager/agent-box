@@ -63,7 +63,7 @@ def _entries(value, path, key, home_dir, tilde_src):
     for e in value:
         if isinstance(e, str):
             _fail(path, f'{key}: {json.dumps(e)} is an old-format entry; entries are now '
-                        f'{{"dst": ..., "src": ...}}. Recreate it with agtbox.py create or add.')
+                        f'{{"dst": ..., "src": ...}}. Recreate it with agtbox.py config.')
         if not isinstance(e, dict) or set(e) != {"dst", "src"}:
             _fail(path, f'{key}: expected {{"dst": ..., "src": ...}}, got {json.dumps(e)}')
         out.append((_expand(e["dst"], path, f"{key}: dst", home_dir),
@@ -175,5 +175,5 @@ def load_base(home_dir, agent_box):
 
 
 def default_home(builtin, host):
-    """The home base for `create`/`update`: the host's, else the built-in one, resolved."""
+    """The home base for `config`/`update`: the host's, else the built-in one, resolved."""
     return os.path.realpath(host.home or builtin.home)

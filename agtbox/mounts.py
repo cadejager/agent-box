@@ -51,21 +51,14 @@ def blocks_from(files):
     return out
 
 
-def _forms(path):
-    return {os.path.normpath(path), os.path.realpath(path)}
-
-
 def _refuses(block, path):
-    for r in _forms(path):
-        for b in _forms(block.path):
-            if r == b or is_within(b, r) or (block.subtree and is_within(r, b)):
-                return True
-    return False
+    r, b = os.path.realpath(path), os.path.realpath(block.path)
+    return r == b or is_within(b, r) or (block.subtree and is_within(r, b))
 
 
 def check_blocks(requests, blocks):
-    """Refuse every (path, origin) that is, contains, or (for a /* block) is
-    inside a blocked path."""
+    """Refuse every host (path, origin) that is, contains, or (for a /* block) is
+    inside a blocked path; both sides are compared resolved."""
     errors = []
     for path, origin in requests:
         for b in blocks:
@@ -199,14 +192,15 @@ def _missing_rw_sources(entries, own_roots):
 
 
 def _missing_mountpoints(entries, own_roots, hidden_dir, create):
-    """Each mount's mountpoint on the host, inside its nearest parent bind. Under a
-    rw parent the path is walked with lstat (no symlinks); missing parts are
-    created in Agent Box's own storage, or for built-in/skill entries, and are an
-    error anywhere else."""
+    """Each mount's mountpoint on the host, inside its nearest parent bind, walked
+    with lstat (no symlinks; the sandbox's own fixed mounts are not walked).
+    Missing parts are created in Agent Box's own storage, or for built-in/skill
+    entries; under a rw parent they are an error anywhere else, under a ro parent
+    Agent Box's own are left to the sandbox."""
     errors = []
     for e in entries:
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
-        if parent is None or parent.kind not in ("rw", "ro"):
+        if e.layer == SANDBOX or parent is None or parent.kind not in ("rw", "ro"):
             continue
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
@@ -214,14 +208,14 @@ def _missing_mountpoints(entries, own_roots, hidden_dir, create):
             is_dir = e.src == hidden_dir
         else:  # a missing source here is Agent Box's own, created as a dir
             is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
+        if paths.mountpoint_exists(parent.src, rel, f"mountpoint for {e.dst}"):
+            continue
         if parent.kind == "rw":
-            if paths.mountpoint_exists(parent.src, rel, f"mountpoint for {e.dst}"):
-                continue
             if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
                 create.append((parent.src, rel, is_dir))
                 continue
         else:
-            if os.path.lexists(mp) or _under(mp, own_roots):
+            if _under(mp, own_roots):
                 continue
             if e.layer in (BUILTIN, SKILL):
                 create.append((parent.src, rel, is_dir))

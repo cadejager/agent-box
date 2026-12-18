@@ -8,8 +8,6 @@ from unittest import mock
 from agtbox import configure, core
 from agtbox.config import ConfigFile
 
-SYSTEM = ["/", "/dev", "/etc", "/proc", "/tmp", "/usr", "/h"]
-
 
 def files(rw=(), ro=(), hide=(), block=()):
     builtin = ConfigFile(path="builtin.json", kind="builtin", block=list(block), exists=True)
@@ -53,22 +51,13 @@ class CheckConfig(unittest.TestCase):
         self.assertIn("(hidden, p.json) contains a symlink", msg)
         self.check(files(hide=[str(self.T / "link/missing")]))   # a missing hide: not walked
 
-    def test_system_dsts_refuses_dst_over_system_mount(self):
-        for dst in ("/usr", "/", "/h", "/etc"):
-            with self.subTest(dst=dst), self.assertRaises(SystemExit) as cm:
-                configure.check_system_dsts(files(ro=[(dst, str(self.T / "real"))]), SYSTEM)
-            self.assertIn("would replace the sandbox's", str(cm.exception.code))
-
-    def test_dst_inside_system_mount_allowed(self):
-        configure.check_system_dsts(files(rw=[("/h/data", str(self.T / "real")),
-                                              ("/tmp/x", str(self.T / "real"))]), SYSTEM)
-
     def test_launch_check_leaves_a_hand_written_dst_over_a_system_mount(self):
         self.check(files(ro=[("/usr", str(self.T / "real"))]))
 
-    def test_blocks_apply_to_dst(self):
-        msg = self.refused(files(ro=[("/secret", str(self.T / "real"))], block=["/secret"]))
-        self.assertIn("refusing to mount /secret (p.json)", msg)
+    def test_blocks_apply_to_src_not_dst(self):
+        self.check(files(ro=[("/secret", str(self.T / "real"))], block=["/secret"]))
+        msg = self.refused(files(ro=[("/h/x", str(self.T / "real"))], block=[str(self.T / "real")]))
+        self.assertIn(f"refusing to mount {self.T / 'real'} (p.json)", msg)
 
     def test_every_problem_listed(self):
         msg = self.refused(files(ro=[("/h/a", str(self.T / "link")),

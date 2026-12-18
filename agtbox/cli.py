@@ -8,7 +8,7 @@ from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
 from agtbox.install import ensure_tools, update_all
 
-COMMANDS = ("update", "build", "show", "create", "add")
+COMMANDS = ("update", "build", "config")
 
 
 def build_parser(sandbox_names, harness_names):
@@ -35,19 +35,16 @@ def build_parser(sandbox_names, harness_names):
                    help="refresh the toolchain and every harness's packages in a home")
     sub.add_parser("build", parents=[sandbox], allow_abbrev=False,
                    help="update the sandbox image (no-op for sandboxes without one)")
-    sub.add_parser("show", parents=[sandbox, project], allow_abbrev=False,
-                   help="print the project's configuration and planned mounts")
-    for name, text in (("create", "write a new project config"),
-                       ("add", "add to the project config")):
-        c = sub.add_parser(name, parents=[project, home], allow_abbrev=False, help=text)
-        c.add_argument("-w", dest="rw", action="append", default=[], metavar="PATH",
-                       help="mount PATH read-write (repeatable)")
-        c.add_argument("-r", dest="ro", action="append", default=[], metavar="PATH",
-                       help="mount PATH read-only (repeatable)")
-        c.add_argument("-x", dest="hide", action="append", default=[], metavar="PATH",
-                       help="hide PATH's contents inside the sandbox (repeatable)")
-        c.add_argument("-y", dest="yes", action="store_true",
-                       help="apply without asking for confirmation")
+    c = sub.add_parser("config", parents=[sandbox, project, home], allow_abbrev=False,
+                       help="print the project's config and mounts; with flags, change it")
+    c.add_argument("-w", dest="rw", action="append", default=[], metavar="PATH",
+                   help="mount PATH read-write (repeatable)")
+    c.add_argument("-r", dest="ro", action="append", default=[], metavar="PATH",
+                   help="mount PATH read-only (repeatable)")
+    c.add_argument("-x", dest="hide", action="append", default=[], metavar="PATH",
+                   help="hide PATH's contents inside the sandbox (repeatable)")
+    c.add_argument("-y", dest="yes", action="store_true",
+                   help="apply without asking for confirmation")
     return p
 
 
@@ -95,10 +92,8 @@ def _main(argv):
         resolve_sandbox(ns.sandbox, sandboxes).rebuild()
     elif ns.command == "update":
         _update(ns, sandboxes, harnesses)
-    elif ns.command in ("create", "add"):
-        configure.run_create_add(ns, sandboxes)
-    elif ns.command == "show":
-        _show(ns, sandboxes)
+    elif ns.command == "config":
+        configure.run_config(ns, resolve_sandbox(ns.sandbox, sandboxes, required=False))
     else:
         _launch(ns, extra, sandboxes, harnesses)
 
@@ -114,22 +109,13 @@ def _project_files(project_dir):
     return config.load_layers(project_dir, core.HOME, core.AGENT_BOX)
 
 
-def _check_macos_home(sandbox, base):
-    if sandbox is not None and sandbox.name == "podman" and sys.platform == "darwin" and not (
-            mounts.is_within(base, os.path.realpath(core.HOME))):
-        sys.exit(f"Error: the home must be under $HOME with podman on macOS "
-                 f"(the VM can't reach {base}).")
-
-
 def _plan(files, project_dir, sandbox, skills_dir):
     """Check the configured paths and plan the mounts: (home, entries, plan)."""
     project = files[2]
     if not project.home:
-        sys.exit(f"Error: {project.path}: no home set; this config predates agtbox.py create. "
-                 f"Remove it and run agtbox.py create.")
+        sys.exit(configure.no_home(project.path))
     home = Home(project.home)
     configure.check_config(files, project.home, project_dir)
-    _check_macos_home(sandbox, home.base)
     entries, plan = configure.plan_for(files, home, sandbox, project_dir, skills_dir)
     return home, entries, plan
 
@@ -139,18 +125,6 @@ def _install_plan(entries, home):
     return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
                         and e.kind != "hide"], configure.own_roots(home),
                        core.HIDDEN_DIR, core.HIDDEN_FILE)
-
-
-def _show(ns, sandboxes):
-    project_dir = _project_dir(ns)
-    files = _project_files(project_dir)
-    if files is None:
-        print(f"{project_dir} is not configured for Agent Box")
-        sys.exit(1)
-    sandbox = resolve_sandbox(ns.sandbox, sandboxes, required=False)
-    home, _entries, plan = _plan(files, project_dir, sandbox, "")
-    env_names = [k for k, _ in core.resolve_env(files)]
-    configure.print_show(files, project_dir, home, plan, env_names, sys.stdout, sandbox)
 
 
 def _launch(ns, extra, sandboxes, harnesses):
@@ -191,7 +165,6 @@ def _update(ns, sandboxes, harnesses):
     base = os.path.realpath(ns.home) if ns.home else config.default_home(*files)
     mounts.check_blocks([(base, "-H" if ns.home else "home")], mounts.blocks_from(files))
     home = Home(base)
-    _check_macos_home(sandbox, home.base)
     print(f"Agent Box: updating the toolchain in {home.root}", file=sys.stderr)
     install = _install_plan(home.mount_entries() + sandbox.mount_entries(), home)
 

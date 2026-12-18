@@ -368,12 +368,20 @@ class Planner(unittest.TestCase):
                        M(f"{T}/src/proj/l", "ro", src=f"{T}/cfg", layer=PROJECT)])
         self.assertIn("contains a symlink", str(cm.exception.code))
 
-    def test_ro_parent_not_walked(self):
+    def test_symlink_under_a_ro_parent_refused(self):
         T = self.T
-        os.makedirs(f"{T}/cfg/gh/sub")
-        p = self.plan([M(f"{T}/lnk-parent", "ro", src=f"{T}/lnk", layer=HOST),
-                       M(f"{T}/lnk-parent/gh/sub", "ro", src=f"{T}/src", layer=PROJECT)])
-        self.assertEqual(p.create, [])
+        os.symlink(f"{T}/src", f"{T}/cfg/l")
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/cfg", "ro", layer=HOST),
+                       M(f"{T}/cfg/l", "ro", src=f"{T}/src", layer=PROJECT)])
+        self.assertIn("contains a symlink", str(cm.exception.code))
+
+    def test_sandbox_mountpoints_not_walked(self):
+        T = self.T
+        os.symlink(f"{T}/hf", f"{T}/cfg/passwd")
+        p = self.plan([M(f"{T}/cfg", "ro", layer=SANDBOX),
+                       M(f"{T}/cfg/passwd", "ro", src=f"{T}/hf", layer=SANDBOX)])
+        self.assertEqual(len(p.mounts), 2)
 
 
 class Tree(unittest.TestCase):
