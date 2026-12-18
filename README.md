@@ -223,7 +223,7 @@ A higher layer replaces a lower one at the **same path** (a project `ro` entry f
 Mounts are set up **outside a launch**, with `config`, so their warnings and questions show in a plain terminal before any TUI starts. Run with no flags in a configured project, it only prints the config file names and the mounts. With `-w`/`-r`/`-x`/`-H`, or in a project with no config yet (which starts from an empty one with the default home), it:
 
 1. **Resolve each path once.** `-w PATH`/`-r PATH` become `{"dst": PATH, "src": realpath(PATH)}`: the sandbox sees the mount at the path you typed (written `~/…` under `$HOME`), backed by the real directory behind any symlinks. `-x PATH` and `-H HOME` are resolved to their real paths too.
-2. **Check everything before writing:** every source exists, blocks allow it, no `dst` is already in the project config, and the whole config plans without error. No sandbox is started.
+2. **Check everything before writing:** every source exists, blocks allow it, and the whole config plans without error (so a `dst` already in the project config is refused as given twice). No sandbox is started.
 3. **Preview** each new entry as `dst → src`, marked `(through a symlink)` when the two differ, plus any `home` change and whether the host config skeleton is about to be written, then the full report of the result: the mount tree with every override marked, and every warning. A `dst` over one of the sandbox's own mounts (say `/usr`) shows as `[overrides sandbox ro]`.
 4. **Ask** `Apply these changes? [y/N]`. With `-y` it applies without asking but still prints the preview, followed by a warning. Without a terminal and without `-y` it stops and changes nothing.
 5. **Write** the files (mode 0600).
@@ -236,7 +236,7 @@ There is no replace or remove: edit the project file for that (`config` prints i
 Error: /home/you/data (mounted at ~/data, /home/you/.agent-box/config/…json) contains a symlink: /home/you/data
 ```
 
-Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with a message: remove the project file and run `config` again.
+Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with an error naming the file: remove the project file and run `config` again.
 
 ### Config files
 
@@ -256,8 +256,8 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
 ```
 
 - `home` — the Agent Box home. A launch reads it **only from the project file**, which `config` always fills in with a resolved path. The host and built-in values are defaults for `config` and `update`.
-- `mounts.rw`, `mounts.ro` — `{"dst", "src"}` entries: `dst` is the path inside the sandbox (absolute, or `~/…` for the sandbox `$HOME`), `src` the host path (absolute in host and project files). A plain mount is just one with `dst` equal to `src`. The lists add up across layers.
-- `mounts.hide` — host paths to hide (absolute in host and project files).
+- `mounts.rw`, `mounts.ro` — `{"dst", "src"}` entries: `dst` is the path inside the sandbox (absolute, or `~/…` for the sandbox `$HOME`), `src` the host path (absolute or `~/…`). A plain mount is just one with `dst` equal to `src`. The lists add up across layers.
+- `mounts.hide` — host paths to hide (absolute or `~/…`). A hand-written `~/…` (in `src`, `hide` or `home`) expands to your `$HOME` as is; if that goes through a symlink, launches refuse it like any other symlinked path, so write the real path there.
 - `env` — environment variables for the sandbox (below).
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file. Hand edits are checked at every launch like `config`'s own entries.

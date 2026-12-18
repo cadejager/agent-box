@@ -43,29 +43,29 @@ class FirstSymlink(PathsTest):
 
 
 class MountpointExists(PathsTest):
-    def test_mountpoint_exists_true_false(self):
+    def test_walk_true_false(self):
         (self.tmp / "a/b").mkdir(parents=True)
-        self.assertTrue(paths.mountpoint_exists(str(self.tmp), "a/b"))
-        self.assertFalse(paths.mountpoint_exists(str(self.tmp), "a/zz/b"))
+        self.assertTrue(paths.walk(str(self.tmp), "a/b"))
+        self.assertFalse(paths.walk(str(self.tmp), "a/zz/b"))
 
-    def test_mountpoint_exists_refuses_symlink_parent_and_final(self):
+    def test_walk_refuses_symlink_parent_and_final(self):
         (self.tmp / "real/b").mkdir(parents=True)
         (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertRefused("contains a symlink", paths.mountpoint_exists, str(self.tmp), "link/b")
-        self.assertRefused("contains a symlink", paths.mountpoint_exists, str(self.tmp), "link")
+        self.assertRefused("contains a symlink", paths.walk, str(self.tmp), "link/b")
+        self.assertRefused("contains a symlink", paths.walk, str(self.tmp), "link")
 
-    def test_mountpoint_exists_refuses_file_parent(self):
+    def test_walk_refuses_file_parent(self):
         (self.tmp / "a").write_text("")
-        self.assertRefused("is not a directory", paths.mountpoint_exists, str(self.tmp), "a/b")
+        self.assertRefused("is not a directory", paths.walk, str(self.tmp), "a/b")
 
     def test_root_that_is_a_file_is_refused_not_a_traceback(self):
         (self.tmp / "f").write_text("")
-        self.assertRefused("is not a directory", paths.mountpoint_exists, str(self.tmp / "f"), "x")
+        self.assertRefused("is not a directory", paths.walk, str(self.tmp / "f"), "x")
         self.assertRefused("is not a directory", paths.ensure_home_dir, str(self.tmp / "f"), "x")
 
     def test_existing_file_mountpoint_is_fine(self):
         (self.tmp / "f").write_text("")
-        self.assertTrue(paths.mountpoint_exists(str(self.tmp), "f"))
+        self.assertTrue(paths.walk(str(self.tmp), "f"))
 
 
 class EnsureMountpoint(PathsTest):

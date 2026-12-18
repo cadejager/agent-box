@@ -362,6 +362,12 @@ class Planner(unittest.TestCase):
                        M("/sbx/home/data", "rw", src=f"{T}/src/proj", layer=PROJECT)])
         self.assertEqual((p.create, len(p.mounts)), ([(self.OWN, "data", True)], 2))
 
+    def test_mountpoint_in_own_root_under_a_ro_parent_is_created(self):
+        T = self.T
+        p = self.plan([M("/sbx/ro", "ro", src=self.OWN, layer=HOST),
+                       M("/sbx/ro/data", "rw", src=f"{T}/src/proj", layer=PROJECT)])
+        self.assertEqual(p.create, [(self.OWN, "data", True)])
+
     def test_file_mountpoint_in_own_root_is_a_file(self):
         T = self.T
         p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
