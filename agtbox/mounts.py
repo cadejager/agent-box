@@ -108,9 +108,11 @@ def _nearest(entries, dst):
 
 
 def _same_layer_dupes(entries):
+    """Refuse a dst given twice in one layer; a hide (a host path) is compared
+    only with other hides."""
     seen, errors = {}, []
     for e in entries:
-        key = (e.layer, os.path.normpath(e.dst))
+        key = (e.layer, e.kind == "hide", os.path.normpath(e.dst))
         if key in seen:
             errors.append(f"{e.dst} is given twice in the {LAYER_NAMES[e.layer]} layer "
                           f"({seen[key].origin} and {e.origin})")

@@ -127,6 +127,11 @@ class Planner(unittest.TestCase):
         self.assertIn("a.json", str(cm.exception.code))
         self.assertIn("b.json", str(cm.exception.code))
 
+    def test_hide_of_a_binds_own_path_in_its_layer_is_no_duplicate(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "ro", layer=PROJECT), M(f"{T}/src", "hide", layer=PROJECT)])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/src"])
+
     def test_higher_layer_wins_same_path(self):
         T = self.T
         p = self.plan([M(f"{T}/src", "rw", layer=BUILTIN), M(f"{T}/src", "ro", layer=PROJECT)])
