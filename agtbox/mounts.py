@@ -141,7 +141,7 @@ def _resolve_hides(entries, hidden_dir, hidden_file):
     else there. Built-in hides are realpath'd; a missing or unseen hide is skipped."""
     binds = [e for e in entries if e.kind != "hide"]
     visible = [b for b in _highest_per_path(binds) if b.kind in ("rw", "ro") and not b.hidden]
-    out = list(binds)
+    out, placed = list(binds), set()
     for h in (e for e in entries if e.kind == "hide"):
         path = _hide_path(h)
         if not os.path.lexists(path):
@@ -152,7 +152,8 @@ def _resolve_hides(entries, hidden_dir, hidden_file):
             if rel is None:
                 continue
             place = os.path.normpath(os.path.join(b.dst, *rel))
-            if _nearest(visible, place) is b:
+            if _nearest(visible, place) is b and (place, h.layer) not in placed:
+                placed.add((place, h.layer))  # two hides of one object: one placeholder
                 out.append(Mount(dst=place, kind="ro", src=src, layer=h.layer,
                                  origin=h.origin, hidden=True))
     return out
@@ -202,31 +203,42 @@ def _missing(e, own_roots):
 
 
 def _missing_sources(entries, own_roots, warnings):
-    """Drop optional and ro entries whose source is missing (warning for ro); a
-    missing rw source is refused later, if its entry wins its path."""
+    """Drop optional entries whose source is missing, and ro ones (with a warning)
+    unless they would replace a lower entry at their dst; the rest are refused
+    later, if they win their path."""
     kept = []
     for e in entries:
-        if not _missing(e, own_roots) or (e.kind == "rw" and not e.optional):
+        if not _missing(e, own_roots) or (not e.optional and (
+                e.kind == "rw" or _replaces_lower(e, entries))):
             kept.append(e)
         elif not e.optional:
             warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
     return kept
 
 
-def _missing_rw_sources(entries, own_roots):
+def _replaces_lower(e, entries):
+    """A bind from a lower layer is at `e`'s dst (dropping `e` would expose it)."""
+    key = os.path.normpath(e.dst)
+    return any(o.kind != "hide" and o.layer < e.layer and os.path.normpath(o.dst) == key
+               for o in entries)
+
+
+def _missing_winning_sources(entries, own_roots):
     _fail([f"{e.src} ({_who(e)}) does not exist"
            for e in entries if not e.hidden and _missing(e, own_roots)])
 
 
 def _missing_mountpoints(entries, own_roots, hidden_dir, create):
     """Each mount's mountpoint on the host, inside its nearest parent bind, walked
-    with lstat (no symlinks; the sandbox's own fixed mounts are not walked).
+    with lstat (no symlinks; a sandbox mount inside another sandbox mount is not
+    walked).
     Missing parts are created in Agent Box's own storage, or for built-in/skill
     entries, whatever the parent's kind; anywhere else they are an error."""
     errors = []
     for e in entries:
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
-        if e.layer == SANDBOX or parent is None or parent.kind not in ("rw", "ro"):
+        if parent is None or parent.kind not in ("rw", "ro") or (
+                e.layer == SANDBOX and parent.layer == SANDBOX):
             continue
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
@@ -251,16 +263,16 @@ def sort_mounts(entries):
 
 def plan(entries, own_roots, hidden_dir, hidden_file):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    drop missing optional/ro sources, turn hides into placeholder binds, keep the
-    highest layer per path, refuse a winning rw entry with a missing source and
-    entries inside a hide, and list mountpoints to create. Blocks are checked
+    drop missing optional/ro sources (not a ro one over a lower entry), turn hides
+    into placeholder binds, keep the highest layer per path, refuse a winning entry
+    with a missing source and entries inside a hide, and list mountpoints to create. Blocks are checked
     separately (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
     entries = _missing_sources(entries, own_roots, warnings)
     entries = _resolve_hides(entries, hidden_dir, hidden_file)
     entries = _highest_per_path(entries, overrides)
-    _missing_rw_sources(entries, own_roots)
+    _missing_winning_sources(entries, own_roots)
     entries = _nothing_inside_hides(entries)
     _missing_mountpoints(entries, own_roots, hidden_dir, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,

@@ -331,6 +331,29 @@ class Planner(unittest.TestCase):
         p = self.plan([M(f"{T}/nope", "ro", layer=SANDBOX, optional=True)])
         self.assertEqual((p.mounts, p.warnings), ([], []))
 
+    def test_missing_ro_over_a_lower_entry_is_refused(self):
+        T = self.T
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M("/x", "rw", src=f"{T}/src/proj", layer=HOST, origin="c.json"),
+                       M("/x", "ro", src=f"{T}/gone", layer=PROJECT, origin="p.json")])
+        self.assertIn(f"{T}/gone (p.json, project layer) does not exist", str(cm.exception.code))
+
+    def test_missing_ro_under_a_higher_entry_is_dropped(self):
+        T = self.T
+        p = self.plan([M("/x", "ro", src=f"{T}/gone", layer=HOST, origin="c.json"),
+                       M("/x", "rw", src=f"{T}/src/proj", layer=PROJECT, origin="p.json")])
+        self.assertEqual([(m.dst, m.kind) for m in p.mounts], [("/x", "rw")])
+
+    def test_two_builtin_hides_of_one_object_place_one_placeholder(self):
+        T = self.T
+        os.symlink(f"{T}/cfg/gh", f"{T}/src/gh-link")
+        p = self.plan([M(f"{T}/src", "rw", layer=BUILTIN),
+                       M(f"{T}/cfg", "ro", layer=BUILTIN),
+                       M(f"{T}/cfg/gh", "hide", layer=BUILTIN, origin="b"),
+                       M(f"{T}/src/gh-link", "hide", layer=BUILTIN, origin="b")])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cfg/gh"])
+        self.assertEqual(p.overrides, {})
+
     def test_missing_source_under_own_root_is_kept_not_created(self):
         p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX)])
         self.assertEqual((p.create, p.warnings, len(p.mounts)), ([], [], 1))
@@ -412,6 +435,15 @@ class Planner(unittest.TestCase):
         p = self.plan([M(f"{T}/cfg", "ro", layer=SANDBOX),
                        M(f"{T}/cfg/passwd", "ro", src=f"{T}/hf", layer=SANDBOX)])
         self.assertEqual(len(p.mounts), 2)
+
+
+    def test_sandbox_mount_under_a_user_mount_is_walked(self):
+        T = self.T
+        os.symlink(f"{T}/hd", f"{T}/src/proj/lib")
+        with self.assertRaises(SystemExit) as cm:
+            self.plan([M(f"{T}/var", "rw", src=f"{T}/src/proj", layer=PROJECT),
+                       M(f"{T}/var/lib/ca", "ro", src=f"{T}/hf", layer=SANDBOX)])
+        self.assertIn("contains a symlink", str(cm.exception.code))
 
 
 class Tree(unittest.TestCase):

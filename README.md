@@ -331,6 +331,7 @@ Blocking a path refuses mounting **it or anything above it** (the project, every
 | `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
 | `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
+| `~/.agent-box/passwd`, `~/.agent-box/group` | the bwrap identity files: a writable one would change `/etc/passwd` in every running bwrap sandbox |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |

@@ -5,6 +5,8 @@
     "~/.agent-box",
     "~/.agent-box/config.json",
     "~/.agent-box/config/*",
+    "~/.agent-box/passwd",
+    "~/.agent-box/group",
     "~/.agent-box/hidden-dir",
     "~/.agent-box/hidden-file",
     "/run/*",
