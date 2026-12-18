@@ -14,7 +14,7 @@ from unittest.mock import mock_open
 import agtbox.core
 from agtbox.context import RunContext
 from agtbox.home import Home
-from agtbox.mounts import PROJECT_DIR, SANDBOX, SKILL, USER, Mount, sort_mounts
+from agtbox.mounts import PROJECT, PROJECT_DIR, SANDBOX, SKILL, Mount, sort_mounts
 from agtbox.sandboxes.base import Sandbox
 
 
@@ -31,10 +31,10 @@ def unit_ctx(harness, sandbox_entries=(), volumes=(), ro_volumes=(), **kw):
     run = builtin + [Mount("/app", "rw", "/app", PROJECT_DIR, "-a")]
     if harness is not None and harness.skills_dir:
         run.append(Mount(f"/h/{harness.skills_dir}/agent-box", "ro", agtbox.core.SKILL_SRC, SKILL))
-    run += [Mount(v, "rw", v, USER, "-w") for v in volumes]
-    run += [Mount(v, "ro", v, USER, "-r") for v in ro_volumes]
+    run += [Mount(v, "rw", v, PROJECT, "p.json") for v in volumes]
+    run += [Mount(v, "ro", v, PROJECT, "p.json") for v in ro_volumes]
     kw.setdefault("env", [("HOME", "/h")])
-    kw.setdefault("app_dir", "/app")
+    kw.setdefault("project_dir", "/app")
     return RunContext(harness=harness, home=home, mounts=sort_mounts(run),
                       install_mounts=sort_mounts(builtin), **kw)
 
@@ -79,6 +79,24 @@ class Render(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.fmt_mount(Mount("/dev", "dev"))
         self.assertEqual(p.mount_entries(), [])
+
+    def test_bwrap_parent_dirs_only_uncovered_parents_first(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        mounts = sort_mounts([Mount("/usr", "ro", "/usr"), Mount("/mnt/a/proj", "rw", "/mnt/a/proj"),
+                              Mount("/h", "rw", "/box"), Mount("/h/x", "ro", "/x"),
+                              Mount("/pe/proj5", "ro", "/t"), Mount("/proc", "proc")])
+        self.assertEqual(parent_dirs(mounts), ["/mnt", "/mnt/a", "/pe"])
+
+    def test_bwrap_parent_dirs_ends_at_a_double_slash_root(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        self.assertEqual(parent_dirs([Mount("//mnt/a", "ro", "/x")]), ["//mnt"])
+
+    def test_bwrap_creates_parent_dirs_0500_before_the_mounts(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
+        self.assertEqual(args[1:9], ["--perms", "0500", "--dir", "/mnt",
+                                     "--perms", "0500", "--dir", "/mnt/a"])
+        self.assertLess(args.index("/mnt/a"), args.index("--bind"))
 
     def test_bwrap_sandbox_layer_has_no_machine_specific_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap
