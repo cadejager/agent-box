@@ -58,6 +58,11 @@ class MountpointExists(PathsTest):
         (self.tmp / "a").write_text("")
         self.assertRefused("is not a directory", paths.mountpoint_exists, str(self.tmp), "a/b")
 
+    def test_root_that_is_a_file_is_refused_not_a_traceback(self):
+        (self.tmp / "f").write_text("")
+        self.assertRefused("is not a directory", paths.mountpoint_exists, str(self.tmp / "f"), "x")
+        self.assertRefused("is not a directory", paths.ensure_home_dir, str(self.tmp / "f"), "x")
+
     def test_existing_file_mountpoint_is_fine(self):
         (self.tmp / "f").write_text("")
         self.assertTrue(paths.mountpoint_exists(str(self.tmp), "f"))

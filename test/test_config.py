@@ -71,7 +71,7 @@ class Parse(unittest.TestCase):
         msg = str(cm.exception.code)
         self.assertIn("f.json", msg)
         self.assertIn("old-format entry", msg)
-        self.assertIn("agtbox.py config", msg)
+        self.assertIn("Edit or remove f.json, then run agtbox.py config", msg)
 
     def test_entry_needs_exactly_dst_and_src(self):
         for e in ['{"dst":"/a"}', '{"dst":"/a","src":"/a","x":1}', '{"dst":"/a","src":3}', '[]']:

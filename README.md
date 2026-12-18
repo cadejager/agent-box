@@ -302,7 +302,7 @@ A work host file might be:
 
 ### Hides
 
-A hide covers a host object's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide names a **host path** and acts wherever a mount shows that object, at whatever path inside the sandbox: hiding `~/src/client-x` does something with a mount of `~/src` (or of `~/src` at another `dst`), and nothing without one. A hide that doesn't exist yet, or that no mount shows, is skipped silently; `config` says so in the preview. The built-in hides are resolved to their real paths at launch; your own are resolved once, by `config`.
+A hide covers a host object's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide names a **host path** and acts wherever a mount shows that object, at whatever path inside the sandbox: hiding `~/src/client-x` does something with a mount of `~/src` (or of `~/src` at another `dst`), and nothing without one. A hide that doesn't exist yet, or that no mount shows, is skipped silently; `config` marks one that doesn't exist yet in the preview, and its mount tree shows where each hide lands. A hide inside another hide adds nothing and is dropped. On macOS, whose filesystems ignore case by default, hides and blocks are matched ignoring case and Unicode form, so `-r ~/library` still gets the `~/Library` hides. The built-in hides are resolved to their real paths at launch; your own are resolved once, by `config`.
 
 Nothing can be mounted **inside** a hide (it's an error, naming both paths). To uncover part of a hidden tree, mount the hidden path itself, which overrides the hide.
 
@@ -323,7 +323,7 @@ So `-r ~/.config` shows your config with `gh`, `gcloud`, `containers` and the br
 
 ### Blocks
 
-Blocking a path refuses mounting **it or anything above it** (the project, every mount's `src`, and the home), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Both the block and the path are compared with symlinks resolved, by `config` and again at every launch. A mount's `dst` is not checked: it only decides where a source appears inside the sandbox.
+Blocking a path refuses mounting **it or anything above it** (the project, every mount's `src`, and the home), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Both the block and the path are compared with symlinks resolved (on macOS also ignoring case and Unicode form), by `config` and again at every launch. A mount's `dst` is not checked: it only decides where a source appears inside the sandbox.
 
 | Blocked | Why |
 |---|---|

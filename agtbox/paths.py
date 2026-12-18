@@ -22,6 +22,8 @@ def ensure_home_dir(root, rel, mode=0o777):
         path = os.path.join(path, part)
         try:
             st = os.lstat(path)
+        except NotADirectoryError:
+            raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
         except FileNotFoundError:
             try:
                 os.mkdir(path, mode)
@@ -62,6 +64,8 @@ def mountpoint_exists(root, rel, what=""):
         path = os.path.join(path, part)
         try:
             st = os.lstat(path)
+        except NotADirectoryError:
+            raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
         except FileNotFoundError:
             return False
         if stat.S_ISLNK(st.st_mode):

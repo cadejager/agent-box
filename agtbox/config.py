@@ -63,7 +63,7 @@ def _entries(value, path, key, home_dir, tilde_src):
     for e in value:
         if isinstance(e, str):
             _fail(path, f'{key}: {json.dumps(e)} is an old-format entry; entries are now '
-                        f'{{"dst": ..., "src": ...}}. Recreate it with agtbox.py config.')
+                        f'{{"dst": ..., "src": ...}}. Edit or remove {path}, then run agtbox.py config.')
         if not isinstance(e, dict) or set(e) != {"dst", "src"}:
             _fail(path, f'{key}: expected {{"dst": ..., "src": ...}}, got {json.dumps(e)}')
         out.append((_expand(e["dst"], path, f"{key}: dst", home_dir),

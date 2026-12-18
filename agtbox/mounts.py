@@ -2,12 +2,15 @@
 block list, resolved (hides, layer precedence, missing paths) and sorted parent
 before child. Sandboxes only render the result."""
 import os
+import sys
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Optional
 
 from agtbox import core, paths
 
 BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, SKILL = range(1, 7)
+CASE_INSENSITIVE = sys.platform == "darwin"
 LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
                PROJECT_DIR: "project dir", PROJECT: "project", SKILL: "skill"}
 
@@ -40,6 +43,23 @@ def is_within(path, parent):
     return path.startswith(parent.rstrip("/") + "/")
 
 
+def _key(part):
+    """A host path component as compared: on macOS, ignoring case and Unicode form."""
+    if not CASE_INSENSITIVE:
+        return part
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
+
+
+def rel_under(path, root):
+    """The host `path`'s components below `root` ([] when they are the same path),
+    or None when it is not at or under `root`."""
+    p = [x for x in os.path.normpath(path).split("/") if x]
+    r = [x for x in os.path.normpath(root).split("/") if x]
+    if len(p) < len(r) or [_key(x) for x in p[:len(r)]] != [_key(x) for x in r]:
+        return None
+    return p[len(r):]
+
+
 def blocks_from(files):
     out = []
     for f in files:
@@ -53,7 +73,7 @@ def blocks_from(files):
 
 def _refuses(block, path):
     r, b = os.path.realpath(path), os.path.realpath(block.path)
-    return r == b or is_within(b, r) or (block.subtree and is_within(r, b))
+    return rel_under(b, r) is not None or (block.subtree and bool(rel_under(r, b)))
 
 
 def check_blocks(requests, blocks):
@@ -127,9 +147,10 @@ def _resolve_hides(entries, hidden_dir, hidden_file):
             continue
         src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
         for b in visible:
-            if path != b.src and not is_within(path, b.src):
+            rel = rel_under(path, b.src)
+            if rel is None:
                 continue
-            place = os.path.normpath(os.path.join(b.dst, os.path.relpath(path, b.src)))
+            place = os.path.normpath(os.path.join(b.dst, *rel))
             if _nearest(visible, place) is b:
                 out.append(Mount(dst=place, kind="ro", src=src, layer=h.layer,
                                  origin=h.origin, hidden=True))
@@ -160,6 +181,10 @@ def _highest_per_path(entries, overrides=None):
 
 
 def _nothing_inside_hides(entries):
+    """Drop a hide inside another hide; refuse any other entry inside one."""
+    hides = [e for e in entries if e.hidden]
+    entries = [e for e in entries
+               if not (e.hidden and any(is_within(e.dst, h.dst) for h in hides))]
     errors = []
     for h in (e for e in entries if e.hidden):
         for e in entries:
@@ -167,6 +192,7 @@ def _nothing_inside_hides(entries):
                 errors.append(f"{e.dst} ({_who(e)}) is inside the hidden {h.dst} ({_who(h)}); "
                               f"mount {h.dst} itself to override the hide")
     _fail(errors)
+    return entries
 
 
 def _missing(e, own_roots):
@@ -242,7 +268,7 @@ def plan(entries, own_roots, hidden_dir, hidden_file):
     entries = _resolve_hides(entries, hidden_dir, hidden_file)
     entries = _highest_per_path(entries, overrides)
     _missing_rw_sources(entries, own_roots)
-    _nothing_inside_hides(entries)
+    entries = _nothing_inside_hides(entries)
     _missing_mountpoints(entries, own_roots, hidden_dir, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
                 overrides=overrides)

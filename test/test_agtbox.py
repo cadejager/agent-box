@@ -575,7 +575,7 @@ class Volumes(LauncherTest):
 
 
 class ConfigLayers(LauncherTest):
-    """The JSON config layers, blocks, hides and --print-mounts."""
+    """The JSON config layers, blocks, hides and the config report."""
 
     def setUp(self):
         super().setUp()
@@ -827,7 +827,7 @@ class ConfigLayers(LauncherTest):
         self.assertIn(f"~/.agent-box/home/{ARCH} ", p.stdout)   # tree shows $HOME as ~
         self.assertNotIn(f"_{ARCH}", p.stdout)
 
-class CreateAdd(LauncherTest):
+class ConfigCommand(LauncherTest):
     """`config` with changes: resolve, validate, preview, confirm, write."""
 
     def setUp(self):
@@ -868,7 +868,7 @@ class CreateAdd(LauncherTest):
         finally:
             os.close(master)
 
-    def test_create_with_y_writes_0600_and_prints_warning(self):
+    def test_config_new_with_y_writes_0600_and_prints_warning(self):
         p = self._run(["config", "-y", "-w", str(self.rw), "-r", str(self.ro)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("WARNING: -y: applying the changes above without confirmation.", p.stderr)
@@ -883,7 +883,7 @@ class CreateAdd(LauncherTest):
         for f in (self.pfile(), self.ab / "config.json"):
             self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600, f)
 
-    def test_create_without_tty_or_y_writes_nothing(self):
+    def test_config_new_without_tty_or_y_writes_nothing(self):
         shutil.rmtree(self.ab)
         p = self._run(["config", "-w", str(self.rw)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
@@ -891,7 +891,7 @@ class CreateAdd(LauncherTest):
         self.assertIn(f"rw  {self.rw}", p.stdout)                 # the preview was shown
         self.assertFalse(self.ab.exists())
 
-    def test_create_prompt_no_and_eof_write_nothing(self):
+    def test_config_new_prompt_no_and_eof_write_nothing(self):
         for answer in ("n\n", "\n", "\x04"):
             with self.subTest(answer=answer):
                 rc, out, err = self.run_tty(["config", "-w", str(self.rw)], answer)
@@ -900,7 +900,7 @@ class CreateAdd(LauncherTest):
                 self.assertIn("Nothing changed.", out)
                 self.assertFalse(self.pfile().exists())
 
-    def test_create_prompt_yes_writes(self):
+    def test_config_new_prompt_yes_writes(self):
         rc, _out, err = self.run_tty(["config", "-w", str(self.rw)], "y\n")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("WARNING", err)
@@ -929,13 +929,13 @@ class CreateAdd(LauncherTest):
         self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["ro"],
                          [{"dst": str(self.ro), "src": str(self.ro)}])
 
-    def test_add_duplicate_dst_refused(self):
+    def test_config_existing_duplicate_dst_refused(self):
         self.configure(ro=[self.ro])
         p = self._run(["config", "-y", "-w", str(self.ro)])
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("already in the project config", p.stderr)
 
-    def test_add_keeps_unrelated_keys_and_appends(self):
+    def test_config_existing_keeps_unrelated_keys_and_appends(self):
         pfile = self.configure(ro=[self.ro])
         data = json.loads(pfile.read_text())
         data["env"] = ["FOO=1"]
@@ -948,7 +948,7 @@ class CreateAdd(LauncherTest):
         self.assertEqual([e["src"] for e in data["mounts"]["rw"]], [str(self.rw)])
         self.assertEqual(stat.S_IMODE(pfile.stat().st_mode), 0o600)
 
-    def test_create_through_a_symlink_then_launch(self):
+    def test_config_new_through_a_symlink_then_launch(self):
         link = self.tmp / "link"
         link.symlink_to(self.rw)
         p = self._run(["config", "-y", "-w", str(link)], cwd=str(self.proj))
@@ -967,13 +967,13 @@ class CreateAdd(LauncherTest):
         self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["ro"],
                          [{"dst": "~/data", "src": str(d)}])
 
-    def test_create_refuses_missing_src(self):
+    def test_config_new_refuses_missing_src(self):
         p = self._run(["config", "-y", "-w", str(self.tmp / "nope")], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("does not exist", p.stderr)
         self.assertFalse(self.pfile().exists())
 
-    def test_create_refuses_blocked_path(self):
+    def test_config_new_refuses_blocked_path(self):
         p = self._run(["config", "-y", "-r", str(self.home)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("refusing to mount", p.stderr)
@@ -1003,12 +1003,12 @@ class CreateAdd(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"home: {real} \u2192 {self.base}", p.stdout)
 
-    def test_create_previews_overrides(self):
+    def test_config_new_previews_overrides(self):
         p = self._run(["config", "-y", "-r", str(self.proj)], cwd=str(self.proj))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("project  [overrides project dir rw]", p.stdout.split("Wrote")[0])
 
-    def test_add_previews_the_mount_a_new_hide_overrides(self):
+    def test_config_existing_previews_the_mount_a_new_hide_overrides(self):
         link = self.tmp / "rwlink"
         link.symlink_to(self.rw)
         p = self._run(["config", "-y", "-r", str(link)], cwd=str(self.proj))
@@ -1017,7 +1017,7 @@ class CreateAdd(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("project  [overrides project ro]", p.stdout)
 
-    def test_create_starts_no_sandbox(self):
+    def test_config_new_starts_no_sandbox(self):
         empty = self.tmp / "empty"
         empty.mkdir()
         p = self._run(["config", "-y", "-w", str(self.rw)], cwd=str(self.proj),

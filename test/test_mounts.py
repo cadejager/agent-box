@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agtbox.config import ConfigFile
 from agtbox.mounts import (
@@ -80,6 +81,14 @@ class Blocks(unittest.TestCase):
         (self.t / "linkhome").symlink_to(real)
         with self.assertRaises(SystemExit):
             check_blocks([(str(real), "-a")], [Block(str(self.t / "linkhome"), False, "c")])
+
+    def test_block_ignores_case_and_unicode_form_on_macos(self):
+        with mock.patch("agtbox.mounts.CASE_INSENSITIVE", True):
+            for path in ("/H/.Agent-Box", "/h/.agent-box/Config", "/h/caf\u00e9"):
+                with self.subTest(path=path), self.assertRaises(SystemExit):
+                    check_blocks([(path, "-w")], [Block("/h/.agent-box", True, "c"),
+                                                 Block("/h/cafe\u0301", False, "c")])
+        check_blocks([("/H/.Agent-Box", "-w")], [Block("/h/.agent-box", True, "c")])  # Linux
 
     def test_all_refusals_listed_with_origins(self):
         b = [Block("/h/.ssh", False, "builtin.json")]
@@ -266,6 +275,21 @@ class Planner(unittest.TestCase):
             self.plan([M(f"{T}/src", "rw", layer=PROJECT_DIR),
                        M(f"{T}/src/client-x", "hide", layer=HOST),
                        M(f"{T}/src/client-x", "rw", src=f"{T}/gone", layer=PROJECT)])
+
+    def test_hide_through_a_bind_typed_in_another_case_on_macos(self):
+        T = self.T
+        os.mkdir(f"{T}/CFG")   # this filesystem tells cases apart; on macOS it's one dir
+        with mock.patch("agtbox.mounts.CASE_INSENSITIVE", True):
+            p = self.plan([M(f"{T}/data", "ro", src=f"{T}/CFG", layer=PROJECT),
+                           M(f"{T}/cfg/gh", "hide", layer=BUILTIN)])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/data/gh"])
+
+    def test_hide_inside_another_hide_is_dropped(self):
+        T = self.T
+        p = self.plan([M(f"{T}/cfg", "ro", layer=PROJECT),
+                       M(f"{T}/cfg/gh", "hide", layer=PROJECT),
+                       M(f"{T}/cfg/gh/hosts.yml", "hide", layer=BUILTIN)])
+        self.assertEqual([m.dst for m in self.hidden(p)], [f"{T}/cfg/gh"])
 
     def test_missing_own_src_gets_a_dir_mountpoint(self):
         p = self.plan([M("/sbx", "rw", src=self.OWN, layer=BUILTIN),
