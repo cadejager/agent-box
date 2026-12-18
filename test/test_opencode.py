@@ -338,35 +338,48 @@ class LaunchLock(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.lock = self.root / "launch.lock"
 
-    def test_planted_lock_is_refused_without_following_or_blocking(self):
-        """An agent can plant anything at the lock path; reading the owner for
-        the message must not follow a symlink, block on a FIFO or read forever."""
+    def test_symlink_lock_is_refused_without_following(self):
+        target = self.root / "outside"
+        target.write_text('{"host":"h","pid":1,"started":"s","project":"/secret"}')
+        self.lock.symlink_to(target)
+        self.assert_planted_lock_refused()
+
+    def test_fifo_lock_is_refused_without_blocking(self):
+        if sys.platform.startswith("linux"):
+            try:
+                vm = Path("/sys/class/dmi/id/product_name").read_text().strip()
+            except OSError:
+                vm = ""
+            # GNU stat reports VirtioFS as "fuse" on the Podman guest.
+            if vm == "libkrun Virtual Machine" and filesystem_type(self.root) in {
+                "fuse", "virtiofs", None,
+            }:
+                self.skipTest("libkrun VirtioFS can hang when unlinking a FIFO")
+        os.mkfifo(self.lock)
+        self.assert_planted_lock_refused()
+
+    def test_oversized_lock_owner_is_refused(self):
         big = self.root / "big"
         owner = '{"host":"h","pid":1,"started":"s","project":"/secret"}'
-        big.write_text(" " * (1 << 20) + owner)  # valid JSON, but only past 1 MiB
-        target = self.root / "outside"
-        target.write_text(owner)
+        big.write_text(" " * (1 << 20) + owner)
+        os.link(big, self.lock)
+        self.assert_planted_lock_refused()
+
+    def assert_planted_lock_refused(self):
+        self.addCleanup(self.lock.unlink, missing_ok=True)
+
         def timed_out(signum, frame):
             raise self.failureException("reading the planted lock blocked")
 
-        plants = {"symlink to a file": lambda: self.lock.symlink_to(target),
-                  "fifo": lambda: os.mkfifo(self.lock),
-                  "huge file": lambda: os.link(big, self.lock)}
-        for name, plant in plants.items():
-            with self.subTest(plant=name):
-                plant()
-                self.addCleanup(self.lock.unlink, missing_ok=True)
-                previous = signal.signal(signal.SIGALRM, timed_out)
-                signal.alarm(5)
-                try:
-                    with self.assertRaises(SystemExit) as failure, \
-                         launch_lock(self.lock, "/project"):
-                        self.fail("entered a planted lock")
-                finally:
-                    signal.alarm(0)
-                    signal.signal(signal.SIGALRM, previous)
-                    self.lock.unlink(missing_ok=True)
-                self.assertIn("Owner: owner information unavailable", str(failure.exception))
+        previous = signal.signal(signal.SIGALRM, timed_out)
+        signal.alarm(5)
+        try:
+            with self.assertRaises(SystemExit) as failure, launch_lock(self.lock, "/project"):
+                self.fail("entered a planted lock")
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertIn("Owner: owner information unavailable", str(failure.exception))
 
     def test_duplicate_launch_reports_owner_and_recovery(self):
         with mock.patch("agtbox.locking.socket.gethostname", return_value="frontend-1"), \
