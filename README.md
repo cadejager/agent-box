@@ -216,7 +216,7 @@ Every mount comes from one of six **layers**, lowest first:
 5. **project** — `~/.agent-box/config/<dir>_<hash>.json`
 6. **skill** — the bundled skill, always on top
 
-A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only; one at `~/.config/gh` uncovers a built-in hide), and `config` flags every such override with what it replaced (`[overrides built-in hide]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only).
+A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only; one at `~/.config/gh` uncovers a built-in hide), and `config` flags every such override with what it replaced (`[overrides built-in hide]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only), unless skipping it would expose a lower mount at the same path (say, a host read-write mount of a path the project makes read-only): then it's an error.
 
 ### Configuring a project
 
@@ -331,6 +331,7 @@ Blocking a path refuses mounting **it or anything above it** (the project, every
 | `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
 | `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
 | `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
+| `~/.agent-box/passwd`, `~/.agent-box/group` | the bwrap identity files: a writable one would change `/etc/passwd` in every running bwrap sandbox |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
