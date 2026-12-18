@@ -338,6 +338,18 @@ class Planner(unittest.TestCase):
                        M("/x", "ro", src=f"{T}/gone", layer=PROJECT, origin="p.json")])
         self.assertIn(f"{T}/gone (p.json, project layer) does not exist", str(cm.exception.code))
 
+    def test_missing_ro_over_a_lower_entry_whose_src_is_missing_too_is_dropped(self):
+        T = self.T
+        p = self.plan([M("/x", "ro", src=f"{T}/gone1", layer=HOST, origin="c.json"),
+                       M("/x", "ro", src=f"{T}/gone2", layer=PROJECT, origin="p.json")])
+        self.assertEqual((p.mounts, len(p.warnings)), ([], 2))
+
+    def test_missing_ro_over_a_missing_optional_sandbox_entry_is_dropped(self):
+        T = self.T
+        p = self.plan([M("/lib64", "ro", src=f"{T}/gone1", layer=SANDBOX, optional=True),
+                       M("/lib64", "ro", src=f"{T}/gone2", layer=PROJECT, origin="p.json")])
+        self.assertEqual((p.mounts, len(p.warnings)), ([], 1))
+
     def test_missing_ro_under_a_higher_entry_is_dropped(self):
         T = self.T
         p = self.plan([M("/x", "ro", src=f"{T}/gone", layer=HOST, origin="c.json"),

@@ -209,18 +209,19 @@ def _missing_sources(entries, own_roots, warnings):
     kept = []
     for e in entries:
         if not _missing(e, own_roots) or (not e.optional and (
-                e.kind == "rw" or _replaces_lower(e, entries))):
+                e.kind == "rw" or _replaces_lower(e, entries, own_roots))):
             kept.append(e)
         elif not e.optional:
             warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
     return kept
 
 
-def _replaces_lower(e, entries):
-    """A bind from a lower layer is at `e`'s dst (dropping `e` would expose it)."""
+def _replaces_lower(e, entries, own_roots):
+    """A bind from a lower layer, with a source, is at `e`'s dst (dropping `e`
+    would expose it)."""
     key = os.path.normpath(e.dst)
     return any(o.kind != "hide" and o.layer < e.layer and os.path.normpath(o.dst) == key
-               for o in entries)
+               and not _missing(o, own_roots) for o in entries)
 
 
 def _missing_winning_sources(entries, own_roots):

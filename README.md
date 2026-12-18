@@ -216,7 +216,7 @@ Every mount comes from one of six **layers**, lowest first:
 5. **project** — `~/.agent-box/config/<dir>_<hash>.json`
 6. **skill** — the bundled skill, always on top
 
-A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only; one at `~/.config/gh` uncovers a built-in hide), and `config` flags every such override with what it replaced (`[overrides built-in hide]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only).
+A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only; one at `~/.config/gh` uncovers a built-in hide), and `config` flags every such override with what it replaced (`[overrides built-in hide]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only), unless skipping it would expose a lower mount at the same path (say, a host read-write mount of a path the project makes read-only): then it's an error.
 
 ### Configuring a project
 
