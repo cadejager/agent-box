@@ -1,6 +1,6 @@
 # Agent Box
 
-Run terminal AI coding agents in their harnesses — **Claude Code**, **opencode**, **OpenAI Codex**, and **pi** — inside an unprivileged sandbox, behind one small launcher. On Linux it uses **[bubblewrap](https://github.com/containers/bubblewrap)** over your host's own tools; on macOS (or any host without bwrap) it uses **podman** over a slim Linux image. Either way the agents are walled off from the rest of your machine, and the same per-user home (and toolchain inside it) is shared between both.
+Run terminal AI coding agents in their harnesses — **Claude Code**, **opencode**, **OpenAI Codex**, and **pi** — inside an unprivileged sandbox. Agent Box defaults to **[bubblewrap](https://github.com/containers/bubblewrap)** on Linux and prefers **Apple Container** on Apple Silicon Macs, with **Podman** as a fallback. The sandbox backends share the same per-user Agent Box home and toolchain.
 
 The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin shim over it.
 
@@ -13,8 +13,8 @@ The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin sh
 
 ## Requirements
 
-- **A sandbox:** either **bubblewrap** (`bwrap`) + **unprivileged user namespaces** — the default on most modern Linux, no root/setuid (Debian/Ubuntu: `apt install bubblewrap`) — **or podman** (used automatically when bwrap is absent, e.g. on **macOS**: `brew install podman && podman machine init && podman machine start`). The launcher prefers bwrap when present; force one with `-s bwrap|podman`.
-- **Python 3.11 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under podman those come from the image, so the host needs only podman + python3.
+- **A sandbox.** Automatic selection tries **bubblewrap** (`bwrap`, with unprivileged user namespaces), **Apple Container** on Apple Silicon, then **Podman**. On macOS, set up Podman with `brew install podman && podman machine init && podman machine start`. See [Apple Container](#apple-container) for its setup.
+- **Python 3.11 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under the container sandboxes those come from the image.
 - Everything else — node, `uv`, and the harness CLIs — is **installed automatically on first run** into the Agent Box home, under `~/.local` (the same toolchain for both sandboxes), with `uv`, `gh`, and `glab` fetched from their GitHub/GitLab release tarballs. Local-model *serving* is out of scope (run e.g. [LM Studio](https://lmstudio.ai) separately and point an agent at it; see below).
 
 ## Quick start
@@ -52,12 +52,12 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | `<harness>` | Run `claude`, `opencode`, `codex`, `pi` or `bash` in the project's sandbox |
 | `config` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) and env names. With `-w`/`-r`/`-H`, or when the project has no config yet, it first shows the changes and the resulting mounts and asks before writing. Works with no sandbox installed (without the sandbox's own mounts) |
 | `update` | Refresh the core toolchain and every harness's packages in a home; works in any directory |
-| `build` | Update the sandbox image: fetches the current base image and rebuilds only what changed (podman; no-op under bwrap) |
+| `build` | Fetch the current base image and rebuild the sandbox image (no-op under bwrap) |
 
 | Flag | Meaning |
 |------|---------|
 | `-p DIR`, `--project DIR` | The project directory (default: the current directory) |
-| `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
+| `-s SANDBOX` | Sandbox: `bwrap`, `container` or `podman` (default: the first available, in that order) |
 | `-w PATH` | (`config`) mount PATH **read-write** (repeatable) |
 | `-r PATH` | (`config`) mount PATH **read-only** (repeatable) |
 | `-H HOME`, `--home HOME` | (`config`/`update`) the Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: the host config's `home`, else `~/.agent-box/home`) |
@@ -171,13 +171,19 @@ launches off one database.
 
 `agtbox.py update` updates the toolchain and every harness's npm package in place, in the home it prints (`-H` picks another). Run it any time you want the latest agent CLIs.
 
+## Apple Container
+
+On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`; Agent Box then picks it ahead of Podman. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
+
+After changing your CA certificates, run `agtbox.py build -s container`.
+
 ## How it works
 
 - **Package + shim.** The implementation lives in the `agtbox/` Python package (stdlib only). `bin/agtbox.py` is a thin shim — it adds the repo root to `sys.path` and calls `agtbox.cli.main()`. You can also run it as `python3 -m agtbox`.
 - **Harnesses and sandboxes are discovered at runtime.** `cli.main()` scans `agtbox/harnesses/` and `agtbox/sandboxes/` for subclasses of `Harness` and `Sandbox` — no hardcoded lists. The argparse harness subcommands and the `-s` sandbox choices are built from whatever is found. Fork the repo and drop a new file in either directory to add a plugin without touching any other code.
-- **One launcher, two sandboxes.** `cli.main()` builds a `bwrap …` (or `podman run …`) command as an argv array — no `eval`. Most launches exec it; OpenCode with per-project databases stays alive instead: it takes the project's lock, forwards signals and waits for the sandbox to exit, then releases the lock. The environment is an allowlist: what your config files' `env` lists (the built-in one passes terminal and locale) — the same for both sandboxes.
+- **Launcher.** `cli.main()` builds the sandbox command as an argv array. Most launches exec it. OpenCode with per-project databases takes the project's lock, forwards signals and waits for the sandbox to exit, then releases the lock. The config files' `env` lists control which host settings reach the sandbox.
 - **Locked-down sandbox (bwrap).** `/usr`, `/bin`, `/lib`, `/etc`, … are bound **read-only** (machine-specific dirs like `/opt` or `/uenv` come from your host config); `$HOME` is the Agent Box home and `/tmp` is a per-home dir; networking is shared (the agents reach their APIs); and only these are writable, each bound at its real path: your **project**, the **Agent Box home**, the sandbox's `/tmp` dir, and any `rw` mounts. Nothing else on the host is even visible — your real home, SSH/cloud keys and `~/.agent-box/`'s host-only files (config, bwrap identity files) stay outside.
-- **Container sandbox (podman).** When bwrap isn't available, the same dirs are bind-mounted (`-v`, with `:ro` for read-only mounts) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs live in the home, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `agtbox.py build` rebuilds it.
+- **Container sandbox (podman).** The same dirs are bind-mounted (`-v`, with `:ro` for read-only mounts) at the same paths into a throwaway container built from `container/Containerfile` (`debian:trixie` + git/ripgrep/openssh-client/build-essential/… — node/uv/the CLIs live in the home, so an image rebuild never touches them). It runs as the container's root, which rootless podman maps to your host user, so the files the agent writes stay owned by you; networking is shared. The image auto-builds on first use; `agtbox.py build` rebuilds it.
 - **Toolchain at native paths.** node, `uv`/`uvx`, `gh`/`glab`, the harness CLIs and anything an agent installs globally (`npm -g`, `uv tool`, `uv python install 3.12` — which also puts `python3.12` on the PATH — and `pip install --user`) live in the home at their tools' default paths (`~/.local/bin`, `~/.local/lib`, `~/.local/share/uv`, …), with `PATH` starting at `~/.local/bin`. Installs persist across runs and are shared between harnesses, so they stick around and the CLIs can auto-update. Plain `pip install` targets the system Python, which is read-only in bwrap, so use `uv`, a venv, or `pip install --user`. Project dependencies still belong in the project (a `.venv`, `node_modules`, …).
 - **A bundled skill.** `skills/agent-box/SKILL.md` tells the agent what its sandbox provides (`uv`/`uvx`/`npm`/`npx`/`gh`/`glab`, how to get more software without asking, what persists). It's mounted read-only as a single `agent-box` directory inside the **launched** harness's skills dir (`~/.claude/skills` for Claude, `~/.agents/skills` for Codex, opencode, and pi), so your own skills are untouched; put them in the same dir in the home. Don't name your own skill `agent-box`: that name is the bundled mount point. An empty `agent-box` folder may be left in the skills dir of other harnesses (they ignore it).
 
@@ -377,6 +383,7 @@ agtbox/
   sandboxes/
     base.py               # Sandbox ABC
     bwrap.py              # bubblewrap sandbox
+    container.py          # Apple Container sandbox (macOS)
     podman.py             # podman sandbox
 bin/
   agtbox.py               # thin shim: sys.path + agtbox.cli.main()
@@ -385,7 +392,7 @@ skills/
   agent-box/
     SKILL.md              # bundled skill, mounted read-only into each harness's skills dir
 container/
-  Containerfile           # the podman sandbox's image (debian:trixie + runtime/build packages)
+  Containerfile           # the container sandboxes' image (debian:trixie + runtime/build packages)
 test/
   test_agtbox.py          # stub-sandbox integration tests
   test_cli.py             # argv split, argparse subcommands, sandbox resolution
@@ -414,9 +421,10 @@ Run from the checkout as an ordinary user. The default suite uses stub sandbox c
 python3 -m unittest discover -s test
 python3 -m unittest -v test.smoke_sandbox
 AGTBOX_SMOKE_BACKEND=podman python3 -m unittest -v test.smoke_sandbox
+AGTBOX_SMOKE_BACKEND=container python3 -m unittest -v test.smoke_sandbox
 ```
 
-CI runs the Bubblewrap test on Ubuntu 26.04. It is never skipped: if bwrap can't start there, the job fails. The optional local Podman run needs a working rootless engine and the image (`agtbox.py build -s podman`).
+CI runs the Bubblewrap test on Ubuntu 26.04. It is never skipped: if bwrap can't start there, the job fails. The optional local Podman and Apple Container runs need a working engine and the image (`agtbox.py build -s podman` or `-s container`).
 
 ## Notes & caveats
 
@@ -424,7 +432,7 @@ CI runs the Bubblewrap test on Ubuntu 26.04. It is never skipped: if bwrap can't
 - **What stays *readable*:** `/usr` and `/etc` are bound read-only (needed for the toolchain, DNS, and the CA trust store), so system files there — including things like `/etc/passwd` and host config — are visible to the agent, just not writable. Your real home directory, SSH/cloud keys, and the rest of the filesystem are hidden entirely (`$HOME` is the Agent Box home).
 - **Interrupted update.** If an update can't download node (offline, a blocked host), nothing changes and the installed tools keep working. If it is interrupted after that, the next launch finishes the job.
 - **Concurrent runs share** the home (so agents see each other's config, logins and installs); simultaneous installs of the same package could race, and concurrent writes to one harness's files aren't locked against each other.
-- **Shared network.** The agent reaches the network like the host does — including services on `127.0.0.1` and cloud metadata endpoints. That's required for it to reach its APIs, but don't bind sensitive dev services to loopback while an agent is running.
+- **Shared network.** The agent reaches the network like the host does — including services on `127.0.0.1` (under Apple Container that address is the virtual machine itself) and cloud metadata endpoints. That's required for it to reach its APIs, but don't bind sensitive dev services to loopback while an agent is running.
 - **Recommended host hardening (TTY injection).** A sandboxed process sharing your terminal can use the legacy `TIOCSTI` ioctl to push keystrokes into your shell — commands that would run *after* the agent exits. Close it once on the host (it's the kernel default on some distros but not all): `echo 'dev.tty.legacy_tiocsti=0' | sudo tee /etc/sysctl.d/99-agtbox.conf && sudo sysctl --system`. This doesn't affect clipboard copy/paste (that's OSC 52 / `xclip`-style, unrelated to `TIOCSTI`).
 - **macOS / podman.** podman runs a Linux VM that shares your `$HOME`, so the Agent Box home, your project, and this repo checkout (the bundled skill is mounted from it) must live where the VM can reach them: by default, **under `$HOME`**. Agent Box doesn't check this (your VM may share more); podman fails to start with a missing-path error if one isn't shared.
 - **Shared home across different-arch machines (HPC).** If the same `$HOME` is mounted on nodes of different CPU architectures (e.g. x86_64 and aarch64), that's fine: each arch gets its own home in `<home>/<arch>` (see above), with its own toolchain, config and logins, so log in once per arch. The first run on each new arch does its own one-time install.

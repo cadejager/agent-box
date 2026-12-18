@@ -170,45 +170,18 @@ user namespaces inside the bwrap sandbox. Not on by default.
 
 ## 5. MicroVM sandboxes (one VM per launch)
 
-**Goal:** an optional sandbox that gives the agent its own guest kernel, so
-escaping needs a hypervisor bug rather than a host-kernel one (bwrap and
-podman share the host kernel; unprivileged user namespaces are a common
-local privilege escalation route). It does **not** close the bigger accepted
-gaps (shared network, harnesses reading each other's logins, whatever is
-mounted): network item 2 matters more.
+**Done:** Apple's `container` on Apple silicon (`agtbox/sandboxes/container.py`),
+chosen ahead of podman. bwrap stays first on Linux.
 
-**Found / notes for the design (discussed 2026-12-17):**
-- Two thin plugins, both close to `Podman` (image + `-v src:dst` + `-e`),
-  likely subclasses of it:
-  - **Linux: podman `--runtime krun`** (crun built with libkrun, a KVM
-    microVM per container; Fedora packages it as `crun-krun`, Debian
-    unknown). Available = podman + a krun-enabled crun + accessible
-    `/dev/kvm`. Testable on the Pi 5 here if KVM and krun are present.
-  - **macOS: Apple's `container`** (1.0, June 2026; one lightweight VM per
-    container through the Virtualization framework, Apple silicon only;
-    check networking limits before macOS 26). No long-running podman VM: each
-    VM sees only its own mounts, where today a container that breaks out
-    reaches the podman VM, which shares all of `$HOME`. It would also remove
-    the README/CLAUDE.md caveat that the home and project must sit in the
-    VM's shared dirs.
-  - One libkrun-based plugin for both (krunvm: KVM on Linux,
-    Hypervisor.framework on macOS) was considered and rejected: a third
-    image toolchain (buildah), and Apple's tool is more active.
-- Details to settle per plugin: image build, TTY flags, file ownership of
-  what the agent writes (podman's rootless root mapping today), `/tmp`,
-  `install_machine()`, cert bake-in (`refresh_certs`).
-- Costs: a VM boot per launch (fast, not free); file I/O through virtiofs
-  (slower for `npm install`-style work); network unchanged.
-- HPC unaffected: users rarely get `/dev/kvm`, so bwrap stays there.
-- **Open: default priority.** Proposed order microVM → bwrap → podman.
-  On macOS (no bwrap) that just puts `container` ahead of podman. On Linux
-  it auto-switches every machine with KVM to the slower virtiofs I/O. The
-  alternative is microVM first on macOS only and opt-in (`-s`) on Linux.
-  Priorities are class constants today (bwrap 20, podman 10), so a
-  per-platform order needs a small change to `resolve_sandbox` or
-  `priority`.
-- Related: NVIDIA OpenShell (v0.1.13, Apache 2.0) has a libkrun microVM
-  backend plus Landlock/seccomp and supervisor-mediated egress with
-  credential placeholders. Worth evaluating on a workstation; it needs Linux
-  6.2+ and Docker 28+ or Podman 5 with cgroups v2, so it can't replace bwrap
-  on the HPC hosts.
+**Not included:** podman with the krun runtime on Linux. Debian packages no
+libkrun and builds `crun` without it (checked 2026-12-23), so it can't be tested
+on the Pi, and compiling it isn't worth it. Look again if Debian packages it.
+
+**Open, to check on a Mac** (found by reading Apple Container's source, 1.3.0
+and 1.8.0):
+- A single-file mount whose folder is itself the source of another mount makes
+  that other mount disappear.
+- The guest gets 1 GiB of memory unless the user's `container` config says more.
+- Closing the terminal may leave the VM running.
+- On a case-insensitive disk, another spelling of a path may get around a
+  read-only mount nested in a writable one.

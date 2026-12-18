@@ -70,4 +70,4 @@ If the user asks why OpenCode keeps asking them to log in, explain this and offe
 ## Gotchas
 - "could not resolve host" or TLS errors usually mean the network or proxy blocks that host — report the host rather than retrying repeatedly.
 - Behind a TLS-intercepting proxy `curl`/git may work while tools with their own CA bundles fail: uv → `UV_SYSTEM_CERTS=1` (older uv: `UV_NATIVE_TLS=1`); node/npm → `NODE_OPTIONS=--use-openssl-ca`.
-- Servers you start on `127.0.0.1:PORT` are reachable from the host under bwrap, but not under podman (no published ports).
+- Servers you start on `127.0.0.1:PORT` are reachable from the host under bwrap, but not under podman or Apple Container (no published ports).

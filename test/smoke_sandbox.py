@@ -1,6 +1,6 @@
 """Real sandbox launches. Run via python3 -m unittest test.smoke_sandbox.
 
-Set AGTBOX_SMOKE_BACKEND=podman to exercise rootless Podman instead.
+Set AGTBOX_SMOKE_BACKEND=podman or =container for rootless Podman or Apple Container.
 """
 import json
 import os
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agtbox import core
+from agtbox.discovery import discover_sandboxes
 from agtbox.home import Home
 
 SHIM = Path(__file__).resolve().parents[1] / "bin" / "agtbox.py"
@@ -36,17 +36,17 @@ exit 37
 
 class RealSandbox(unittest.TestCase):
     def test_two_launches(self):
-        self.assertIn(BACKEND, ("bwrap", "podman"))
+        self.assertIn(BACKEND, ("bwrap", "container", "podman"))
         self.assertNotEqual(os.geteuid(), 0, "run the smoke test as an ordinary user")
-        if BACKEND == "podman":  # a build here would leave an image without the user's CA certs
-            present = subprocess.run(["podman", "image", "exists", core.IMAGE], check=False).returncode == 0
-            self.assertTrue(present, "build the image first: bin/agtbox.py build -s podman")
+        if BACKEND != "bwrap":  # a build here would leave an image without the user's CA certs
+            self.assertTrue(discover_sandboxes()[BACKEND]().image_exists(),
+                            f"build the image first: bin/agtbox.py build -s {BACKEND}")
         self.addCleanup(os.umask, os.umask(0o022))  # a group-writable home is refused
 
         # Podman machines typically share the host home with the Linux guest.
-        parent = Path.home() if BACKEND == "podman" else None
+        parent = Path.home() if BACKEND != "bwrap" else None
         lines = " dummy=token\nsecond line "
-        public = " dummy=token \"'# " if BACKEND == "podman" else lines
+        public = " dummy=token \"'# " if BACKEND != "bwrap" else lines
         home = Path(self.enterContext(tempfile.TemporaryDirectory(dir=parent))).resolve()
         box = Home(str(home / ".agent-box/home"), sandbox_home=str(home))
         tmp = Path(box.tmp_dir)
@@ -92,7 +92,7 @@ class RealSandbox(unittest.TestCase):
             self.assertEqual(reference.read_text(), "original")
             self.assertEqual(key.read_text(), "synthetic key")
 
-        if BACKEND == "podman":  # its env file can't hold a line break
+        if BACKEND != "bwrap":  # an env file can't hold a line break
             env["SMOKE_PUBLIC"] = lines
             err = launch("bash", "--", "-c", "true", status=1)
             self.assertIn("SMOKE_PUBLIC has a line break", err)

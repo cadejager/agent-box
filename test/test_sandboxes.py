@@ -386,6 +386,90 @@ class BwrapArgv(unittest.TestCase):
             self.assertNotIn(gone, argv)
 
 
+class MicroVMArgv(unittest.TestCase):
+    def test_container_is_used_for_launch_install_and_arch_probe(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.container import Container
+
+        sandbox = Container()
+        ctx = unit_ctx(Bash(), volumes=["/extra"])
+        launch = sandbox.build_run_argv(ctx, tty=True)
+        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+            sandbox.install(ctx, "SCRIPT", [("TOKEN", "sk-secret")])
+            install, fd = run.call_args.args[0], run.call_args.kwargs["pass_fds"][0]
+            sandbox.install_machine()
+            probe = run.call_args.args[0]
+        user = f"{os.getuid()}:{os.getgid()}"
+        for argv in (launch, install, probe):
+            self.assertEqual(argv[:3], ["container", "run", "--rm"])
+            self.assertEqual(argv[argv.index("--user") + 1], user)
+            self.assertNotIn("--security-opt", argv)
+        self.assertIn("-t", launch)
+        self.assertIn("/extra:/extra", launch)
+        self.assertNotIn("/extra:/extra", install)
+        self.assertEqual(install[install.index("--env-file") + 1], f"/dev/fd/{fd}")
+        self.assertNotIn("sk-secret", " ".join(install))
+        self.assertEqual(probe[-2:], ["uname", "-m"])
+
+    def test_container_refuses_every_line_break_its_env_file_would_split_on(self):
+        from agtbox.sandboxes.container import Container
+
+        for c in "\n\v\f\r\x85\u2028\u2029":
+            with self.subTest(c=c), self.assertRaisesRegex(SystemExit, "TOKEN has a line break") as cm:
+                Container().env_data([("TOKEN", f"sk-secret{c}HOME")])
+            self.assertIn("which container can't pass", str(cm.exception))
+            self.assertNotIn("sk-secret", str(cm.exception))
+        self.assertEqual(Container().env_data([("A", " é#\t")]), "A= é#\t\n".encode())
+
+    def test_container_renders_mounts(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.container import Container
+
+        ctx = unit_ctx(Bash())
+        ctx.mounts.append(Mount("/app/data", "ro", "/source"))
+        argv = Container().build_run_argv(ctx, ["bash", "-c", "true"], tty=False)
+        self.assertLess(argv.index("/app:/app"), argv.index("/source:/app/data:ro"))
+        self.assertNotIn("-t", argv)
+        self.assertEqual(argv[-4:], ["localhost/agent-box:latest", "bash", "-c", "true"])
+
+    def test_automatic_order_prefers_bwrap_then_container_then_podman(self):
+        from agtbox.cli import resolve_sandbox
+        from agtbox.discovery import discover_sandboxes
+        from agtbox.sandboxes.bwrap import Bwrap
+        from agtbox.sandboxes.container import Container
+        from agtbox.sandboxes.podman import Podman
+
+        sandboxes = discover_sandboxes()
+        with mock.patch.object(Container, "is_available", return_value=True) as container, \
+             mock.patch.object(Bwrap, "is_available", return_value=True) as bwrap, \
+             mock.patch.object(Podman, "is_available", return_value=True):
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Bwrap)
+            container.assert_not_called()
+            bwrap.return_value = False
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Container)
+            container.return_value = False
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Podman)
+
+    def test_container_requires_a_supported_cli_and_running_service(self):
+        from agtbox.sandboxes import container
+
+        for version, status, available in (
+            ("1.2.9", 0, False),
+            ("1.3.0", 0, True),
+            ("1.10.0", 1, False),
+            ("1.10.0", 0, True),
+        ):
+            with self.subTest(version=version, status=status), \
+                 mock.patch.object(container.sys, "platform", "darwin"), \
+                 mock.patch.object(container.core, "ARCH", "aarch64"), \
+                 mock.patch.object(container.shutil, "which", return_value="/opt/homebrew/bin/container"), \
+                 mock.patch.object(container.subprocess, "run", side_effect=[
+                     subprocess.CompletedProcess([], 0, f"container CLI version {version} (build: release)"),
+                     subprocess.CompletedProcess([], status),
+                 ]):
+                self.assertEqual(container.Container.is_available(), available)
+
+
 class PodmanArgv(unittest.TestCase):
     def test_tty_false_never_allocates_a_tty(self):
         from unittest import mock

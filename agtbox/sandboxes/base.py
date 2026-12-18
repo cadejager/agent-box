@@ -11,6 +11,7 @@ from contextlib import contextmanager
 class Sandbox(ABC):
     name = ""
     priority = 0
+    requirements = "Install its CLI and make it available on PATH."
 
     @classmethod
     def is_available(cls):
