@@ -423,7 +423,7 @@ class MicroVMArgv(unittest.TestCase):
         self.assertNotIn("-t", argv)
         self.assertEqual(argv[-4:], ["localhost/agent-box:latest", "bash", "-c", "true"])
 
-    def test_microvms_require_explicit_selection_even_when_available(self):
+    def test_automatic_order_prefers_bwrap_then_container_then_podman(self):
         from agtbox.cli import resolve_sandbox
         from agtbox.discovery import discover_sandboxes
         from agtbox.sandboxes.bwrap import Bwrap
@@ -432,13 +432,36 @@ class MicroVMArgv(unittest.TestCase):
         from agtbox.sandboxes.podman import Podman
 
         sandboxes = discover_sandboxes()
-        with mock.patch.object(Container, "is_available", return_value=True), \
+        with mock.patch.object(Container, "is_available", return_value=True) as container, \
              mock.patch.object(Krun, "is_available", return_value=True), \
-             mock.patch.object(Bwrap, "is_available", return_value=False), \
+             mock.patch.object(Bwrap, "is_available", return_value=True) as bwrap, \
              mock.patch.object(Podman, "is_available", return_value=True):
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Bwrap)
+            container.assert_not_called()
+            bwrap.return_value = False
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Container)
+            container.return_value = False
             self.assertIs(type(resolve_sandbox(None, sandboxes)), Podman)
-            self.assertIsInstance(resolve_sandbox("container", sandboxes), Container)
             self.assertIsInstance(resolve_sandbox("krun", sandboxes), Krun)
+
+    def test_container_requires_a_supported_cli_and_running_service(self):
+        from agtbox.sandboxes import container
+
+        for version, status, available in (
+            ("1.2.9", 0, False),
+            ("1.3.0", 0, True),
+            ("1.10.0", 1, False),
+            ("1.10.0", 0, True),
+        ):
+            with self.subTest(version=version, status=status), \
+                 mock.patch.object(container.sys, "platform", "darwin"), \
+                 mock.patch.object(container.core, "ARCH", "aarch64"), \
+                 mock.patch.object(container.shutil, "which", return_value="/opt/homebrew/bin/container"), \
+                 mock.patch.object(container.subprocess, "run", side_effect=[
+                     subprocess.CompletedProcess([], 0, f"container CLI version {version} (build: release)"),
+                     subprocess.CompletedProcess([], status),
+                 ]):
+                self.assertEqual(container.Container.is_available(), available)
 
 
 class PodmanArgv(unittest.TestCase):

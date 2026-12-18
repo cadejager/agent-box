@@ -174,13 +174,13 @@ user namespaces inside the bwrap sandbox. Not on by default.
 
 ## 5. MicroVM sandboxes (one VM per launch)
 
-The experimental backends are opt-in with `-s krun` on Linux and
-`-s container` on Apple Silicon. Each launch gives the workload a guest
+Apple Container is selected automatically on Apple Silicon when available.
+On Linux, `-s krun` opts in to the experimental KVM backend. Each launch gives the workload a guest
 kernel. The network and mounted paths still follow the runtime and project
 configuration.
 
 **Open:** trial on real hosts with KVM and Apple Silicon. Check a fresh toolchain
 install, UID/GID of newly written files, nested read-only binds, directory and
 file hides, interactive TTY and signal handling, and HTTPS with a custom CA.
-Measure startup and file I/O before deciding whether either backend should
-participate in automatic selection.
+Measure startup and file I/O on Linux before deciding whether to put krun
+ahead of bwrap in automatic selection.

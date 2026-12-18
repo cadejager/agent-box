@@ -1,6 +1,7 @@
 """Run the sandbox in an Apple Container microVM on macOS."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from agtbox.sandboxes.podman import Podman
 
 class Container(Podman):
     name = "container"
-    priority = None
+    priority = 15
     engine = ("container",)
     image = f"localhost/{core.IMAGE}:latest"
     pull_flag = "--pull"
@@ -22,6 +23,12 @@ class Container(Podman):
         if sys.platform != "darwin" or core.ARCH != "aarch64" or not shutil.which("container"):
             return False
         try:
+            version = subprocess.run([*cls.engine, "--version"], check=False, timeout=5,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     encoding="utf-8", errors="replace")
+            release = re.match(r"container CLI version (\d+)\.(\d+)\.", version.stdout)
+            if version.returncode or not release or tuple(map(int, release.groups())) < (1, 3):
+                return False
             status = subprocess.run([*cls.engine, "system", "status"], check=False, timeout=5,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
