@@ -65,39 +65,23 @@ class Parse(unittest.TestCase):
                   "f", "/h")
         self.assertEqual((c.ro, c.block), ([("/mnt/a", "/x")], ["/b"]))
 
-    def test_old_string_entry_has_specific_message(self):
-        with self.assertRaises(SystemExit) as cm:
-            parse('{"mounts": {"ro": ["/opt"]}}', "f.json", "/h")
-        msg = str(cm.exception.code)
-        self.assertIn("f.json", msg)
-        self.assertIn("old-format entry", msg)
-        self.assertIn("Edit or remove f.json, then run agtbox.py config", msg)
-
     def test_entry_needs_exactly_dst_and_src(self):
         for e in ['{"dst":"/a"}', '{"dst":"/a","src":"/a","x":1}', '{"dst":"/a","src":3}', '[]']:
             with self.subTest(e=e), self.assertRaises(SystemExit) as cm:
                 parse(f'{{"mounts":{{"rw":[{e}]}}}}', "f", "/h")
             self.assertIn("mounts.rw", str(cm.exception.code))
 
-    def test_tilde_src_and_hide_only_in_builtin(self):
-        for text in ['{"mounts":{"ro":[{"dst":"/a","src":"~/x"}]}}', '{"mounts":{"hide":["~/x"]}}']:
-            for kind in ("host", "project"):
-                with self.subTest(text=text, kind=kind), self.assertRaises(SystemExit) as cm:
-                    parse(text, "f", "/h", kind)
-                self.assertIn("must be an absolute path", str(cm.exception.code))
-        c = parse('{"mounts":{"ro":[{"dst":"/a","src":"~/x"}],"hide":["~/y"]}}', "f", "/h", "builtin")
-        self.assertEqual((c.ro, c.hide), ([("/a", "/h/x")], ["/h/y"]))
-
-    def test_tilde_dst_allowed_everywhere(self):
+    def test_tilde_allowed_everywhere(self):
+        text = '{"home":"~/h","mounts":{"ro":[{"dst":"~/d","src":"~/x"}],"hide":["~/y"]}}'
         for kind in ("builtin", "host", "project"):
-            c = parse('{"mounts":{"rw":[{"dst":"~/d","src":"/d"}]}}', "f", "/h", kind)
-            self.assertEqual(c.rw, [("/h/d", "/d")])
+            c = parse(text, "f", "/h", kind)
+            self.assertEqual((c.home, c.ro, c.hide), ("/h/h", [("/h/d", "/h/x")], ["/h/y"]))
+        self.assertEqual(parse('{"home":"~"}', "f", "/h/", "project").home, "/h")
 
-    def test_project_home_must_be_absolute(self):
+    def test_old_string_entry_refused(self):
         with self.assertRaises(SystemExit) as cm:
-            parse('{"home":"~/h"}', "f", "/h", "project")
-        self.assertIn("must be an absolute path", str(cm.exception.code))
-        self.assertEqual(parse('{"home":"~/h"}', "f", "/h", "host").home, "/h/h")
+            parse('{"mounts": {"ro": ["/opt"]}}', "f.json", "/h")
+        self.assertIn('f.json: mounts.ro: expected {"dst": ..., "src": ...}', str(cm.exception.code))
 
     def test_errors_name_the_file(self):
         for text in ['{', '{"hom":""}', '{"mounts":{"block":[]}}', '{"mounts":{"rw":"x"}}',

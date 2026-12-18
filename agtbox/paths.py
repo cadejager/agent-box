@@ -13,27 +13,38 @@ def refuse_link(path, link, what=""):
     raise SystemExit(f"Error: {path}{f' ({what})' if what else ''} contains a symlink: {link}")
 
 
-def ensure_home_dir(root, rel, mode=0o777):
-    """Walk the home-relative `rel` from `root` one component at a time with lstat,
-    creating missing ones (`mode` on creation, umask applies). Refuse any component
-    that is a symlink or not a directory."""
+def walk(root, rel, what="", create=False, mode=0o777):
+    """Walk `rel` below `root` one component at a time with lstat, refusing a
+    symlink (`what` describes the path in the error) or a component under a
+    non-directory. A missing component is created as a dir (`mode`, umask
+    applies) when `create`; otherwise the walk stops there and returns False.
+    True when all of `rel` exists. `root` itself is not checked."""
     path = root
-    for part in [p for p in rel.split("/") if p]:
+    for part in _parts(rel):
         path = os.path.join(path, part)
         try:
             st = os.lstat(path)
         except NotADirectoryError:
             raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
         except FileNotFoundError:
+            if not create:
+                return False
             try:
                 os.mkdir(path, mode)
             except FileExistsError:
                 pass  # created concurrently: validated below like any other
             st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
-            refuse_link(os.path.join(root, rel), path)
-        if not stat.S_ISDIR(st.st_mode):
-            raise SystemExit(f"Error: {path} is not a directory.")
+            refuse_link(os.path.join(root, rel), path, what)
+    return True
+
+
+def ensure_home_dir(root, rel, mode=0o777):
+    """`walk` creating `rel` under `root`; the last component must be a directory too."""
+    walk(root, rel, create=True, mode=mode)
+    path = os.path.join(root, *_parts(rel))
+    if not os.path.isdir(path):
+        raise SystemExit(f"Error: {path} is not a directory.")
     return path
 
 
@@ -51,28 +62,6 @@ def first_symlink(path):
         if stat.S_ISLNK(st.st_mode):
             return cur
     return None
-
-
-def mountpoint_exists(root, rel, what=""):
-    """Walk `rel` under `root` with lstat: False at the first missing component,
-    True if all of it exists. Refuses a symlink component and a parent component
-    that is not a directory (`what` describes the path in the error). `root`
-    itself is not checked."""
-    path = root
-    parts = _parts(rel)
-    for i, part in enumerate(parts):
-        path = os.path.join(path, part)
-        try:
-            st = os.lstat(path)
-        except NotADirectoryError:
-            raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
-        except FileNotFoundError:
-            return False
-        if stat.S_ISLNK(st.st_mode):
-            refuse_link(os.path.join(root, rel), path, what)
-        if i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
-            raise SystemExit(f"Error: {path} is not a directory.")
-    return True
 
 
 def _check_type(path, is_dir):

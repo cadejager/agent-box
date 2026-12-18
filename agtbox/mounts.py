@@ -127,8 +127,9 @@ def _same_layer_dupes(entries):
     for e in entries:
         key = (e.layer, e.kind == "hide", os.path.normpath(e.dst))
         if key in seen:
-            errors.append(f"{e.dst} is given twice in the {LAYER_NAMES[e.layer]} layer "
-                          f"({seen[key].origin} and {e.origin})")
+            where = (seen[key].origin if seen[key].origin == e.origin
+                     else f"{seen[key].origin} and {e.origin}")
+            errors.append(f"{e.dst} is given twice in the {LAYER_NAMES[e.layer]} layer ({where})")
         else:
             seen[key] = e
     _fail(errors)
@@ -221,8 +222,7 @@ def _missing_mountpoints(entries, own_roots, hidden_dir, create):
     """Each mount's mountpoint on the host, inside its nearest parent bind, walked
     with lstat (no symlinks; the sandbox's own fixed mounts are not walked).
     Missing parts are created in Agent Box's own storage, or for built-in/skill
-    entries; under a rw parent they are an error anywhere else, under a ro parent
-    Agent Box's own are left to the sandbox."""
+    entries, whatever the parent's kind; anywhere else they are an error."""
     errors = []
     for e in entries:
         parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
@@ -234,18 +234,11 @@ def _missing_mountpoints(entries, own_roots, hidden_dir, create):
             is_dir = e.src == hidden_dir
         else:  # a missing source here is Agent Box's own, created as a dir
             is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
-        if paths.mountpoint_exists(parent.src, rel, f"mountpoint for {e.dst}"):
+        if paths.walk(parent.src, rel, f"mountpoint for {e.dst}"):
             continue
-        if parent.kind == "rw":
-            if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
-                create.append((parent.src, rel, is_dir))
-                continue
-        else:
-            if _under(mp, own_roots):
-                continue
-            if e.layer in (BUILTIN, SKILL):
-                create.append((parent.src, rel, is_dir))
-                continue
+        if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
+            create.append((parent.src, rel, is_dir))
+            continue
         errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
                       f"({_who(parent)}); create it or mount something narrower")
     _fail(errors)

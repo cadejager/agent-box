@@ -933,7 +933,7 @@ class ConfigCommand(LauncherTest):
         self.configure(ro=[self.ro])
         p = self._run(["config", "-y", "-w", str(self.ro)])
         self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertIn("already in the project config", p.stderr)
+        self.assertIn(f"{self.ro} is given twice in the project layer", p.stderr)
 
     def test_config_existing_keeps_unrelated_keys_and_appends(self):
         pfile = self.configure(ro=[self.ro])

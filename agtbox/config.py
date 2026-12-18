@@ -34,40 +34,35 @@ def _fail(path, msg):
     raise SystemExit(f"Error: {path}: {msg}")
 
 
-def _expand(value, path, key, home_dir, tilde=True):
-    """Absolute, or (when `tilde`) `~` or `~/...`, which expand to home_dir."""
+def _expand(value, path, key, home_dir):
+    """Absolute, `~` or `~/...`; `~` expands to home_dir."""
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
-    if tilde and value == "~":
-        return home_dir
-    if tilde and value.startswith("~/"):
+    if value == "~":
+        return core.normpath(home_dir)
+    if value.startswith("~/"):
         return core.normpath(home_dir.rstrip("/") + value[1:])
     if not value.startswith("/"):
-        if tilde:
-            _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
-        _fail(path, f"{key}: {value!r} must be an absolute path")
+        _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
     return core.normpath(value)
 
 
-def _paths(value, path, key, home_dir, tilde=True):
+def _paths(value, path, key, home_dir):
     if not isinstance(value, list):
         _fail(path, f"{key}: expected a list of paths")
-    return [_expand(v, path, key, home_dir, tilde) for v in value]
+    return [_expand(v, path, key, home_dir) for v in value]
 
 
-def _entries(value, path, key, home_dir, tilde_src):
+def _entries(value, path, key, home_dir):
     """`{"dst": ..., "src": ...}` mappings, as (dst, src) pairs."""
     if not isinstance(value, list):
         _fail(path, f'{key}: expected a list of {{"dst": ..., "src": ...}} entries')
     out = []
     for e in value:
-        if isinstance(e, str):
-            _fail(path, f'{key}: {json.dumps(e)} is an old-format entry; entries are now '
-                        f'{{"dst": ..., "src": ...}}. Edit or remove {path}, then run agtbox.py config.')
         if not isinstance(e, dict) or set(e) != {"dst", "src"}:
             _fail(path, f'{key}: expected {{"dst": ..., "src": ...}}, got {json.dumps(e)}')
         out.append((_expand(e["dst"], path, f"{key}: dst", home_dir),
-                    _expand(e["src"], path, f"{key}: src", home_dir, tilde_src)))
+                    _expand(e["src"], path, f"{key}: src", home_dir)))
     return out
 
 
@@ -103,11 +98,10 @@ def parse(text, path, home_dir, kind="host"):
         if k not in TOP_KEYS:
             _fail(path, f"unknown key {k!r} (known: {', '.join(TOP_KEYS)})")
     c = ConfigFile(path=path, kind=kind, exists=True)
-    builtin = kind == "builtin"
     home = data.get("home", "")
     if not isinstance(home, str):
         _fail(path, f"home: expected a path string, got {json.dumps(home)}")
-    c.home = _expand(home, path, "home", home_dir, kind != "project") if home else None
+    c.home = _expand(home, path, "home", home_dir) if home else None
     c.block = _paths(data.get("block", []), path, "block", home_dir)
     for b in c.block:
         if "*" in b.removesuffix("/*"):
@@ -118,9 +112,9 @@ def parse(text, path, home_dir, kind="host"):
     for k in mounts:
         if k not in MOUNT_KEYS:
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
-    c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir, builtin)
-    c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir, builtin)
-    c.hide = _paths(mounts.get("hide", []), path, "mounts.hide", home_dir, builtin)
+    c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir)
+    c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir)
+    c.hide = _paths(mounts.get("hide", []), path, "mounts.hide", home_dir)
     c.env = _env(data.get("env", []), path)
     return c
 

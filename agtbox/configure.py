@@ -6,7 +6,6 @@ import os
 import sys
 
 from agtbox import config, core, mounts, paths
-from agtbox.config import ConfigFile
 from agtbox.home import Home, ensure_private_tree
 
 
@@ -148,11 +147,10 @@ def run_config(ns, sandbox):
     changes = bool(rw or ro or hides or new_home) or not exists
 
     if exists:
-        old = config.load(pfile, core.HOME, "project")
+        config.load(pfile, core.HOME, "project")  # refuse a bad file before editing it
         with open(pfile) as f:
             data = json.load(f)
     else:
-        old = ConfigFile(path=pfile, kind="project")
         data = json.loads(json.dumps(config.SKELETON))
         data["home"] = config.default_home(builtin, host)
     old_home = data.get("home") or None
@@ -164,15 +162,7 @@ def run_config(ns, sandbox):
     for key, items in (("rw", rw), ("ro", ro), ("hide", hides)):
         m[key] = list(m.get(key, [])) + items
 
-    errors = []
-    taken = {dst for dst, _src in old.rw + old.ro}
-    for e in rw + ro:
-        if not os.path.exists(e["src"]):
-            errors.append(f"{e['src']} does not exist")
-        if _expand(e["dst"]) in taken:
-            errors.append(f"{e['dst']} is already in the project config ({pfile}); "
-                          f"edit the file to change it")
-    _fail(errors)
+    _fail([f"{e['src']} does not exist" for e in rw + ro if not os.path.exists(e["src"])])
     project = config.parse(config.to_text(data), pfile, core.HOME, "project")
     files = (builtin, host, project)
     home = Home(project.home)

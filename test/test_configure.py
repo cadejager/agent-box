@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agtbox import configure, core
+from agtbox import config, configure, core
 from agtbox.config import ConfigFile
 
 
@@ -40,6 +40,12 @@ class CheckConfig(unittest.TestCase):
         msg = self.refused(files(ro=[("/h/data", str(self.T / "link/x"))]))
         self.assertIn(f"Error: {self.T / 'link/x'} (mounted at ~/data, p.json) "
                       f"contains a symlink: {self.T / 'link'}", msg)
+
+    def test_tilde_under_a_symlinked_home_refused(self):
+        project = config.parse('{"mounts":{"ro":[{"dst":"~/x","src":"~/x"}],"hide":["~"]}}',
+                               "p.json", str(self.T / "link"), "project")
+        msg = self.refused((files()[0], files()[1], project))
+        self.assertIn(f"contains a symlink: {self.T / 'link'}", msg)
 
     def test_check_config_refuses_symlinked_home(self):
         msg = self.refused(files(), home=self.T / "link/box")
