@@ -52,25 +52,46 @@ def ensure_private_tree(base, levels):
     return path
 
 
-def ensure_home_dir(root, rel, mode=0o777):
-    """Walk the home-relative `rel` from `root` one component at a time with lstat,
-    creating missing ones (`mode` on creation, umask applies). Refuse any component
-    that is a symlink or not a directory."""
+def ensure_home_dir(root, rel, mode=0o777, replace_links=False):
+    """Walk the home-relative `rel` from `root` one component at a time through
+    no-follow dir fds, creating missing ones (`mode` on creation, umask applies).
+    A component that is a symlink is refused, or deleted with `replace_links`;
+    one that is not a directory is refused."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
     path = root
-    for part in [p for p in rel.split("/") if p]:
-        path = os.path.join(path, part)
-        try:
-            st = os.lstat(path)
-        except FileNotFoundError:
+    try:
+        for part in [p for p in rel.split("/") if p]:
+            path = os.path.join(path, part)
             try:
-                os.mkdir(path, mode)
-            except FileExistsError:
-                pass  # created concurrently: validated below like any other
-            st = os.lstat(path)
-        if stat.S_ISLNK(st.st_mode):
-            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
-        if not stat.S_ISDIR(st.st_mode):
-            raise SystemExit(f"Error: {path} is not a directory.")
+                st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                st = None
+            if st is not None and replace_links and stat.S_ISLNK(st.st_mode):
+                try:
+                    os.unlink(part, dir_fd=fd)
+                except FileNotFoundError:
+                    pass  # removed concurrently
+                st = None
+            if st is None:
+                try:
+                    os.mkdir(part, mode, dir_fd=fd)
+                except FileExistsError:
+                    pass  # created concurrently: validated below like any other
+                st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode):
+                raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
+            if not stat.S_ISDIR(st.st_mode):
+                raise SystemExit(f"Error: {path} is not a directory.")
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except OSError as e:
+                raise SystemExit(f"Error: {path} changed while being checked ({e.strerror}); "
+                                 f"refusing to use it.") from None
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
     return path
 
 
@@ -126,7 +147,7 @@ class Home:
         parent, name = os.path.split(self.base)
         os.makedirs(parent, exist_ok=True)
         ensure_private_tree(parent, [name, self.arch])
-        ensure_home_dir(self.root, ".ssh", mode=0o700)
+        ensure_home_dir(self.root, ".ssh", mode=0o700, replace_links=True)
         if skills_dir:
-            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
+            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}", replace_links=True)
         ensure_private_tree(self.tmp_base, self.tmp_levels)

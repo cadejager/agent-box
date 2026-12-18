@@ -140,15 +140,40 @@ class HomeSymlinks(unittest.TestCase):
         os.chmod(self.base, 0o777)
         self.refused(self.base)
 
-    def test_symlink_at_ssh(self):
+    def replaced(self, link, skills_dir=""):
+        self.h.prepare(skills_dir)
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(link.is_dir())
+        self.assertEqual(sorted(os.listdir(self.outside)), ["marker"])
+
+    def test_symlink_at_ssh_is_replaced(self):
         link = self.root / ".ssh"
         link.symlink_to(self.outside)
-        self.refused(link)
+        self.replaced(link)
 
-    def test_symlinked_dir_above_skill_mountpoint(self):
+    def test_symlinked_dir_above_skill_mountpoint_is_replaced(self):
         link = self.root / ".claude"
         link.symlink_to(self.outside)
-        self.refused(link, ".claude/skills")
+        self.replaced(link, ".claude/skills")
+
+    def test_replacing_a_link_never_deletes_outside_after_a_parent_swap(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "skills").symlink_to(self.outside)
+        (self.outside / "skills").write_text("keep")
+        real = os.unlink
+
+        def swap_then_unlink(*a, **k):
+            os.rename(self.root / ".claude", self.root / ".claude-old")
+            (self.root / ".claude").symlink_to(self.outside)
+            return real(*a, **k)
+
+        with mock.patch("agtbox.home.os.unlink", side_effect=swap_then_unlink):
+            try:
+                ensure_home_dir(str(self.root), ".claude/skills/agent-box", replace_links=True)
+            except SystemExit:
+                pass
+        self.assertEqual((self.outside / "skills").read_text(), "keep")
+        self.assertEqual(sorted(os.listdir(self.outside)), ["marker", "skills"])
 
     def test_world_writable_root_refused(self):
         os.chmod(self.root, 0o777)

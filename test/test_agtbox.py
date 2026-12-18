@@ -58,7 +58,7 @@ class LauncherTest(unittest.TestCase):
     the default Agent Box home."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.stub = self.tmp / "stub"
@@ -264,6 +264,17 @@ class BwrapArgv(LauncherTest):
 
 
 class PodmanArgv(LauncherTest):
+    def test_configured_symlink_is_copied_into_the_private_home(self):
+        link = self.home / "alias"
+        link.symlink_to(self.ro)
+        (self.home / ".agent-box/config.json").write_text(json.dumps({
+            "mounts": {"ro": ["~/alias"]},
+        }))
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "-r", str(self.ro), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(os.readlink(self.root / "alias"), str(self.ro))
+        self.assertArg(argv, f"{self.ro}:{self.ro}:ro")
+
     def test_run_argv(self):
         rc, argv, err = self.launch("-s", "podman", "-a", str(self.app),
                                     "-r", str(self.ro), "opencode", "--", "--session", "Y")
@@ -562,6 +573,67 @@ class Volumes(LauncherTest):
         self.assertIn("given twice in the user layer", err)
         self.assertEqual(argv, [])
 
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_planted_link_to_hidden_path_is_never_bound(self):
+        (self.home / ".ssh").mkdir()
+        (self.app / ".git").symlink_to(self.home / ".ssh")
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "-r", str(self.app / ".git"),
+                       "--print-mounts", "bash"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not visible", p.stderr)
+        self.assertNotIn(f"{self.home}/.ssh", p.stdout)
+
+    def test_project_dir_on_a_hidden_path_is_refused(self):
+        (self.home / ".aws").mkdir()
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.home / ".aws"), "bash")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hidden", err)
+        self.assertIn("the project dir can't override a hide", err)
+        self.assertNotIn("higher layer", err)
+
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_project_dir_through_a_link_to_a_hidden_path_is_refused(self):
+        (self.home / ".ssh").mkdir()
+        (self.app / "sub").symlink_to(self.home / ".ssh")
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.app / "sub"), "bash")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hidden", err)
+
+    def test_project_dir_inside_a_block_is_allowed(self):
+        (self.home / "src" / "p").mkdir(parents=True)
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.home / "src" / "p"), "bash")
+        self.assertEqual(rc, 0, err)
+
+    @unittest.skipIf(os.geteuid() == 0, "links made by root would be trusted")
+    def test_project_dir_through_own_link_opens_at_real_path(self):
+        (self.tmp / "lnk").symlink_to(self.app)
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.tmp / "lnk"), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "--chdir")
+        self.assertEqual(argv[argv.index("--chdir") + 1], str(self.app))
+
+    def test_symlink_planted_at_a_home_mountpoint_is_replaced(self):
+        (self.home / "sub").mkdir()
+        (self.home / "sub" / "f").write_text("x")
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "sub").symlink_to(elsewhere)
+        rc, _argv, err = self.launch("-s", "bwrap", "-a", str(self.app),
+                                    "-r", str(self.home / "sub" / "f"), "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertFalse((self.root / "sub").is_symlink())
+        self.assertEqual(stat.S_IMODE(os.lstat(self.root / "sub").st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.root / "sub" / "f").st_mode), 0o400)
+        self.assertEqual(os.listdir(elsewhere), [])
+        os.chmod(self.root / "sub", 0o700)
+
+    @unittest.skipUnless(os.path.islink("/bin") and os.lstat("/bin").st_uid == 0
+                         and os.readlink("/bin") == "usr/bin", "needs a root-owned /bin -> usr/bin")
+    def test_real_root_owned_link_is_followed_end_to_end(self):
+        rc, argv, err = self.launch("-s", "podman", "-a", str(self.app), "-r", "/bin", "bash")
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "/usr/bin:/bin:ro")
 
 
 class ConfigLayers(LauncherTest):
@@ -675,14 +747,22 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(r.rc, 0, r.err)
         self.assertBind(r.argv, "--bind", other / ARCH, self.home)
 
-    def test_skill_mounted_inside_ro_dot_claude(self):
+    def test_skill_inside_ro_dot_claude_is_skipped_without_creating_on_the_host(self):
         dot = self.home / ".claude"
         dot.mkdir()
         rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(dot), "claude")
         self.assertEqual(rc, 0, err)
+        self.assertIn("the bundled skill isn't mounted", err)
+        self.assertNoArg(argv, core.SKILL_SRC)
+        self.assertFalse((dot / "skills").exists())
+
+    def test_skill_mounted_inside_ro_dot_claude_when_its_mountpoint_exists(self):
+        dot = self.home / ".claude"
+        (dot / "skills/agent-box").mkdir(parents=True)
+        rc, argv, err = self.launch("-s", "bwrap", "-a", str(self.app), "-r", str(dot), "claude")
+        self.assertEqual(rc, 0, err)
         skill = self.assertBind(argv, "--ro-bind", core.SKILL_SRC, dot / "skills/agent-box")
         self.assertLess(self.assertBind(argv, "--ro-bind", dot, dot), skill)
-        self.assertTrue((dot / "skills/agent-box").is_dir())
 
     def test_print_mounts_has_no_side_effects(self):
         p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])
@@ -692,6 +772,15 @@ class ConfigLayers(LauncherTest):
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
         self.assertFalse((self.ab / "config").exists())
         self.assertFalse((self.ab / "hidden-dir").exists())
+
+    def test_print_mounts_shows_created_dirs(self):
+        (self.home / "sub").mkdir()
+        (self.home / "sub" / "rofile").write_text("x")
+        p = self._run(["-s", "bwrap", "-a", str(self.app), "-r", str(self.home / "sub" / "rofile"),
+                       "--print-mounts", "bash"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("create: ~/sub (0500)", p.stdout)
+        self.assertIn("create: ~/sub/rofile (0400)", p.stdout)
 
     def test_print_mounts_shows_the_arch_home(self):
         p = self._run(["-s", "bwrap", "-a", str(self.app), "--print-mounts", "claude"])

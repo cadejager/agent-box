@@ -70,6 +70,53 @@ class Render(unittest.TestCase):
                          ["--ro-bind-try", "/s", "/d"])
         self.assertEqual(b.fmt_mount(Mount("/dev", "dev")), ["--dev", "/dev"])
         self.assertEqual(b.fmt_mount(Mount("/proc", "proc")), ["--proc", "/proc"])
+        self.assertEqual(b.fmt_mount(Mount("/alias", "symlink", "../target")),
+                         ["--symlink", "../target", "/alias"])
+
+    def test_bwrap_parent_dirs_only_uncovered_parents_first(self):
+        from agtbox.sandboxes.bwrap import parent_dirs
+        mounts = sort_mounts([Mount("/usr", "ro", "/usr"), Mount("/mnt/a/proj", "rw", "/mnt/a/proj"),
+                              Mount("/h", "rw", "/box"), Mount("/h/x", "ro", "/x"),
+                              Mount("/pe/proj5", "symlink", "/t"), Mount("/proc", "proc")])
+        self.assertEqual(parent_dirs(mounts), ["/mnt", "/mnt/a", "/pe"])
+
+    def test_bwrap_perms_dirs_precede_mounts(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
+        self.assertEqual(args[1:9], ["--perms", "0500", "--dir", "/mnt",
+                                     "--perms", "0500", "--dir", "/mnt/a"])
+        self.assertLess(args.index("/mnt/a"), args.index("--bind"))
+
+    def test_bwrap_link_text_is_one_argv_element(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        self.assertEqual(Bwrap().fmt_mount(Mount("/alias", "symlink", "-x y\nz")),
+                         ["--symlink", "-x y\nz", "/alias"])
+
+    def test_bootstrap_warns_and_skips_an_entry_in_the_way(self):
+        from agtbox.symlinks import bootstrap
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        os.mkdir(f"{root}/var")
+        os.symlink("/other", f"{root}/img")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            bootstrap([("/var", "/x"), ("/img", "/x"), ("/new/l", "/x")], root=root)
+        self.assertEqual(err.getvalue().count("warning"), 2)
+        self.assertEqual(err.getvalue().count("is in the way (an image entry or a mount)"), 2)
+        self.assertTrue(os.path.isdir(f"{root}/var"))
+        self.assertEqual(os.readlink(f"{root}/img"), "/other")
+        self.assertEqual(os.readlink(f"{root}/new/l"), "/x")
+
+    def test_bootstrap_skips_a_link_whose_parent_is_a_file_in_the_image(self):
+        from agtbox.symlinks import bootstrap
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        open(f"{root}/afile", "w").close()
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            bootstrap([("/afile/l", "/x"), ("/ok/l", "/x")], root=root)
+        self.assertIn("warning", err.getvalue())
+        self.assertEqual(os.readlink(f"{root}/ok/l"), "/x")
 
     def test_podman_renders_binds_only(self):
         from agtbox.sandboxes.podman import Podman
@@ -79,6 +126,16 @@ class Render(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.fmt_mount(Mount("/dev", "dev"))
         self.assertEqual(p.mount_entries(), [])
+
+    def test_podman_passes_links_as_bootstrap_arguments_without_a_volume(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.podman import Podman
+        ctx = unit_ctx(Bash())
+        ctx.mounts.append(Mount("/alias", "symlink", "../target with spaces"))
+        argv = Podman().build_run_argv(ctx, ["readlink", "/alias"], tty=False)
+        self.assertFalse(any(":/alias" in arg for arg in argv))
+        self.assertEqual(argv[-5:], ["1", "/alias", "../target with spaces", "readlink", "/alias"])
+        self.assertIn("/usr/bin/python3", argv)
 
     def test_bwrap_sandbox_layer_has_no_machine_specific_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap
