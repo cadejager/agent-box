@@ -76,6 +76,7 @@ class Parse(unittest.TestCase):
         for kind in ("builtin", "host", "project"):
             c = parse(text, "f", "/h", kind)
             self.assertEqual((c.home, c.ro, c.hide), ("/h/h", [("/h/d", "/h/x")], ["/h/y"]))
+        self.assertEqual(parse('{"home":"~"}', "f", "/h/", "project").home, "/h")
 
     def test_old_string_entry_refused(self):
         with self.assertRaises(SystemExit) as cm:

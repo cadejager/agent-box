@@ -39,7 +39,7 @@ def _expand(value, path, key, home_dir):
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
     if value == "~":
-        return home_dir
+        return core.normpath(home_dir)
     if value.startswith("~/"):
         return core.normpath(home_dir.rstrip("/") + value[1:])
     if not value.startswith("/"):
