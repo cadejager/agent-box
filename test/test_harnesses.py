@@ -62,9 +62,10 @@ class AgentContract(unittest.TestCase):
         for cls in (Claude, Codex, Bash):
             self.assertEqual(cls().setup_args, ())
 
-    def test_opencode_standalone_by_default(self):
+    def test_default_args(self):
+        self.assertEqual(Codex().default_args, ("--no-daemon",))
         self.assertEqual(Opencode().default_args, ("--standalone",))
-        for cls in (Claude, Codex, Bash):
+        for cls in (Claude, Bash):
             self.assertEqual(cls().default_args, ())
 
 
