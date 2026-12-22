@@ -200,18 +200,11 @@ class Planner(unittest.TestCase):
         p = self.plan([M(f"{T}/nope", "ro", layer=SANDBOX, optional=True)])
         self.assertEqual((p.mounts, p.warnings), ([], []))
 
-    def test_missing_ro_over_a_lower_entry_is_refused(self):
-        T = self.T
-        with self.assertRaises(SystemExit) as cm:
-            self.plan([M("/x", "rw", src=f"{T}/src/proj", layer=HOST, origin="c.json"),
-                       M("/x", "ro", src=f"{T}/gone", layer=PROJECT, origin="p.json")])
-        self.assertIn(f"{T}/gone (p.json, project layer) does not exist", str(cm.exception.code))
-
     def test_missing_ro_over_a_lower_entry_whose_src_is_missing_too_is_dropped(self):
         T = self.T
         p = self.plan([M("/x", "ro", src=f"{T}/gone1", layer=HOST, origin="c.json"),
                        M("/x", "ro", src=f"{T}/gone2", layer=PROJECT, origin="p.json")])
-        self.assertEqual((p.mounts, len(p.warnings)), ([], 2))
+        self.assertEqual((p.mounts, len(p.warnings)), ([], 1))
 
     def test_missing_ro_over_a_missing_optional_sandbox_entry_is_dropped(self):
         T = self.T
@@ -315,6 +308,14 @@ class Planner(unittest.TestCase):
             self.plan([M(f"{T}/var", "rw", src=f"{T}/src/proj", layer=PROJECT),
                        M(f"{T}/var/lib/ca", "ro", src=f"{T}/hf", layer=SANDBOX)])
         self.assertIn("contains a symlink", str(cm.exception.code))
+
+    def test_missing_ro_over_a_lower_rw_mounts_neither(self):
+        T = self.T
+        p = self.plan([M("/x", "rw", src=f"{T}/src/proj", layer=HOST, origin="c.json"),
+                       M("/x", "ro", src=f"{T}/gone", layer=PROJECT, origin="p.json")])
+        self.assertEqual(p.mounts, [])
+        self.assertEqual(p.warnings,
+                         [f"{T}/gone (p.json, project layer) does not exist; skipping it"])
 
 
 class Tree(unittest.TestCase):

@@ -134,31 +134,21 @@ def _missing(e, own_roots):
     return e.src is not None and not os.path.exists(e.src) and not _under(e.src, own_roots)
 
 
-def _missing_sources(entries, own_roots, warnings):
-    """Drop optional entries whose source is missing, and ro ones (with a warning)
-    unless they would replace a lower entry at their dst; the rest are refused
-    later, if they win their path."""
-    kept = []
+def _check_sources(entries, own_roots, warnings):
+    """Entries whose source exists. A missing rw source is refused; a missing ro
+    one is dropped with a warning, an optional one silently."""
+    kept, errors = [], []
     for e in entries:
-        if not _missing(e, own_roots) or (not e.optional and (
-                e.kind == "rw" or _replaces_lower(e, entries, own_roots))):
+        if not _missing(e, own_roots):
             kept.append(e)
-        elif not e.optional:
+        elif e.optional:
+            continue
+        elif e.kind == "rw":
+            errors.append(f"{e.src} ({_who(e)}) does not exist")
+        else:
             warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
+    _fail(errors)
     return kept
-
-
-def _replaces_lower(e, entries, own_roots):
-    """A bind from a lower layer, with a source, is at `e`'s dst (dropping `e`
-    would expose it)."""
-    key = os.path.normpath(e.dst)
-    return any(o.layer < e.layer and os.path.normpath(o.dst) == key
-               and not _missing(o, own_roots) for o in entries)
-
-
-def _missing_winning_sources(entries, own_roots):
-    _fail([f"{e.src} ({_who(e)}) does not exist"
-           for e in entries if _missing(e, own_roots)])
 
 
 def _missing_mountpoints(entries, own_roots, create):
@@ -194,14 +184,12 @@ def sort_mounts(entries):
 
 def plan(entries, own_roots):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    drop missing optional/ro sources (not a ro one over a lower entry), keep the
-    highest layer per path, refuse a winning entry with a missing source, and list
+    keep the highest layer per path, check the sources of what is left, and list
     mountpoints to create. Blocks are checked separately (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
-    entries = _missing_sources(entries, own_roots, warnings)
     entries = _highest_per_path(entries, overrides)
-    _missing_winning_sources(entries, own_roots)
+    entries = _check_sources(entries, own_roots, warnings)
     _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
                 overrides=overrides)
