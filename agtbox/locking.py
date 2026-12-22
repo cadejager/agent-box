@@ -48,7 +48,7 @@ def launch_lock(path, project):
         except (OSError, ValueError, KeyError, TypeError):
             details = "owner information unavailable"
         raise SystemExit(
-            "Agent Box: OpenCode is already locked by another launch.\n"
+            "Agent Box: this project is already locked by another launch.\n"
             f"Owner: {details}\nLock file: {path}\n"
             "If the original run has stopped or its node is down, remove the lock "
             "and retry:\n"

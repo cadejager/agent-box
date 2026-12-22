@@ -8,9 +8,9 @@ if TYPE_CHECKING:
 
 @dataclass
 class RunContext:
-    harness: "Harness"
+    harness: "Optional[Harness]"   # None for `update`
     env: list                      # list[tuple[str, str]], mutable (prepare may append)
-    app_dir: str
+    project_dir: Optional[str] = None
     home: "Optional[Home]" = None
     mounts: list = field(default_factory=list)          # planned Mounts for a run, sorted
     install_mounts: list = field(default_factory=list)  # built-in + sandbox layers only

@@ -88,7 +88,7 @@ class Podman(Sandbox):
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
         pd += self.fmt_env(ctx.env)
-        pd += self.mount_args(ctx.mounts) + ["-w", ctx.app_dir]
+        pd += self.mount_args(ctx.mounts) + ["-w", ctx.project_dir]
         return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
 
     def install_machine(self):

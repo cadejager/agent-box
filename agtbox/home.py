@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from agtbox import core
 from agtbox.mounts import BUILTIN, Mount
+from agtbox.paths import ensure_home_dir
 
 # Fills in what /etc/skel has and the home lacks; -n never overwrites.
 SKEL_CMD = ["/bin/sh", "-c", 'if [ -d /etc/skel ]; then cp -an /etc/skel/. "$HOME"/; fi']
@@ -49,28 +50,6 @@ def ensure_private_tree(base, levels):
                 os.chmod(path, 0o700)  # defeat umask
                 continue
         check_private_dir(path, st)
-    return path
-
-
-def ensure_home_dir(root, rel, mode=0o777):
-    """Walk the home-relative `rel` from `root` one component at a time with lstat,
-    creating missing ones (`mode` on creation, umask applies). Refuse any component
-    that is a symlink or not a directory."""
-    path = root
-    for part in [p for p in rel.split("/") if p]:
-        path = os.path.join(path, part)
-        try:
-            st = os.lstat(path)
-        except FileNotFoundError:
-            try:
-                os.mkdir(path, mode)
-            except FileExistsError:
-                pass  # created concurrently: validated below like any other
-            st = os.lstat(path)
-        if stat.S_ISLNK(st.st_mode):
-            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
-        if not stat.S_ISDIR(st.st_mode):
-            raise SystemExit(f"Error: {path} is not a directory.")
     return path
 
 

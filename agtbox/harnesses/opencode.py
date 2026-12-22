@@ -39,7 +39,7 @@ class Opencode(Harness):
             return super().run(sandbox, ctx)
 
         projects = Path(ensure_home_dir(ctx.home.root, f"{DATA_DIR}/projects"))
-        pid = core.path_id(ctx.app_dir, "-")
+        pid = core.path_id(ctx.project_dir, "-")
         lock = projects / f"{pid}.lock"
 
         def stop(signum, frame):  # before Sandbox.wait forwards signals: release the lock
@@ -47,8 +47,8 @@ class Opencode(Harness):
 
         previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)}
         try:
-            with launch_lock(lock, ctx.app_dir):
-                core.replace_file(projects, f"{pid}.path", os.path.realpath(ctx.app_dir) + "\n")
+            with launch_lock(lock, ctx.project_dir):
+                core.replace_file(projects, f"{pid}.path", os.path.realpath(ctx.project_dir) + "\n")
                 ctx.env[:] = [(k, v) for k, v in ctx.env if k != "OPENCODE_DB"]
                 ctx.env.append(("OPENCODE_DB", f"projects/{pid}.db"))
                 print_status(f"Agent Box: OpenCode database: {projects / f'{pid}.db'}\n"

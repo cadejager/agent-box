@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import shutil
 import stat
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from agtbox import cli
+from agtbox.discovery import discover_harnesses
 from agtbox.home import Home
 
 
@@ -20,39 +22,69 @@ class CtrlC(unittest.TestCase):
 
 
 class Parser(unittest.TestCase):
-    def test_dynamic_choices_and_new_flags(self):
-        p = cli.build_parser(["bwrap", "podman"], ["bash", "claude"])
-        ns = p.parse_args(["-s", "bwrap", "-w", "/rw", "-r", "/ro", "-u", "claude"])
-        self.assertEqual(ns.sandbox, "bwrap")
-        self.assertEqual(ns.volumes, ["/rw"])
-        self.assertEqual(ns.ro_volumes, ["/ro"])
-        self.assertTrue(ns.update)
-        self.assertEqual(ns.harness, "claude")
-        ns = p.parse_args(["-x", "/a", "-x", "/b", "--print-mounts", "claude"])
-        self.assertEqual(ns.hides, ["/a", "/b"])
-        self.assertTrue(ns.print_mounts)
+    def parse(self, *args):
+        return cli.build_parser(["bwrap", "podman"], ["bash", "claude"]).parse_args(list(args))
 
-    def test_home_flag(self):
-        p = cli.build_parser(["bwrap"], ["claude"])
-        self.assertIsNone(p.parse_args(["claude"]).home)  # from the config layers
-        self.assertEqual(p.parse_args(["-H", "/x", "claude"]).home, "/x")
-        self.assertEqual(p.parse_args(["--home", "/y", "claude"]).home, "/y")
+    def exits(self, *args):
+        with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()), \
+                mock.patch("sys.stdout", io.StringIO()):
+            self.parse(*args)
+        return cm.exception.code
+
+    def test_commands_and_harnesses_do_not_collide(self):
+        self.assertTrue(set(cli.COMMANDS).isdisjoint(discover_harnesses()))
+
+    def test_harness_subparser_flags(self):
+        ns = self.parse("claude", "-s", "bwrap", "-p", "/x")
+        self.assertEqual((ns.command, ns.sandbox, ns.project), ("claude", "bwrap", "/x"))
+        self.assertEqual(self.parse("bash", "--project", "/y").project, "/y")
+        self.assertIsNone(self.parse("claude").project)
+
+    def test_config_flags(self):
+        ns = self.parse("config", "-w", "/a", "-w", "/b", "-r", "/c", "-x", "/d", "-H", "/h", "-y")
+        self.assertEqual((ns.rw, ns.ro, ns.hide, ns.home, ns.yes),
+                         (["/a", "/b"], ["/c"], ["/d"], "/h", True))
+        ns = self.parse("config", "-p", "/p", "-s", "bwrap")
+        self.assertEqual((ns.command, ns.project, ns.rw, ns.yes, ns.sandbox),
+                         ("config", "/p", [], False, "bwrap"))
+
+    def test_update_build_flags(self):
+        self.assertEqual(self.parse("update", "-s", "podman", "--home", "/h").home, "/h")
+        self.assertEqual(self.parse("build", "-s", "bwrap").sandbox, "bwrap")
+
+    def test_old_top_level_flags_are_gone(self):
+        for args in (["-a", "/x", "claude"], ["claude", "-w", "/x"], ["claude", "-u"],
+                     ["claude", "-b"], ["claude", "-H", "/h"], ["--print-mounts", "claude"],
+                     ["build", "-p", "/x"], ["update", "-p", "/x"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.exits(*args), 2)
+
+    def test_a_command_is_required_and_each_has_its_own_help(self):
+        self.assertEqual(self.exits(), 2)
+        for cmd in ("config", "claude", "update", "build"):
+            self.assertEqual(self.exits(cmd, "-h"), 0)
 
     def test_bad_sandbox_exits_2(self):
-        p = cli.build_parser(["bwrap"], ["claude"])
+        self.assertEqual(self.exits("claude", "-s", "nope"), 2)
+
+    def test_args_after_dashdash_only_for_a_harness(self):
         with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
-            p.parse_args(["-s", "nope", "claude"])
+            cli.main(["config", "--", "x"])
         self.assertEqual(cm.exception.code, 2)
 
 
 class SkeletonChmod(unittest.TestCase):
     def test_root_is_rechmodded_even_if_the_capture_raises(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         box, app = tmp / "box", tmp / "app"
         root = box / cli.core.ARCH        # the real home: the base's arch subdir
         app.mkdir()
         self.addCleanup(shutil.rmtree, Home(str(box)).tmp_dir, ignore_errors=True)
+        agent_box = tmp / ".agent-box"
+        (agent_box / "config").mkdir(parents=True)
+        Path(cli.config.project_path(str(app), str(agent_box))).write_text(
+            json.dumps({"home": str(box)}))
 
         class Fake:
             name, priority = "fake", 1
@@ -71,7 +103,6 @@ class SkeletonChmod(unittest.TestCase):
                 os.chmod(root, 0o755)  # cp -a copied /etc/skel's mode, then died
                 raise KeyboardInterrupt
 
-        agent_box = tmp / ".agent-box"
         old = os.umask(0o002)
         try:
             with mock.patch.object(cli, "discover_sandboxes", return_value={"fake": Fake}), \
@@ -79,7 +110,7 @@ class SkeletonChmod(unittest.TestCase):
                     mock.patch.object(cli.core, "HIDDEN_DIR", str(agent_box / "hidden-dir")), \
                     mock.patch.object(cli.core, "HIDDEN_FILE", str(agent_box / "hidden-file")), \
                     self.assertRaises(SystemExit) as cm:  # Ctrl-C -> exit 130
-                cli.main(["-H", str(box), "-a", str(app), "bash"])
+                cli.main(["bash", "-p", str(app)])
             self.assertEqual(cm.exception.code, 130)
         finally:
             os.umask(old)
