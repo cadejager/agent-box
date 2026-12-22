@@ -238,7 +238,14 @@ There is no replace or remove: edit the project file for that (`config` prints i
 Error: /home/you/data (mounted at ~/data, /home/you/.agent-box/config/…json) contains a symlink: /home/you/data
 ```
 
-Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with an error naming the file: remove the project file and run `config` again. Hides (`mounts.hide`) no longer exist: a file that still has the key, even with an empty list, is refused until you delete it.
+Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with an error naming the file: remove the project file and run `config` again.
+
+Hides (`mounts.hide`) no longer exist, and a file that still has the key is refused until you delete it. If the list is empty, just delete the key. Otherwise **check each path in it first**, because nothing hides it any more:
+
+1. Look for a mount or project that contains the path, in the host config and in every project config (a hide in the host config applied to all of them).
+2. Narrow that mount to the folders you need, or remove it. If it's the project itself, move the path out of the project.
+3. Add the path to `block` in the same file. Any mount or project that would still show it is then refused.
+4. Delete the `hide` key and run `config` to check the result.
 
 ### Config files
 
