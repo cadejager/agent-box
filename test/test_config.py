@@ -24,12 +24,12 @@ from agtbox.config import (
 class Parse(unittest.TestCase):
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
-        self.assertEqual((c.home, c.block, c.rw, c.ro, c.hide, c.env),
-                         (None, [], [], [], [], []))
+        self.assertEqual((c.home, c.block, c.rw, c.ro, c.env),
+                         (None, [], [], [], []))
 
     def test_skeleton_shape(self):
         self.assertEqual(SKELETON, {"home": "", "block": [],
-                                    "mounts": {"rw": [], "ro": [], "hide": []}, "env": []})
+                                    "mounts": {"rw": [], "ro": []}, "env": []})
 
     def test_env_parsed(self):
         c = parse('{"env":["A_1","B=x=y","C="]}', "f", "/h")
@@ -72,10 +72,10 @@ class Parse(unittest.TestCase):
             self.assertIn("mounts.rw", str(cm.exception.code))
 
     def test_tilde_allowed_everywhere(self):
-        text = '{"home":"~/h","mounts":{"ro":[{"dst":"~/d","src":"~/x"}],"hide":["~/y"]}}'
+        text = '{"home":"~/h","mounts":{"ro":[{"dst":"~/d","src":"~/x"}]}}'
         for kind in ("builtin", "host", "project"):
             c = parse(text, "f", "/h", kind)
-            self.assertEqual((c.home, c.ro, c.hide), ("/h/h", [("/h/d", "/h/x")], ["/h/y"]))
+            self.assertEqual((c.home, c.ro), ("/h/h", [("/h/d", "/h/x")]))
         self.assertEqual(parse('{"home":"~"}', "f", "/h/", "project").home, "/h")
 
     def test_old_string_entry_refused(self):
@@ -87,7 +87,7 @@ class Parse(unittest.TestCase):
         for text in ['{', '{"hom":""}', '{"mounts":{"block":[]}}', '{"mounts":{"rw":"x"}}',
                      '{"mounts":{"ro":["rel/path"]}}', '{"block":["/a*b"]}',
                      '{"block":["/a/*/b"]}', '{"home":3}', '[]', '{"mounts":[]}',
-                     '{"mounts":{"hide":[true]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
+                     '{"mounts":{"hide":[]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
                      '{"env":{}}', '{"env":"A"}', '{"env":[1]}', '{"env":["=x"]}',
                      '{"env":["1A"]}', '{"env":["A-B"]}', '{"env":["HOME"]}',
                      '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}',
@@ -157,9 +157,10 @@ class Load(unittest.TestCase):
         for b in ["/h", "/h/.agent-box", "/h/.agent-box/config.json", "/h/.agent-box/config/*",
                   "/h/.agent-box/passwd", "/h/.agent-box/group", "/run/*", "/var/run/*", "/proc/*"]:
             self.assertIn(b, c.block)
-        for h in ["/h/.ssh", "/h/.config/gh", "/h/.config/google-chrome", "/h/.mozilla",
-                  "/h/.local/share/keyrings", "/h/.lima"]:
-            self.assertIn(h, c.hide)
+        for b in ["/h/.config", "/h/.local/share", "/h/Library",
+                  "/h/Library/Application Support", "/h/snap"]:
+            self.assertIn(b, c.block)
+        self.assertFalse([b for b in c.block if "hidden-" in b])
         self.assertEqual((c.rw, c.ro), ([], []))
 
     def test_missing_builtin_is_an_error(self):
@@ -189,6 +190,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(default_home(builtin, ConfigFile(path="h", home=str(tmp / "link/h"))),
                          str(tmp / "real/h"))
         self.assertEqual(default_home(builtin, ConfigFile(path="h")), "/b/home")
+
 
 if __name__ == "__main__":
     unittest.main()

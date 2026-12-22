@@ -19,7 +19,6 @@ def layer_entries(files, home, sandbox, project_dir, skills_dir):
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
         entries += [mounts.Mount(dst, "rw", src, layer, f.path) for dst, src in f.rw]
         entries += [mounts.Mount(dst, "ro", src, layer, f.path) for dst, src in f.ro]
-        entries += [mounts.Mount(h, "hide", None, layer, f.path) for h in f.hide]
     entries.append(mounts.Mount(project_dir, "rw", project_dir, mounts.PROJECT_DIR, "project dir"))
     if skills_dir:
         entries.append(mounts.skill_mount(skills_dir))
@@ -42,7 +41,7 @@ def _fail(errors):
 
 def check_config(files, home_base, project_dir):
     """Blocks (project dir, home, every host/project src) and no symlink in the
-    home, a host/project src or an existing host/project hide."""
+    home or a host/project src."""
     user = [f for f in files if f.kind in ("host", "project")]
     project = files[2]
     requests = [(project_dir, "project dir"), (home_base, f"home, {project.path}")]
@@ -53,7 +52,6 @@ def check_config(files, home_base, project_dir):
     checks = [(home_base, "home", project.path)]
     for f in user:
         checks += [(src, f"mounted at {tilde(dst)}", f.path) for dst, src in f.rw + f.ro]
-        checks += [(h, "hidden", f.path) for h in f.hide if os.path.lexists(h)]
     errors = []
     for path, what, origin in checks:
         link = paths.first_symlink(path)
@@ -93,7 +91,7 @@ def own_roots(home):
 
 def plan_for(files, home, sandbox, project_dir, skills_dir):
     entries = layer_entries(files, home, sandbox, project_dir, skills_dir)
-    return entries, mounts.plan(entries, own_roots(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+    return entries, mounts.plan(entries, own_roots(home))
 
 
 def unconfigured(project_dir):
@@ -108,11 +106,10 @@ def no_home(pfile):
 
 def requested(ns):
     """The command line's entries, resolved: rw and ro as {"dst", "src"} (dst is
-    the path as typed, made absolute; src its realpath), hides and home realpath'd."""
+    the path as typed, made absolute; src its realpath), and the home realpath'd."""
     def entry(p):
         return {"dst": tilde(core.normpath(os.path.abspath(p))), "src": os.path.realpath(p)}
     return ([entry(p) for p in ns.rw], [entry(p) for p in ns.ro],
-            [os.path.realpath(p) for p in ns.hide],
             os.path.realpath(ns.home) if ns.home else None)
 
 
@@ -143,8 +140,8 @@ def run_config(ns, sandbox):
     pfile = config.project_path(project_dir, core.AGENT_BOX)
     exists = os.path.lexists(pfile)
     builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
-    rw, ro, hides, new_home = requested(ns)
-    changes = bool(rw or ro or hides or new_home) or not exists
+    rw, ro, new_home = requested(ns)
+    changes = bool(rw or ro or new_home) or not exists
 
     if exists:
         config.load(pfile, core.HOME, "project")  # refuse a bad file before editing it
@@ -159,7 +156,7 @@ def run_config(ns, sandbox):
     if not data.get("home"):
         sys.exit(no_home(pfile))
     m = data.setdefault("mounts", {})
-    for key, items in (("rw", rw), ("ro", ro), ("hide", hides)):
+    for key, items in (("rw", rw), ("ro", ro)):
         m[key] = list(m.get(key, [])) + items
 
     _fail([f"{e['src']} does not exist" for e in rw + ro if not os.path.exists(e["src"])])
@@ -176,9 +173,6 @@ def run_config(ns, sandbox):
             for e in items:
                 mark = "  (through a symlink)" if _expand(e["dst"]) != e["src"] else ""
                 print(f"  {kind}  {e['dst']} \u2192 {e['src']}{mark}", file=out)
-        for h in hides:
-            note = "" if os.path.lexists(h) else "  (does not exist yet; nothing is hidden until it does)"
-            print(f"  hide  {h}{note}", file=out)
         if data["home"] != old_home or not exists:
             print(f"  home: {data['home']}" if not exists
                   else f"  home: {old_home} \u2192 {data['home']}", file=out)

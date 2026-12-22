@@ -9,11 +9,10 @@ from agtbox import config, configure, core
 from agtbox.config import ConfigFile
 
 
-def files(rw=(), ro=(), hide=(), block=()):
+def files(rw=(), ro=(), block=()):
     builtin = ConfigFile(path="builtin.json", kind="builtin", block=list(block), exists=True)
     host = ConfigFile(path="host.json", kind="host", exists=False)
-    project = ConfigFile(path="p.json", kind="project", rw=list(rw), ro=list(ro),
-                         hide=list(hide), exists=True)
+    project = ConfigFile(path="p.json", kind="project", rw=list(rw), ro=list(ro), exists=True)
     return builtin, host, project
 
 
@@ -42,7 +41,7 @@ class CheckConfig(unittest.TestCase):
                       f"contains a symlink: {self.T / 'link'}", msg)
 
     def test_tilde_under_a_symlinked_home_refused(self):
-        project = config.parse('{"mounts":{"ro":[{"dst":"~/x","src":"~/x"}],"hide":["~"]}}',
+        project = config.parse('{"mounts":{"ro":[{"dst":"~/x","src":"~/x"}]}}',
                                "p.json", str(self.T / "link"), "project")
         msg = self.refused((files()[0], files()[1], project))
         self.assertIn(f"contains a symlink: {self.T / 'link'}", msg)
@@ -50,12 +49,6 @@ class CheckConfig(unittest.TestCase):
     def test_check_config_refuses_symlinked_home(self):
         msg = self.refused(files(), home=self.T / "link/box")
         self.assertIn("(home, p.json) contains a symlink", msg)
-
-    def test_check_config_refuses_symlinked_existing_hide(self):
-        (self.T / "real/secret").write_text("")
-        msg = self.refused(files(hide=[str(self.T / "link/secret")]))
-        self.assertIn("(hidden, p.json) contains a symlink", msg)
-        self.check(files(hide=[str(self.T / "link/missing")]))   # a missing hide: not walked
 
     def test_launch_check_leaves_a_hand_written_dst_over_a_system_mount(self):
         self.check(files(ro=[("/usr", str(self.T / "real"))]))
@@ -80,20 +73,20 @@ class Requested(unittest.TestCase):
         (T / "real").mkdir()
         (T / "h/link").symlink_to(T / "real")
         ns = SimpleNamespace(rw=[str(T / "h/link")], ro=[str(T / "real")],
-                             hide=[str(T / "h/link/x")], home=str(T / "h/link"))
+                             home=str(T / "h/link"))
         with mock.patch.object(core, "HOME", str(T / "h")):
-            rw, ro, hide, home = configure.requested(ns)
+            rw, ro, home = configure.requested(ns)
             self.assertEqual(configure.tilde(str(T / "h")), "~")
         self.assertEqual(rw, [{"dst": "~/link", "src": str(T / "real")}])
         self.assertEqual(ro, [{"dst": str(T / "real"), "src": str(T / "real")}])
-        self.assertEqual((hide, home), ([str(T / "real/x")], str(T / "real")))
+        self.assertEqual(home, str(T / "real"))
 
 
 class LayerEntries(unittest.TestCase):
     def test_no_sandbox_layer_when_sandbox_is_none(self):
         from agtbox.home import Home
         from agtbox.mounts import PROJECT, PROJECT_DIR, SANDBOX
-        fs = files(rw=[("/h/d", "/real/d")], hide=["/real/d/.env"])
+        fs = files(rw=[("/h/d", "/real/d")])
         entries = configure.layer_entries(fs, Home("/base"), None, "/proj", "")
         self.assertFalse([e for e in entries if e.layer == SANDBOX])
         self.assertIn(("/h/d", "rw", "/real/d", PROJECT), [(e.dst, e.kind, e.src, e.layer) for e in entries])

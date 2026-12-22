@@ -41,8 +41,6 @@ def build_parser(sandbox_names, harness_names):
                    help="mount PATH read-write (repeatable)")
     c.add_argument("-r", dest="ro", action="append", default=[], metavar="PATH",
                    help="mount PATH read-only (repeatable)")
-    c.add_argument("-x", dest="hide", action="append", default=[], metavar="PATH",
-                   help="hide PATH's contents inside the sandbox (repeatable)")
     c.add_argument("-y", dest="yes", action="store_true",
                    help="apply without asking for confirmation")
     return p
@@ -121,10 +119,9 @@ def _plan(files, project_dir, sandbox, skills_dir):
 
 
 def _install_plan(entries, home):
-    """The install's mounts: the built-in and sandbox layers only, no hides."""
-    return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)
-                        and e.kind != "hide"], configure.own_roots(home),
-                       core.HIDDEN_DIR, core.HIDDEN_FILE)
+    """The install's mounts: the built-in and sandbox layers only."""
+    return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)],
+                       configure.own_roots(home))
 
 
 def _launch(ns, extra, sandboxes, harnesses):
@@ -140,7 +137,6 @@ def _launch(ns, extra, sandboxes, harnesses):
     install = _install_plan(entries, home)
 
     core.ensure_agent_box()
-    core.ensure_placeholders()
     home.prepare(harness.skills_dir)
     for c in plan.create:
         paths.ensure_mountpoint(*c)

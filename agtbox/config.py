@@ -11,7 +11,7 @@ from agtbox import core
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
-SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}, "env": []}
+SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": []}, "env": []}
 TOP_KEYS = tuple(SKELETON)
 MOUNT_KEYS = tuple(SKELETON["mounts"])
 
@@ -24,7 +24,6 @@ class ConfigFile:
     block: list = field(default_factory=list)
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
-    hide: list = field(default_factory=list)
     env: list = field(default_factory=list)
     kind: str = "host"
     exists: bool = False
@@ -114,7 +113,6 @@ def parse(text, path, home_dir, kind="host"):
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
     c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir)
     c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir)
-    c.hide = _paths(mounts.get("hide", []), path, "mounts.hide", home_dir)
     c.env = _env(data.get("env", []), path)
     return c
 

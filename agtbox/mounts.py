@@ -1,6 +1,6 @@
 """The mount planner: one list of entries from every layer, checked against the
-block list, resolved (hides, layer precedence, missing paths) and sorted parent
-before child. Sandboxes only render the result."""
+block list, resolved (layer precedence, missing paths) and sorted parent before
+child. Sandboxes only render the result."""
 import os
 import sys
 import unicodedata
@@ -17,15 +17,14 @@ LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
 
 @dataclass(frozen=True)
 class Mount:
-    """One mount. kind: rw, ro, hide (planned into a ro bind of a placeholder,
-    hidden=True), dev, proc. origin: the config file or flag it came from."""
+    """One mount. kind: rw, ro, dev or proc. origin: the config file or flag it
+    came from."""
     dst: str
     kind: str
     src: Optional[str] = None
     layer: int = BUILTIN
     origin: str = ""
     optional: bool = False
-    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,11 +120,10 @@ def _nearest(entries, dst):
 
 
 def _same_layer_dupes(entries):
-    """Refuse a dst given twice in one layer; a hide (a host path) is compared
-    only with other hides."""
+    """Refuse a dst given twice in one layer."""
     seen, errors = {}, []
     for e in entries:
-        key = (e.layer, e.kind == "hide", os.path.normpath(e.dst))
+        key = (e.layer, os.path.normpath(e.dst))
         if key in seen:
             where = (seen[key].origin if seen[key].origin == e.origin
                      else f"{seen[key].origin} and {e.origin}")
@@ -135,66 +133,20 @@ def _same_layer_dupes(entries):
     _fail(errors)
 
 
-def _resolve_hides(entries, hidden_dir, hidden_file):
-    """A hide names a host object: a placeholder goes wherever a visible bind shows
-    it (bind.dst + its path below bind.src), unless a deeper bind shows something
-    else there. Built-in hides are realpath'd; a missing or unseen hide is skipped."""
-    binds = [e for e in entries if e.kind != "hide"]
-    visible = [b for b in _highest_per_path(binds) if b.kind in ("rw", "ro") and not b.hidden]
-    out, placed = list(binds), set()
-    for h in (e for e in entries if e.kind == "hide"):
-        path = _hide_path(h)
-        if not os.path.lexists(path):
-            continue
-        src = hidden_dir if os.path.isdir(path) and not os.path.islink(path) else hidden_file
-        for b in visible:
-            rel = rel_under(path, b.src)
-            if rel is None:
-                continue
-            place = os.path.normpath(os.path.join(b.dst, *rel))
-            if _nearest(visible, place) is b and (place, h.layer) not in placed:
-                placed.add((place, h.layer))  # two hides of one object: one placeholder
-                out.append(Mount(dst=place, kind="ro", src=src, layer=h.layer,
-                                 origin=h.origin, hidden=True))
-    return out
-
-
-def _hide_path(h):
-    """A hide's host path: built-in hides realpath'd, the others as configured."""
-    return os.path.realpath(h.dst) if h.layer == BUILTIN else os.path.normpath(h.dst)
-
-
-def _highest_per_path(entries, overrides=None):
-    """Keep the highest layer per dst (a hide beats a bind in its own layer);
-    record in `overrides` the highest entry each winner replaced."""
+def _highest_per_path(entries, overrides):
+    """Keep the highest layer per dst; record in `overrides` the highest entry
+    each winner replaced."""
     best, losers = {}, {}
     for e in entries:
         key = os.path.normpath(e.dst)
-        if key not in best or e.layer > best[key].layer or (
-                e.layer == best[key].layer and e.hidden and not best[key].hidden):
+        if key not in best or e.layer > best[key].layer:
             if key in best:
                 losers[key] = best[key]
             best[key] = e
         elif key not in losers or e.layer > losers[key].layer:
             losers[key] = e
-    if overrides is not None:
-        overrides.update(losers)
+    overrides.update(losers)
     return [e for e in entries if best[os.path.normpath(e.dst)] is e]
-
-
-def _nothing_inside_hides(entries):
-    """Drop a hide inside another hide; refuse any other entry inside one."""
-    hides = [e for e in entries if e.hidden]
-    entries = [e for e in entries
-               if not (e.hidden and any(is_within(e.dst, h.dst) for h in hides))]
-    errors = []
-    for h in (e for e in entries if e.hidden):
-        for e in entries:
-            if is_within(e.dst, h.dst):
-                errors.append(f"{e.dst} ({_who(e)}) is inside the hidden {h.dst} ({_who(h)}); "
-                              f"mount {h.dst} itself to override the hide")
-    _fail(errors)
-    return entries
 
 
 def _missing(e, own_roots):
@@ -220,16 +172,16 @@ def _replaces_lower(e, entries, own_roots):
     """A bind from a lower layer, with a source, is at `e`'s dst (dropping `e`
     would expose it)."""
     key = os.path.normpath(e.dst)
-    return any(o.kind != "hide" and o.layer < e.layer and os.path.normpath(o.dst) == key
+    return any(o.layer < e.layer and os.path.normpath(o.dst) == key
                and not _missing(o, own_roots) for o in entries)
 
 
 def _missing_winning_sources(entries, own_roots):
     _fail([f"{e.src} ({_who(e)}) does not exist"
-           for e in entries if not e.hidden and _missing(e, own_roots)])
+           for e in entries if _missing(e, own_roots)])
 
 
-def _missing_mountpoints(entries, own_roots, hidden_dir, create):
+def _missing_mountpoints(entries, own_roots, create):
     """Each mount's mountpoint on the host, inside its nearest parent bind, walked
     with lstat (no symlinks; a sandbox mount inside another sandbox mount is not
     walked).
@@ -243,10 +195,8 @@ def _missing_mountpoints(entries, own_roots, hidden_dir, create):
             continue
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
-        if e.hidden:
-            is_dir = e.src == hidden_dir
-        else:  # a missing source here is Agent Box's own, created as a dir
-            is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
+        # a missing source here is Agent Box's own, created as a dir
+        is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
         if paths.walk(parent.src, rel, f"mountpoint for {e.dst}"):
             continue
         if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
@@ -262,20 +212,17 @@ def sort_mounts(entries):
     return sorted(entries, key=lambda m: [p for p in os.path.normpath(m.dst).split("/") if p])
 
 
-def plan(entries, own_roots, hidden_dir, hidden_file):
+def plan(entries, own_roots):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    drop missing optional/ro sources (not a ro one over a lower entry), turn hides
-    into placeholder binds, keep the highest layer per path, refuse a winning entry
-    with a missing source and entries inside a hide, and list mountpoints to create. Blocks are checked
-    separately (check_blocks)."""
+    drop missing optional/ro sources (not a ro one over a lower entry), keep the
+    highest layer per path, refuse a winning entry with a missing source, and list
+    mountpoints to create. Blocks are checked separately (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
     entries = _missing_sources(entries, own_roots, warnings)
-    entries = _resolve_hides(entries, hidden_dir, hidden_file)
     entries = _highest_per_path(entries, overrides)
     _missing_winning_sources(entries, own_roots)
-    entries = _nothing_inside_hides(entries)
-    _missing_mountpoints(entries, own_roots, hidden_dir, create)
+    _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
                 overrides=overrides)
 
@@ -293,16 +240,12 @@ def print_tree(p, home_dir, out):
         while stack and not is_within(m.dst, stack[-1].dst):
             stack.pop()
         name = os.path.relpath(m.dst, stack[-1].dst) if stack else m.dst
-        if m.hidden:
-            kind, src = f"hide ({'dir' if m.src.endswith('-dir') else 'file'})", ""
-        else:
-            kind = m.kind
-            src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
+        src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
         layer = LAYER_NAMES[m.layer]
         old = p.overrides.get(os.path.normpath(m.dst))
         if old is not None:
-            layer += f"  [overrides {LAYER_NAMES[old.layer]} {'hide' if old.hidden else old.kind}]"
-        rows.append(("  " * len(stack) + name, kind, src, layer))
+            layer += f"  [overrides {LAYER_NAMES[old.layer]} {old.kind}]"
+        rows.append(("  " * len(stack) + name, m.kind, src, layer))
         stack.append(m)
     widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
     for r in rows:
