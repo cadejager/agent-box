@@ -9,9 +9,13 @@ def _parts(rel):
     return [p for p in rel.split("/") if p]
 
 
+def _described(path, what):
+    return f"{path} ({what})" if what else path
+
+
 def refuse_link(path, link, what=""):
     """Exit: `path` (described by `what`) has the symlink `link` in it."""
-    raise SystemExit(f"Error: {path}{f' ({what})' if what else ''} contains a symlink: {link}")
+    raise SystemExit(f"Error: {_described(path, what)} contains a symlink: {link}")
 
 
 def walk(root, rel, what="", create=False, mode=0o777):
@@ -26,7 +30,8 @@ def walk(root, rel, what="", create=False, mode=0o777):
         try:
             st = os.lstat(path)
         except NotADirectoryError:
-            raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
+            raise SystemExit(f"Error: {_described(os.path.join(root, rel), what)}: "
+                             f"{os.path.dirname(path)} is not a directory.") from None
         except FileNotFoundError:
             if not create:
                 return False

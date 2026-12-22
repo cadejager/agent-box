@@ -1,7 +1,7 @@
 # TODO — roadmap
 
 Five pieces of work left (the harnesses rename, the Agent Box home dir, mount
-ordering + hide + block + JSON config layers, and env in the config layers are
+ordering + block + JSON config layers, and env in the config layers are
 done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
 **open** still needs a decision with Chris before planning. Check the code

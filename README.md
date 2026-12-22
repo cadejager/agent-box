@@ -40,7 +40,7 @@ agtbox.py -h
 agtbox.py <harness> [-h] [-s SANDBOX] [-p DIR] [-- HARNESS_ARGS...]
 agtbox.py update    [-h] [-s SANDBOX] [-H HOME]
 agtbox.py build     [-h] [-s SANDBOX]
-agtbox.py config    [-h] [-s SANDBOX] [-p DIR] [-H HOME] [-w PATH]... [-r PATH]... [-x PATH]... [-y]
+agtbox.py config    [-h] [-s SANDBOX] [-p DIR] [-H HOME] [-w PATH]... [-r PATH]... [-y]
 ```
 
 The harness or command comes **first**, its flags after it; each has its own `-h`. To pass arguments to the harness, put them **after a `--` separator** — everything after `--` is forwarded verbatim (the same convention as `cargo run --`, `kubectl exec --`, `env`). A bare `agtbox.py <harness>` needs no `--`. Run `agtbox.py <harness> -- --help` for a harness's own help.
@@ -216,7 +216,7 @@ Every mount comes from one of six **layers**, lowest first:
 
 A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only), and `config` flags every such override with what it replaced (`[overrides project dir rw]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error.
 
-**Missing sources.** Overrides are settled first, then the source of each remaining mount is checked. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only). The mount it replaced isn't brought back: if a project makes a host's read-write `/data` read-only and its own source is missing, `/data` isn't mounted at all.
+**Missing sources.** Overrides are settled first, then the source of each remaining mount is checked. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only). The mount it replaced isn't brought back: if a project makes a host's read-write `/data` read-only and its own source is missing, neither is mounted at `/data`. If a parent folder is mounted too, that folder's own contents show there, writable if the parent is.
 
 **No read-only inside read-write.** A read-only mount is refused when its host path is at or inside anything mounted read-write, including the project and the Agent Box home. It wouldn't hold: the agent could rename a folder above it, and find the same files writable under the new name on the next launch. Only host paths count, so a read-only mount that *appears* inside the sandbox's `$HOME` is fine. It also means that a host config with a read-only `/data/ref` stops a project at `/data` from launching, since that project would make it writable. The other way round, a writable project inside a read-only folder, works.
 
@@ -317,7 +317,7 @@ Blocking a path refuses mounting **it or anything above it** (the project, every
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
 
-So `-r ~/.config` is refused, but `-r ~/.config/nvim` works, and so does `-r ~/.config/gh`: naming a path is taken as meaning it. The same goes for `~/.ssh`, `~/.aws` and the like, which only a mount that names them can show, since `~` itself is blocked.
+So `-r ~/.config` is refused, but `-r ~/.config/nvim` works, and so does `-r ~/.config/gh`: naming a path is taken as meaning it. The same goes for `~/.ssh`, `~/.aws` and the like, which only a mount that names them can show, since `~` itself is blocked. The exception is a symlink: if `~/.ssh` points into `~/dotfiles`, mounting `~/dotfiles` shows the keys. Add such a folder to `block` in your host config.
 
 ## Pointing an agent at a local model
 

@@ -630,7 +630,7 @@ class ConfigLayers(LauncherTest):
         self.configure(home=box, ro=[other])
         rc, argv, err = self.launch("bash", "-s", "bwrap")
         self.assertEqual(rc, 0, err)
-        self.assertIn("does not exist; skipping it", err)
+        self.assertIn("does not exist; not mounting ", err)
         self.assertNoArg(argv, str(other))
 
     def test_host_config_adds_ro_mount_and_missing_ro_warns(self):
@@ -639,7 +639,7 @@ class ConfigLayers(LauncherTest):
         rc, argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 0, err)
         self.assertBind(argv, "--ro-bind", self.ro, self.ro)
-        self.assertIn("does not exist; skipping it", err)
+        self.assertIn("does not exist; not mounting ", err)
         self.assertNoArg(argv, str(self.tmp / "missing"))
 
     def test_missing_rw_errors(self):

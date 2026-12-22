@@ -42,7 +42,9 @@ class WalkFromRoot(PathsTest):
 
     def test_path_under_a_file_refused(self):
         (self.tmp / "f").write_text("")
-        self.assertRefused("is not a directory", paths.walk, "/", str(self.tmp / "f/x"))
+        p = str(self.tmp / "f/x")
+        self.assertRefused(f"Error: {p} (w): {self.tmp / 'f'} is not a directory.",
+                           paths.walk, "/", p, "w")
 
 
 class MountpointExists(PathsTest):

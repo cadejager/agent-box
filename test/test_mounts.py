@@ -196,7 +196,7 @@ class Planner(unittest.TestCase):
         self.assertIn("does not exist", str(cm.exception.code))
         p = self.plan([M(f"{T}/nope", "ro", layer=HOST, origin="c.json")])
         self.assertEqual(p.mounts, [])
-        self.assertIn("does not exist; skipping it", p.warnings[0])
+        self.assertIn(f"does not exist; not mounting {T}/nope", p.warnings[0])
         p = self.plan([M(f"{T}/nope", "ro", layer=SANDBOX, optional=True)])
         self.assertEqual((p.mounts, p.warnings), ([], []))
 
@@ -315,7 +315,7 @@ class Planner(unittest.TestCase):
                        M("/x", "ro", src=f"{T}/gone", layer=PROJECT, origin="p.json")])
         self.assertEqual(p.mounts, [])
         self.assertEqual(p.warnings,
-                         [f"{T}/gone (p.json, project layer) does not exist; skipping it"])
+                         [f"{T}/gone (p.json, project layer) does not exist; not mounting /x"])
 
     def test_ro_inside_rw_on_the_host_is_refused(self):
         T = self.T

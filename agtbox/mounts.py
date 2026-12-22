@@ -140,7 +140,7 @@ def _check_sources(entries, own_roots, warnings):
         elif e.kind == "rw":
             errors.append(f"{e.src} ({_who(e)}) does not exist")
         else:
-            warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
+            warnings.append(f"{e.src} ({_who(e)}) does not exist; not mounting {e.dst}")
     core.refuse(errors)
     return kept
 
@@ -150,9 +150,9 @@ def _no_ro_inside_rw(entries):
     the sandbox could change it there."""
     rw = [e for e in entries if e.kind == "rw"]
     core.refuse([f"{e.src} ({_who(e)}) is read-only but inside {w.src}, "
-           f"mounted read-write ({_who(w)})"
-           for e in entries if e.kind == "ro" and e.layer in (HOST, PROJECT)
-           for w in rw if paths.at_or_inside(e.src, w.src)])
+                 f"mounted read-write ({_who(w)})"
+                 for e in entries if e.kind == "ro" and e.layer in (HOST, PROJECT)
+                 for w in rw if paths.at_or_inside(e.src, w.src)])
 
 
 def _missing_mountpoints(entries, own_roots, create):
