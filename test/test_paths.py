@@ -129,7 +129,7 @@ class AtOrInside(PathsTest):
     def test_two_names_for_one_directory_match(self):
         # What a case-insensitive filesystem reports for ~/library and ~/Library.
         for d in ("Library", "library"):
-            (self.tmp / d / "x").mkdir(parents=True)
+            (self.tmp / d / "x").mkdir(parents=True, exist_ok=True)
         real = os.path.samefile
         with mock.patch.object(paths.os.path, "samefile",
                                side_effect=lambda a, b: real(a, b) or a.lower() == b.lower()):

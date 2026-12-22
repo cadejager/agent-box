@@ -114,30 +114,20 @@ class Load(unittest.TestCase):
         f.write_text("{}")
         self.assertTrue(load(str(f), "/h", "host").exists)
 
-    def test_concurrent_creation_never_reads_a_partial_file(self):
-        import threading
-        files = [str(self.tmp / f"c{i}.json") for i in range(150)]
-        errors = []
+    def test_config_file_is_complete_before_it_replaces_the_old_one(self):
+        f = self.tmp / "c.json"
+        f.write_text("old")
+        real, seen = os.replace, []
 
-        def worker(barrier):
-            barrier.wait()
-            for f in files:
-                core.replace_file(os.path.dirname(f), os.path.basename(f),
-                                  to_text(SKELETON), 0o600)
-                try:
-                    load(f, "/h", "host")
-                except SystemExit as e:
-                    errors.append(str(e.code))
+        def replace(src, dst):
+            seen.append((f.read_text(), Path(src).read_text(), stat.S_IMODE(os.stat(src).st_mode)))
+            real(src, dst)
 
-        barrier = threading.Barrier(6)
-        threads = [threading.Thread(target=worker, args=(barrier,)) for _ in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual(errors, [])
-        self.assertEqual({stat.S_IMODE(os.stat(f).st_mode) for f in files}, {0o600})
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(os.path.basename(f) for f in files))
+        with mock.patch.object(core.os, "replace", replace):
+            core.replace_file(str(self.tmp), "c.json", to_text(SKELETON), 0o600)
+        self.assertEqual(seen, [("old", to_text(SKELETON), 0o600)])
+        self.assertEqual(f.read_text(), to_text(SKELETON))
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])
 
     def test_builtin_config_is_valid_and_has_spec_entries(self):
         c = load(BUILTIN_PATH, "/h", "builtin")
@@ -146,7 +136,8 @@ class Load(unittest.TestCase):
                   "/h/.agent-box/passwd", "/h/.agent-box/group", "/run/*", "/var/run/*", "/proc/*"]:
             self.assertIn(b, c.block)
         for b in ["/h/.config", "/h/.local/share", "/h/Library",
-                  "/h/Library/Application Support", "/h/snap"]:
+                  "/h/Library/Application Support", "/h/Library/Application Support/Google",
+                  "/h/.docker", "/h/snap"]:
             self.assertIn(b, c.block)
         self.assertFalse([b for b in c.block if "hidden-" in b])
         self.assertEqual((c.rw, c.ro), ([], []))

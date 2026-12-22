@@ -821,18 +821,20 @@ class ConfigLayers(LauncherTest):
                 self.assertIn("unknown key 'hide'", err)
 
     def test_mixed_credential_folders_are_blocked_but_named_paths_inside_are_not(self):
-        for d in (".config/gh", ".local/share/fonts", "snap/tool",
-                  "Library/Application Support/Tool"):
+        for d in (".config/gh", ".local/share/fonts", "snap/tool", ".docker/cli-plugins",
+                  "Library/Application Support/Tool",
+                  "Library/Application Support/Google/Tool"):
             (self.home / d).mkdir(parents=True)
-        for d in (".config", ".local", ".local/share", "snap", "Library",
-                  "Library/Application Support"):
+        for d in (".config", ".local", ".local/share", "snap", ".docker", "Library",
+                  "Library/Application Support", "Library/Application Support/Google"):
             with self.subTest(refused=d):
                 self.configure(ro=[self.home / d])
                 rc, argv, err = self.launch("claude", "-s", "bwrap")
                 self.assertEqual((rc, argv), (1, []), err)
                 self.assertIn("refusing to mount", err)
-        for d in (".config/gh", ".local/share/fonts", "snap/tool",
-                  "Library/Application Support/Tool"):
+        for d in (".config/gh", ".local/share/fonts", "snap/tool", ".docker/cli-plugins",
+                  "Library/Application Support/Tool",
+                  "Library/Application Support/Google/Tool"):
             with self.subTest(allowed=d):
                 self.configure(ro=[self.home / d])
                 rc, argv, err = self.launch("claude", "-s", "bwrap")

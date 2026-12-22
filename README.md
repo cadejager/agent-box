@@ -311,8 +311,9 @@ Blocking a path refuses mounting **it or anything above it** (the project, every
 | `~/.agent-box/passwd`, `~/.agent-box/group` | the bwrap identity files: a writable one would change `/etc/passwd` in every running bwrap sandbox |
 | `~/.config` | `gh`, `glab` and `gcloud` tokens and browser profiles sit among ordinary settings |
 | `~/.local/share` (so `~/.local` too) | keyrings, the KDE wallet, container storage |
-| `~/Library`, `~/Library/Application Support` | macOS keychains, cookies and browser profiles |
+| `~/Library`, `~/Library/Application Support`, `~/Library/Application Support/Google` | macOS keychains, cookies and browser profiles |
 | `~/snap` | Firefox and Chromium profiles |
+| `~/.docker` | registry logins and the Docker Desktop socket |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |

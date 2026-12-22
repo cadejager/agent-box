@@ -11,6 +11,8 @@
     "~/.local/share",
     "~/Library",
     "~/Library/Application Support",
+    "~/Library/Application Support/Google",
+    "~/.docker",
     "~/snap",
     "/run/*",
     "/var/run/*",
