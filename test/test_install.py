@@ -17,9 +17,12 @@ class InstallScript(unittest.TestCase):
         # and no other test would notice.
         # `bash -n` parses without executing (no network/downloads).
         bash = shutil.which("bash") or "/bin/bash"
-        r = subprocess.run([bash, "-n", "-c", install.install_script("x86_64")],
-                           capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        for arch in ("x86_64", "aarch64"):
+            script = install.install_script(arch)
+            self.assertNotIn("@CONSTS@", script)
+            self.assertNotIn("@CALLS@", script)
+            r = subprocess.run([bash, "-n", "-c", script], check=False, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_aux_tools_best_effort_and_stamp_last(self):
         s = install.install_script("x86_64")
@@ -27,7 +30,7 @@ class InstallScript(unittest.TestCase):
             self.assertIn(f"install_tool {tool} optional bins", s)
         self.assertIn("install_tool node required tree", s)
         self.assertLess(s.index("install_tool glab"),
-                        s.index('date > "${AGT_STAMP}"'))
+                        s.index('mv -f -- "${stamp_tmp}" "${AGT_STAMP}"'))
 
     def test_core_block_is_gated_and_npm_always_runs(self):
         s = install.install_script("x86_64")
@@ -39,7 +42,7 @@ class InstallScript(unittest.TestCase):
     def test_script_uses_prefix_and_stamp_not_tools(self):
         s = install.install_script("aarch64")
         self.assertNotIn("AGT_TOOLS", s)
-        self.assertIn('date > "${AGT_STAMP}"', s)
+        self.assertIn('mv -f -- "${stamp_tmp}" "${AGT_STAMP}"', s)
         self.assertIn('"${AGT_PREFIX}/bin/npm"', s)
 
 
@@ -217,7 +220,55 @@ class SkipPathEndToEnd(unittest.TestCase):
         self.assertIn("ERROR -- node install failed", r.stderr)
         self.assertFalse((tools.parent / "lib" / "agent-box.stamp").exists())
 
-    def _run(self, make_stubs):
+    def test_failed_refresh_invalidates_old_stamp_and_next_launch_retries(self):
+        from types import SimpleNamespace
+
+        from agtbox import core
+        from agtbox.harnesses.claude import Claude
+
+        def stubs(tmp):
+            stub = self._stub_dir(tmp)
+            (stub / "curl").write_text("#!/bin/sh\nexit 7\n")
+            (tmp / "lib").mkdir()
+            (tmp / "lib/agent-box.stamp").write_text("old")
+            return stub
+        r, tools = self._run(stubs)
+        self.assertNotEqual(r.returncode, 0)
+        stamp = tools.parent / "lib/agent-box.stamp"
+        self.assertFalse(stamp.exists())
+        home = SimpleNamespace(root=str(tools), host_path=lambda p: stamp if p == core.STAMP else tools)
+        ctx = SimpleNamespace(home=home, harness=Claude(), env=[])
+        sandbox = mock.Mock()
+        sandbox.install_machine.return_value = "x86_64"
+        with mock.patch("sys.stderr", io.StringIO()):
+            install.ensure_tools(ctx, sandbox)
+        self.assertEqual(dict(sandbox.install.call_args.args[2])["AGT_DO_CORE"], "1")
+
+    def test_cannot_remove_stamp_stops_before_node(self):
+        def stubs(tmp):
+            (tmp / "lib/agent-box.stamp").mkdir(parents=True)
+            return self._stub_dir(tmp)
+        r, _ = self._run(stubs)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("installing node", r.stderr)
+
+    def test_npm_failure_preserves_core_stamp(self):
+        def stubs(tmp):
+            (tmp / "lib").mkdir()
+            (tmp / "lib/agent-box.stamp").write_text("old")
+            npm = tmp / "prefix/bin/npm"
+            npm.parent.mkdir(parents=True)
+            npm.write_text("#!/bin/sh\nexit 8\n")
+            npm.chmod(0o755)
+            return self._stub_dir(tmp)
+        for do_core in ("0", "1"):
+            r, tools = self._run(stubs, AGT_DO_CORE=do_core, AGT_NPM_PKGS="fake")
+            self.assertEqual(r.returncode, 8, r.stderr)
+            stamp = (tools.parent / "lib/agent-box.stamp").read_text()
+            self.assertTrue(stamp)
+            self.assertEqual(stamp == "old", do_core == "0")
+
+    def _run(self, make_stubs, **overrides):
         bash = shutil.which("bash") or "/bin/bash"
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -229,7 +280,7 @@ class SkipPathEndToEnd(unittest.TestCase):
                "AGT_PREFIX": str(tools),
                "AGT_STAMP": str(tmp / "lib" / "agent-box.stamp"),
                "AGT_NPM_PKGS": "",
-               "AGT_DO_CORE": "1"}
+               "AGT_DO_CORE": "1", **overrides}
         r = subprocess.run([bash, "-c", install.install_script("x86_64")],
                            capture_output=True, text=True, env=env, check=False)
         return r, tools

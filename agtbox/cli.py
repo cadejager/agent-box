@@ -117,6 +117,12 @@ def _plan(files, project_dir, sandbox, skills_dir):
     return home, configure.plan_for(files, home, sandbox, project_dir, skills_dir)
 
 
+def _prepare_storage(home, plan):
+    core.ensure_agent_box()
+    home.prepare()
+    plan.prepare_mountpoints()
+
+
 def _launch(ns, extra, sandboxes, harnesses):
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     harness = harnesses[ns.command]()
@@ -129,9 +135,7 @@ def _launch(ns, extra, sandboxes, harnesses):
         print(f"Agent Box: warning: {w}", file=sys.stderr)
     install = configure.install_plan(home, sandbox)
 
-    core.ensure_agent_box()
-    home.prepare()
-    plan.prepare_mountpoints()
+    _prepare_storage(home, plan)
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
@@ -156,9 +160,7 @@ def _update(ns, sandboxes, harnesses):
     print(f"Agent Box: updating the toolchain in {home.root}", file=sys.stderr)
     install = configure.install_plan(home, sandbox)
 
-    core.ensure_agent_box()
-    home.prepare()
-    install.prepare_mountpoints()
+    _prepare_storage(home, install)
     ctx = RunContext(harness=None, env=core.resolve_env(files), home=home,
                      install_mounts=install.mounts)
     sandbox.prepare(ctx)
