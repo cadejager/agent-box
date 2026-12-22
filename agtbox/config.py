@@ -4,7 +4,6 @@ All three have the same shape; see SKELETON."""
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Optional
 
 from agtbox import core
 
@@ -19,7 +18,7 @@ MOUNT_KEYS = tuple(SKELETON["mounts"])
 class ConfigFile:
     """One parsed layer. rw/ro: (dst, src) pairs; kind: builtin, host or project."""
     path: str
-    home: Optional[str] = None
+    home: str | None = None
     block: list = field(default_factory=list)
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
@@ -36,6 +35,8 @@ def _expand(value, path, key, home_dir):
     """Absolute, `~` or `~/...`; `~` expands to home_dir."""
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
+    if "\0" in value:
+        _fail(path, f"{key}: path contains a null byte")
     full = core.expand_tilde(value, home_dir)
     if not full.startswith("/"):
         _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
@@ -82,11 +83,27 @@ def _env(value, path):
     return value
 
 
-def parse(text, path, home_dir, kind="host"):
+def _unique_keys(pairs):
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError(f"duplicate key {key!r}")
+        data[key] = value
+    return data
+
+
+def _decode(text, path):
     try:
-        data = json.loads(text)
+        return json.loads(text, object_pairs_hook=_unique_keys)
     except ValueError as e:
         _fail(path, f"not valid JSON ({e})")
+
+
+def parse(text, path, home_dir, kind="host"):
+    return validate(_decode(text, path), path, home_dir, kind)
+
+
+def validate(data, path, home_dir, kind):
     if not isinstance(data, dict):
         _fail(path, "expected a JSON object")
     for k in data:
@@ -117,16 +134,22 @@ def to_text(data):
     return json.dumps(data, indent=2) + "\n"
 
 
+def read_data(path):
+    """Read the original object once, preserving spelling for config edits."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return _decode(f.read(), path)
+    except OSError as e:
+        _fail(path, f"can't read it ({e.strerror})")
+    except UnicodeDecodeError:
+        _fail(path, "expected UTF-8")
+
+
 def load(path, home_dir, kind):
     """A missing file reads as an empty layer (exists=False); nothing is created."""
     if not os.path.lexists(path):
         return ConfigFile(path=path, kind=kind)
-    try:
-        with open(path) as f:
-            text = f.read()
-    except OSError as e:
-        _fail(path, f"can't read it ({e.strerror})")
-    return parse(text, path, home_dir, kind)
+    return validate(read_data(path), path, home_dir, kind)
 
 
 def host_path(agent_box):

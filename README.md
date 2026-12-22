@@ -14,7 +14,7 @@ The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin sh
 ## Requirements
 
 - **A sandbox:** either **bubblewrap** (`bwrap`) + **unprivileged user namespaces** — the default on most modern Linux, no root/setuid (Debian/Ubuntu: `apt install bubblewrap`) — **or podman** (used automatically when bwrap is absent, e.g. on **macOS**: `brew install podman && podman machine init && podman machine start`). The launcher prefers bwrap when present; force one with `-s bwrap|podman`.
-- **python3** — the launcher itself is a Python 3 script (stdlib only, no third-party packages). Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under podman those come from the image, so the host needs only podman + python3.
+- **Python 3.13 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under podman those come from the image, so the host needs only podman + python3.
 - Everything else — node, `uv`, and the harness CLIs — is **installed automatically on first run** into the Agent Box home, under `~/.local` (the same toolchain for both sandboxes), with `uv`, `gh`, and `glab` fetched from their GitHub/GitLab release tarballs. Local-model *serving* is out of scope (run e.g. [LM Studio](https://lmstudio.ai) separately and point an agent at it; see below).
 
 ## Quick start
@@ -194,13 +194,13 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   config.json                        host config (skeleton written by the first config)
   config/<dir>_<hash>.json           per-project config, one per project dir
 
-<home>/<arch>/                       any home, default or -H; both levels mode 0700
+<home>/<arch>/                       any home, default or -H; both levels created 0700
   .bashrc, .profile, …               from /etc/skel (missing files only)
   .claude/, .claude.json, .codex/,   harness config + logins, at native paths
   .pi/, .config/opencode/, …
   .config/git/, .config/gh/,         git / gh / glab, natively
   .config/glab-cli/
-  .ssh/                              mode 0700; keys + known_hosts for git push
+  .ssh/                              created 0700; keys + known_hosts for git push
   .local/share/opencode/             OpenCode DB(s), repos, logs
   .local/state/…                     harness state
   .local/bin/, .local/lib/, .cache/  toolchain and caches, at their native paths
@@ -210,7 +210,7 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 
 `<home-id>` is the home folder's name + `_` + 12 hex of the SHA-256 of its real path (default home: `home_<hash>`). It names the home you configured, not its `<arch>` subdirectory, so `/tmp` is shared by all of that home's arches.
 
-- **One home per arch.** The home you configure (the project config's `home`, set by `config`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Both the home you configure and its arch dir must be private to you (not a symlink, not owned by someone else, not group/world-writable).
+- **One home per arch.** The home you configure (the project config's `home`, set by `config`) holds one complete home per CPU architecture, in `<home>/<arch>` (`x86_64`, `aarch64`; macOS's `arm64` counts as `aarch64`). Only this machine's arch dir is mounted. On a filesystem shared by machines of different architectures (e.g. an HPC cluster), each arch has its own toolchain, caches, config, logins and sessions, so you log in once per arch, and the first run on each new arch does its own one-time install. Existing base and arch directories must be real directories owned by you without group or world write permissions. Each launch restores the arch directory to 0700 after the skeleton copy. An existing `.ssh` must be a real directory and keeps its current permissions.
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
 - **Mounting paths under your home.** A project or mount whose path is under `$HOME` is mounted at that path *inside the Agent Box home*. New directory mountpoints are writable (0700) and file mountpoints start empty (0400). Mountpoints are never deleted, so after you remove a mount, anything written to its leftover directory lands in the Agent Box home. Agent Box doesn't repair leftovers either, since another running sandbox may be using them: if one is a file where a directory is now needed (or the reverse), or is an old read-only (0500) directory that needs something created inside it, the launch stops and tells you what to remove or which `chmod 700` to run. Under bwrap, the directories bwrap itself makes to reach a mount outside every other mount (e.g. `/mnt` for a `/mnt/data` mount) are read-only too. A project at `~` itself, or `~`, `~/.agent-box` or a parent of either as a mount or home, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
 
@@ -259,6 +259,8 @@ Hides (`mounts.hide`) no longer exist, and a file that still has the key is refu
 4. Delete the `hide` key and run `config` to check the result.
 
 ### Config files
+
+Use UTF-8 JSON with unique keys in each object. Agent Box rejects duplicate keys at any depth and paths containing NUL bytes before writing changes.
 
 Three JSON files share one shape: the **built-in** `config.json` in this repo, the **host** file `~/.agent-box/config.json`, and one **project** file per project dir, `~/.agent-box/config/<dir>_<hash>.json` (`<dir>` = the project folder's name, `<hash>` = 12 hex of the SHA-256 of its real path). `config` writes the project file, and the host file as an empty skeleton if it's missing:
 
@@ -397,11 +399,24 @@ test/
   test_releases.py        # the downloadable-tool table
   test_harnesses.py       # harness plugins
   test_sandboxes.py       # sandbox plugins
+  smoke_sandbox.py        # opt-in real sandbox test
   test_discovery.py       # plugin discovery
 .github/workflows/
-  lint.yml                # CI: Python 3.11 + ruff + the Python test suite
+  lint.yml                # CI: Python 3.13, Ruff, unit tests and Bubblewrap smoke test
 CLAUDE.md                 # terse architecture reference (for AI assistants)
 ```
+
+## Running tests
+
+Run from the checkout as an ordinary user. The default suite uses stub sandbox commands. The smoke test runs two real launches with a temporary home and a preseeded stamp to avoid downloading tools.
+
+```bash
+python3 -m unittest discover -s test
+python3 -m unittest -v test.smoke_sandbox
+AGTBOX_SMOKE_BACKEND=podman python3 -m unittest -v test.smoke_sandbox
+```
+
+CI runs the Bubblewrap test on Ubuntu 24.04. A blocked namespace or proc mount during the initial probe produces a warning and a skip. Once the probe succeeds, any launch failure fails the job. The optional local Podman run needs a working rootless engine and may build the image.
 
 ## Notes & caveats
 

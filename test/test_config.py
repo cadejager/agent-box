@@ -21,6 +21,25 @@ from agtbox.config import (
 
 
 class Parse(unittest.TestCase):
+    def test_duplicate_keys_in_each_object(self):
+        for key, text in (
+            ("block", '{"block":["/private"],"block":[]}'),
+            ("rw", '{"mounts":{"rw":[],"rw":[]}}'),
+            ("src", '{"mounts":{"ro":[{"src":"/private","src":"/x","dst":"/y"}]}}'),
+            ("dst", '{"mounts":{"ro":[{"dst":"/private","src":"/x","dst":"/y"}]}}'),
+        ):
+            with self.assertRaisesRegex(SystemExit, f"file.json.*duplicate key '{key}'") as cm:
+                parse(text, "file.json", "/h")
+            self.assertNotIn("/private", str(cm.exception))
+        c = parse('{"mounts":{"ro":[{"src":"/x","dst":"/x"},{"src":"/y","dst":"/y"}]}}', "f", "/h")
+        self.assertEqual(len(c.ro), 2)
+
+    def test_nul_in_paths(self):
+        path = "/private\0"
+        for data in ({"home": path}, {"block": [path]}, {"mounts": {"ro": [{"dst": path, "src": "/x"}]}}):
+            with self.assertRaisesRegex(SystemExit, "null byte"):
+                parse(json.dumps(data), "f.json", "/h")
+
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
         self.assertEqual((c.home, c.block, c.rw, c.ro, c.env),

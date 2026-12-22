@@ -3,11 +3,14 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import agtbox
 from agtbox import cli
 from agtbox.discovery import discover_harnesses
 from agtbox.home import Home
@@ -19,6 +22,26 @@ class CtrlC(unittest.TestCase):
              self.assertRaises(SystemExit) as cm:
             cli.main(["claude"])
         self.assertEqual(cm.exception.code, 130)
+
+
+class EntryPoint(unittest.TestCase):
+    def test_minimum_python(self):
+        with mock.patch.object(sys, "version_info", (3, 12)), self.assertRaisesRegex(SystemExit, "3.13"):
+            agtbox.main()
+        for version in ((3, 13), (3, 14)):
+            with mock.patch.object(sys, "version_info", version), mock.patch.object(cli, "main") as run:
+                agtbox.main()
+                run.assert_called_once_with()
+
+    def test_operational_errors(self):
+        for failure, expected in (
+            (subprocess.CalledProcessError(8, ["podman", "secret"]), "podman failed"),
+            (PermissionError(13, "Permission denied", "/example"), "/example"),
+        ):
+            with mock.patch.object(cli, "_main", side_effect=failure), self.assertRaises(SystemExit) as cm:
+                cli.main([])
+            self.assertIn(expected, str(cm.exception))
+            self.assertNotIn("secret", str(cm.exception))
 
 
 class Parser(unittest.TestCase):

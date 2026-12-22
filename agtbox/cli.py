@@ -1,5 +1,6 @@
 import argparse
 import os
+import subprocess
 import sys
 
 from agtbox import config, configure, core, mounts
@@ -69,6 +70,12 @@ def main(argv=None):
         _main(argv)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
+    except subprocess.CalledProcessError as exc:
+        # Never print the whole command, which may contain private inputs.
+        raise SystemExit(f"Error: {exc.cmd[0]} failed (status {exc.returncode}).") from None
+    except OSError as exc:
+        where = f" {exc.filename!r}:" if exc.filename else ""
+        raise SystemExit(f"Error:{where} {exc.strerror or exc}") from None
 
 
 def _main(argv):
