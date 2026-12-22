@@ -50,7 +50,7 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | Command | What it does |
 |---------|--------------|
 | `<harness>` | Run `claude`, `opencode`, `codex`, `pi` or `bash` in the project's sandbox |
-| `config` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) and env names. With `-w`/`-r`/`-x`/`-H`, or when the project has no config yet, it first shows the changes and the resulting mounts and asks before writing. Works with no sandbox installed (without the sandbox's own mounts) |
+| `config` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) and env names. With `-w`/`-r`/`-H`, or when the project has no config yet, it first shows the changes and the resulting mounts and asks before writing. Works with no sandbox installed (without the sandbox's own mounts) |
 | `update` | Refresh the core toolchain and every harness's packages in a home; works in any directory |
 | `build` | Update the sandbox image: fetches the current base image and rebuilds only what changed (podman; no-op under bwrap) |
 
@@ -60,13 +60,12 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
 | `-w PATH` | (`config`) mount PATH **read-write** (repeatable) |
 | `-r PATH` | (`config`) mount PATH **read-only** (repeatable) |
-| `-x PATH` | (`config`) **hide** PATH's contents inside the sandbox (repeatable); see [Hides](#hides) |
 | `-H HOME`, `--home HOME` | (`config`/`update`) the Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: the host config's `home`, else `~/.agent-box/home`) |
 | `-y` | (`config`) apply without asking (the preview is still printed, with a warning) |
 
 ```bash
 agtbox.py config -w ~/datasets -r ~/reference-data   # set up this project with two extra dirs
-agtbox.py config -r ~/src -x ~/src/client-x          # later: all of ~/src read-only, one dir hidden
+agtbox.py config -r ~/src                            # later: all of ~/src read-only as well
 agtbox.py config -H ~/work/clientx-home              # a separate home: its own logins, config and tools
 agtbox.py config                                     # what this project gets, layer by layer
 agtbox.py claude                                     # run in the current (configured) directory
@@ -183,7 +182,6 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
   passwd, group                      bwrap identity overlays
   config.json                        host config (skeleton written by the first config)
   config/<dir>_<hash>.json           per-project config, one per project dir
-  hidden-dir, hidden-file            mode-0000 placeholders mounted over hidden paths
 
 <home>/<arch>/                       any home, default or -H; both levels mode 0700
   .bashrc, .profile, …               from /etc/skel (missing files only)
@@ -205,24 +203,28 @@ One persistent directory is mounted as the sandbox's `$HOME` (at the same path a
 - **`/tmp`.** The sandbox's `/tmp` is `/tmp/<USERNAME>/agent-box/<home-id>` on the host (`$TMPDIR/agent-box/<home-id>` on macOS), so it survives between runs and follows your host's `/tmp` clean-up. Each level is created 0700, and a launch is refused if one is a symlink, owned by someone else, or group/world-writable.
 - **Mounting paths under your home.** A project or mount whose path is under `$HOME` is mounted at that path *inside the Agent Box home*; the launcher creates the empty mountpoint there, read-only (a 0500 directory or 0400 file, never deleted; the bundled skill tells agents it's just a mountpoint), so writing to it after the mount is removed fails instead of quietly writing into the home. Under bwrap, the directories bwrap itself makes to reach a mount outside every other mount (e.g. `/mnt` for a `/mnt/data` mount) are read-only too. A project at `~` itself, or `~`, `~/.agent-box` or a parent of either as a mount or home, is refused (see blocks below): it would mount your real home, keys and all, over the Agent Box home. A home must be yours alone: one owned by someone else or group/world-writable is refused, since anyone who can write it could run code as you through it and read your logins.
 
-## Mounts: config files, hides and blocks
+## Mounts: config files and blocks
 
 Every mount comes from one of six **layers**, lowest first:
 
-1. **built-in** — the home at `$HOME`, the per-home `/tmp`, and the built-in hides
+1. **built-in** — the home at `$HOME` and the per-home `/tmp`
 2. **sandbox** — bwrap's system mounts (`/usr`, `/etc`, `/bin`, `/lib`, `/dev`, `/proc`, …); none under podman
 3. **host** — `~/.agent-box/config.json`
 4. **project dir** — the project (`-p`, default the current dir), read-write, at its real path
 5. **project** — `~/.agent-box/config/<dir>_<hash>.json`
 6. **skill** — the bundled skill, always on top
 
-A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only; one at `~/.config/gh` uncovers a built-in hide), and `config` flags every such override with what it replaced (`[overrides built-in hide]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only), unless skipping it would expose a lower mount at the same path (say, a host read-write mount of a path the project makes read-only): then it's an error.
+A higher layer replaces a lower one at the **same path** (a project `ro` entry for the project dir makes it read-only), and `config` flags every such override with what it replaced (`[overrides project dir rw]`). Mounts are applied **parent before child** whatever order they are listed in, so a read-only `~/src` and a writable `~/src/proj` give a writable `proj` inside a read-only `src`. The same path twice in one layer is an error.
+
+**Missing sources.** Overrides are settled first, then the source of each remaining mount is checked. A missing **read-write** source is an error; a missing **read-only** source is skipped with a warning (host configs on a shared home list machine-specific dirs that exist on some nodes only). The mount it replaced isn't brought back: if a project makes a host's read-write `/data` read-only and its own source is missing, `/data` isn't mounted at all.
+
+**No read-only inside read-write.** A read-only mount is refused when its host path is at or inside anything mounted read-write, including the project and the Agent Box home. It wouldn't hold: the agent could rename a folder above it, and find the same files writable under the new name on the next launch. Only host paths count, so a read-only mount that *appears* inside the sandbox's `$HOME` is fine. It also means that a host config with a read-only `/data/ref` stops a project at `/data` from launching, since that project would make it writable. The other way round, a writable project inside a read-only folder, works.
 
 ### Configuring a project
 
-Mounts are set up **outside a launch**, with `config`, so their warnings and questions show in a plain terminal before any TUI starts. Run with no flags in a configured project, it only prints the config file names and the mounts. With `-w`/`-r`/`-x`/`-H`, or in a project with no config yet (which starts from an empty one with the default home), it:
+Mounts are set up **outside a launch**, with `config`, so their warnings and questions show in a plain terminal before any TUI starts. Run with no flags in a configured project, it only prints the config file names and the mounts. With `-w`/`-r`/`-H`, or in a project with no config yet (which starts from an empty one with the default home), it:
 
-1. **Resolve each path once.** `-w PATH`/`-r PATH` become `{"dst": PATH, "src": realpath(PATH)}`: the sandbox sees the mount at the path you typed (written `~/…` under `$HOME`), backed by the real directory behind any symlinks. `-x PATH` and `-H HOME` are resolved to their real paths too.
+1. **Resolve each path once.** `-w PATH`/`-r PATH` become `{"dst": PATH, "src": realpath(PATH)}`: the sandbox sees the mount at the path you typed (written `~/…` under `$HOME`), backed by the real directory behind any symlinks. `-H HOME` is resolved to its real path too.
 2. **Check everything before writing:** every source exists, blocks allow it, and the whole config plans without error (so a `dst` already in the project config is refused as given twice). No sandbox is started.
 3. **Preview** each new entry as `dst → src`, marked `(through a symlink)` when the two differ, plus any `home` change and whether the host config skeleton is about to be written, then the full report of the result: the mount tree with every override marked, and every warning. A `dst` over one of the sandbox's own mounts (say `/usr`) shows as `[overrides sandbox ro]`.
 4. **Ask** `Apply these changes? [y/N]`. With `-y` it applies without asking but still prints the preview, followed by a warning. Without a terminal and without `-y` it stops and changes nothing.
@@ -230,13 +232,13 @@ Mounts are set up **outside a launch**, with `config`, so their warnings and que
 
 There is no replace or remove: edit the project file for that (`config` prints its path). The project is always identified by its real path, so a symlinked name for the same directory uses the same config, mount and OpenCode database.
 
-**Launches never resolve a symlink.** They check that every configured host path (the home, each `src`, each existing host/project hide) still contains no symlink anywhere from `/`, and that nothing on the way to any mountpoint has been turned into one (only the sandbox's own fixed system mounts, like bwrap's `/etc/passwd`, are not walked), and refuse to start otherwise:
+**Launches never resolve a symlink.** They check that every configured host path (the home and each `src`) still contains no symlink anywhere from `/`, and that nothing on the way to any mountpoint has been turned into one (only the sandbox's own fixed system mounts, like bwrap's `/etc/passwd`, are not walked), and refuse to start otherwise:
 
 ```
 Error: /home/you/data (mounted at ~/data, /home/you/.agent-box/config/…json) contains a symlink: /home/you/data
 ```
 
-Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with an error naming the file: remove the project file and run `config` again.
+Configs from before this format (plain path strings in `rw`/`ro`, or a project file with no `home`) are refused with an error naming the file: remove the project file and run `config` again. Hides (`mounts.hide`) no longer exist: a file that still has the key, even with an empty list, is refused until you delete it.
 
 ### Config files
 
@@ -248,16 +250,14 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
   "block": [],
   "mounts": {
     "rw": [{"dst": "~/data", "src": "/gpfs/you/data"}],
-    "ro": [{"dst": "/opt/tools", "src": "/opt/tools"}],
-    "hide": ["/gpfs/you/data/.env"]
+    "ro": [{"dst": "/opt/tools", "src": "/opt/tools"}]
   },
   "env": []
 }
 ```
 
 - `home` — the Agent Box home. A launch reads it **only from the project file**, which `config` always fills in with a resolved path. The host and built-in values are defaults for `config` and `update`.
-- `mounts.rw`, `mounts.ro` — `{"dst", "src"}` entries: `dst` is the path inside the sandbox (absolute, or `~/…` for the sandbox `$HOME`), `src` the host path (absolute or `~/…`). A plain mount is just one with `dst` equal to `src`. The lists add up across layers.
-- `mounts.hide` — host paths to hide (absolute or `~/…`). A hand-written `~/…` (in `src`, `hide` or `home`) expands to your `$HOME` as is; if that goes through a symlink, launches refuse it like any other symlinked path, so write the real path there.
+- `mounts.rw`, `mounts.ro` — `{"dst", "src"}` entries: `dst` is the path inside the sandbox (absolute, or `~/…` for the sandbox `$HOME`), `src` the host path (absolute or `~/…`). A plain mount is just one with `dst` equal to `src`. The lists add up across layers. A hand-written `~/…` (in `src` or `home`) expands to your `$HOME` as is; if that goes through a symlink, launches refuse it like any other symlinked path, so write the real path there.
 - `env` — environment variables for the sandbox (below).
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file. Hand edits are checked at every launch like `config`'s own entries.
@@ -272,8 +272,7 @@ A host file for an HPC system might be:
     "rw": [{"dst": "/scratch/you", "src": "/scratch/you"}],
     "ro": [{"dst": "/uenv", "src": "/uenv"},
            {"dst": "/cpe", "src": "/cpe"},
-           {"dst": "/opt", "src": "/opt"}],
-    "hide": []
+           {"dst": "/opt", "src": "/opt"}]
   }
 }
 ```
@@ -300,41 +299,25 @@ A work host file might be:
 }
 ```
 
-### Hides
-
-A hide covers a host object's contents: a directory looks empty (mode 0000 under bwrap, so listing it says "Permission denied"; under podman the container's root ignores the mode and sees an empty, read-only dir), a file reads as empty. A hide names a **host path** and acts wherever a mount shows that object, at whatever path inside the sandbox: hiding `~/src/client-x` does something with a mount of `~/src` (or of `~/src` at another `dst`), and nothing without one. A hide that doesn't exist yet, or that no mount shows, is skipped silently; `config` marks one that doesn't exist yet in the preview, and its mount tree shows where each hide lands. A hide inside another hide adds nothing and is dropped. On macOS, whose filesystems ignore case by default, hides and blocks are matched ignoring case and Unicode form, so `-r ~/library` still gets the `~/Library` hides. The built-in hides are resolved to their real paths at launch; your own are resolved once, by `config`.
-
-Nothing can be mounted **inside** a hide (it's an error, naming both paths). To uncover part of a hidden tree, mount the hidden path itself, which overrides the hide.
-
-Limits: only the contents are hidden, the name stays visible; a hardlink, or another mount that reaches the same file by a different path, bypasses it; the hidden path can't be renamed or removed inside the sandbox.
-
-The built-in hides are every well-known key and key dir:
-
-| Hidden | Why |
-|---|---|
-| `~/.ssh`, `~/.gnupg` | SSH and GPG keys |
-| `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud` | cloud and cluster credentials |
-| `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/glab-cli` | git and forge tokens |
-| `~/.docker/config.json`, `~/.docker/run`, `~/.colima`, `~/.lima`, `~/.config/containers`, `~/.local/share/containers` | container registry logins and runtime sockets |
-| `~/.local/share/keyrings`, `~/.local/share/kwalletd`, `~/Library/Keychains` | OS credential stores |
-| `~/.mozilla`, `~/.config/mozilla`, `~/snap/firefox`, `~/snap/chromium`, `~/.config/google-chrome`, `~/.config/chromium`, `~/Library/Application Support/{Firefox,Google/Chrome,Chromium}`, `~/Library/Safari`, `~/Library/Cookies` | browser profiles (cookies, saved passwords) |
-
-So `-r ~/.config` shows your config with `gh`, `gcloud`, `containers` and the browser profiles hidden. None of these is in the sandbox unless you mount a parent: the sandbox's `~/.ssh` is the Agent Box home's own.
-
 ### Blocks
 
-Blocking a path refuses mounting **it or anything above it** (the project, every mount's `src`, and the home), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Both the block and the path are compared with symlinks resolved (on macOS also ignoring case and Unicode form), by `config` and again at every launch. A mount's `dst` is not checked: it only decides where a source appears inside the sandbox.
+Blocking a path refuses mounting **it or anything above it** (the project, every mount's `src`, and the home), because mounting a parent would expose it. Paths **inside** a blocked path are still allowed when named directly. An entry ending in `/*` also refuses everything inside. Both sides are compared as real paths and as the filesystem sees them (so `~/library` is `~/Library` on a Mac), by `config` and again at every launch. A mount's `dst` is not checked: it only decides where a source appears inside the sandbox.
 
 | Blocked | Why |
 |---|---|
 | `~` | your real home over the Agent Box home would expose everything (so `/home` and `/` are refused too) |
 | `~/.agent-box` | Agent Box's host-only files; a path inside it (another home) is fine |
 | `~/.agent-box/config.json`, `~/.agent-box/config/*` | a config the agent could write would let it widen its own sandbox |
-| `~/.agent-box/hidden-dir`, `~/.agent-box/hidden-file` | a writable placeholder would break every hide |
 | `~/.agent-box/passwd`, `~/.agent-box/group` | the bwrap identity files: a writable one would change `/etc/passwd` in every running bwrap sandbox |
+| `~/.config` | `gh`, `glab` and `gcloud` tokens and browser profiles sit among ordinary settings |
+| `~/.local/share` (so `~/.local` too) | keyrings, the KDE wallet, container storage |
+| `~/Library`, `~/Library/Application Support` | macOS keychains, cookies and browser profiles |
+| `~/snap` | Firefox and Chromium profiles |
 | `/run/*`, `/var/run/*` | container-runtime and D-Bus sockets, ssh/gpg agents |
 | `/proc/*` | |
 | `/System`, `/Library`, `/Applications`, `/Volumes` | macOS system roots |
+
+So `-r ~/.config` is refused, but `-r ~/.config/nvim` works, and so does `-r ~/.config/gh`: naming a path is taken as meaning it. The same goes for `~/.ssh`, `~/.aws` and the like, which only a mount that names them can show, since `~` itself is blocked.
 
 ## Pointing an agent at a local model
 
@@ -351,10 +334,10 @@ Serve the model yourself (e.g. LM Studio), then:
 agtbox/
   cli.py                  # entry point: argparse subcommands, launch, update, build
   configure.py            # config layers -> mounts, shared checks, the config command
-  paths.py                # lstat walks: symlink checks, mountpoints
-  core.py                 # constants, env tables, hide placeholders, shared helpers
+  paths.py                # host paths: symlink checks, mountpoints, containment
+  core.py                 # constants, env tables, shared helpers
   config.py               # the JSON config layers (built-in, host, project)
-  mounts.py               # the mount planner: layers, blocks, hides, overrides, ordering, tree
+  mounts.py               # the mount planner: layers, blocks, overrides, ordering, tree
   install.py              # ensure_tools + install_script
   releases.py             # the downloadable-tool table (node, uv, gh, glab)
   context.py              # RunContext dataclass
@@ -373,7 +356,7 @@ agtbox/
     podman.py             # podman sandbox
 bin/
   agtbox.py               # thin shim: sys.path + agtbox.cli.main()
-config.json               # the built-in config layer: default home, blocks, hides
+config.json               # the built-in config layer: default home, blocks
 skills/
   agent-box/
     SKILL.md              # bundled skill, mounted read-only into each harness's skills dir
@@ -383,8 +366,8 @@ test/
   test_agtbox.py          # stub-sandbox integration tests
   test_cli.py             # argv split, argparse subcommands, sandbox resolution
   test_configure.py       # the shared config checks, config resolution
-  test_paths.py           # the lstat walks
-  test_core.py            # paths, placeholders, arch_names, env tables
+  test_paths.py           # the host path helpers
+  test_core.py            # paths, arch_names, env tables
   test_config.py          # config files: parsing, writing, layers
   test_mounts.py          # blocks, the planner, the tree printer
   test_home.py            # the Agent Box home
