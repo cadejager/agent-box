@@ -49,22 +49,6 @@ def ensure_home_dir(root, rel, mode=0o777):
     return path
 
 
-def first_symlink(path):
-    """The first component of the absolute `path`, from `/`, that is a symlink;
-    None if there is none. Stops (None) at a missing component or one under a
-    non-directory. Creates nothing."""
-    cur = "/"
-    for part in _parts(os.path.normpath(path)):
-        cur = os.path.join(cur, part)
-        try:
-            st = os.lstat(cur)
-        except (FileNotFoundError, NotADirectoryError):
-            return None
-        if stat.S_ISLNK(st.st_mode):
-            return cur
-    return None
-
-
 def _check_type(path, is_dir):
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):

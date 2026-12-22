@@ -58,10 +58,10 @@ class CheckConfig(unittest.TestCase):
         msg = self.refused(files(ro=[("/h/x", str(self.T / "real"))], block=[str(self.T / "real")]))
         self.assertIn(f"refusing to mount {self.T / 'real'} (p.json)", msg)
 
-    def test_every_problem_listed(self):
+    def test_first_symlink_is_reported(self):
         msg = self.refused(files(ro=[("/h/a", str(self.T / "link")),
                                      ("/opt/x", str(self.T / "link"))]))
-        self.assertEqual(msg.count("Error: "), 2)
+        self.assertEqual(msg.count("Error: "), 1)
 
 
 class Requested(unittest.TestCase):

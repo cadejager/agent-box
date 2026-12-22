@@ -52,12 +52,8 @@ def check_config(files, home_base, project_dir):
     checks = [(home_base, "home", project.path)]
     for f in user:
         checks += [(src, f"mounted at {tilde(dst)}", f.path) for dst, src in f.rw + f.ro]
-    errors = []
     for path, what, origin in checks:
-        link = paths.first_symlink(path)
-        if link is not None:
-            errors.append(f"{path} ({what}, {origin}) contains a symlink: {link}")
-    _fail(errors)
+        paths.walk("/", path, f"{what}, {origin}")
 
 
 def print_report(files, project_dir, home, plan, env_names, out, sandbox=None):
@@ -187,17 +183,9 @@ def run_config(ns, sandbox):
 
     core.ensure_agent_box()
     ensure_private_tree(core.AGENT_BOX, ["config"])
-    try:
-        config.write_new(host.path, config.SKELETON)
-    except FileExistsError:
-        pass
-    if exists:
-        core.replace_file(os.path.dirname(pfile), os.path.basename(pfile),
-                          config.to_text(data), 0o600)
-    else:
-        try:
-            config.write_new(pfile, data)
-        except FileExistsError:
-            sys.exit(f"Error: {pfile} was created by another command meanwhile; "
-                     f"nothing written. Run agtbox.py config again.")
+    if not os.path.lexists(host.path):
+        core.replace_file(os.path.dirname(host.path), os.path.basename(host.path),
+                          config.to_text(config.SKELETON), 0o600)
+    core.replace_file(os.path.dirname(pfile), os.path.basename(pfile),
+                      config.to_text(data), 0o600)
     print(f"Wrote {pfile}.", file=out)

@@ -20,27 +20,29 @@ class PathsTest(unittest.TestCase):
         self.assertIn(text, str(cm.exception.code))
 
 
-class FirstSymlink(PathsTest):
-    def test_first_symlink_none_for_plain_path(self):
+class WalkFromRoot(PathsTest):
+    """`walk("/", path)`: the check of a configured host path."""
+
+    def test_plain_path(self):
         (self.tmp / "a/b").mkdir(parents=True)
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "a/b")))
+        self.assertTrue(paths.walk("/", str(self.tmp / "a/b")))
 
-    def test_first_symlink_finds_middle_component(self):
+    def test_symlink_in_the_middle_or_at_the_end_refused(self):
         (self.tmp / "real/x").mkdir(parents=True)
-        (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertEqual(paths.first_symlink(str(self.tmp / "link/x")), str(self.tmp / "link"))
+        link = self.tmp / "link"
+        link.symlink_to(self.tmp / "real")
+        for p in (link / "x", link):
+            with self.subTest(p=p):
+                self.assertRefused(f"Error: {p} (w) contains a symlink: {link}",
+                                   paths.walk, "/", str(p), "w")
 
-    def test_first_symlink_final_component(self):
-        (self.tmp / "real").mkdir()
-        (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertEqual(paths.first_symlink(str(self.tmp / "link")), str(self.tmp / "link"))
+    def test_missing_component_stops_the_walk(self):
+        self.assertFalse(paths.walk("/", str(self.tmp / "missing/x")))
+        self.assertFalse((self.tmp / "missing").exists())
 
-    def test_first_symlink_stops_at_missing(self):
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "missing/link")))
-
-    def test_first_symlink_stops_under_a_file(self):
+    def test_path_under_a_file_refused(self):
         (self.tmp / "f").write_text("")
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "f/x")))
+        self.assertRefused("is not a directory", paths.walk, "/", str(self.tmp / "f/x"))
 
 
 class MountpointExists(PathsTest):

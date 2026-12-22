@@ -1041,6 +1041,14 @@ class ConfigCommand(LauncherTest):
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith(("ARG:", "BUILD:"))])
         self.assertFalse((self.root / ".ssh").exists())
 
+    def test_config_leaves_an_existing_host_config_alone(self):
+        text = '{"env": ["MINE"]}'
+        (self.home / ".agent-box/config.json").write_text(text)
+        p = self._run(["config", "-y", "-r", str(self.ro)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("will create the host config", p.stdout)
+        self.assertEqual((self.home / ".agent-box/config.json").read_text(), text)
+
 
 class EngineSelect(LauncherTest):
     def test_default_prefers_bwrap(self):

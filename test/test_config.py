@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agtbox import config
+from agtbox import config, core
 from agtbox.config import (
     BUILTIN_PATH,
     SKELETON,
@@ -17,7 +17,6 @@ from agtbox.config import (
     parse,
     project_path,
     to_text,
-    write_new,
 )
 
 
@@ -115,16 +114,6 @@ class Load(unittest.TestCase):
         f.write_text("{}")
         self.assertTrue(load(str(f), "/h", "host").exists)
 
-    def test_write_new_is_exclusive_and_0600(self):
-        f = self.tmp / "c.json"
-        write_new(str(f), {"home": "/a"})
-        self.assertEqual(f.read_text(), to_text({"home": "/a"}))
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
-        with self.assertRaises(FileExistsError):
-            write_new(str(f), {"home": "/b"})
-        self.assertEqual(json.loads(f.read_text()), {"home": "/a"})
-        self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])  # temp file removed
-
     def test_concurrent_creation_never_reads_a_partial_file(self):
         import threading
         files = [str(self.tmp / f"c{i}.json") for i in range(150)]
@@ -133,10 +122,8 @@ class Load(unittest.TestCase):
         def worker(barrier):
             barrier.wait()
             for f in files:
-                try:
-                    write_new(f, SKELETON)
-                except FileExistsError:
-                    pass
+                core.replace_file(os.path.dirname(f), os.path.basename(f),
+                                  to_text(SKELETON), 0o600)
                 try:
                     load(f, "/h", "host")
                 except SystemExit as e:
@@ -149,6 +136,7 @@ class Load(unittest.TestCase):
         for t in threads:
             t.join()
         self.assertEqual(errors, [])
+        self.assertEqual({stat.S_IMODE(os.stat(f).st_mode) for f in files}, {0o600})
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(os.path.basename(f) for f in files))
 
     def test_builtin_config_is_valid_and_has_spec_entries(self):

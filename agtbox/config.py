@@ -3,7 +3,6 @@
 All three have the same shape; see SKELETON."""
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -119,18 +118,6 @@ def parse(text, path, home_dir, kind="host"):
 
 def to_text(data):
     return json.dumps(data, indent=2) + "\n"
-
-
-def write_new(path, data):
-    """Create `path` (mode 0600) holding `data`, never visible half-written: a
-    temp file hard-linked into place. FileExistsError if `path` exists."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".new-")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(to_text(data))
-        os.link(tmp, path)
-    finally:
-        os.unlink(tmp)
 
 
 def load(path, home_dir, kind):
