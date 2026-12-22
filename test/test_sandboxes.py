@@ -45,8 +45,8 @@ class FakeSandbox(Sandbox):
     @classmethod
     def is_available(cls):
         return True
-    def fmt_env(self, pairs):
-        return [f"E:{k}={v}" for k, v in pairs]
+    def attach_env(self, argv, pairs, stream):
+        return argv, {}
     def mount_entries(self):
         return []
     def fmt_mount(self, m):
@@ -93,7 +93,7 @@ class Render(unittest.TestCase):
 
     def test_bwrap_creates_parent_dirs_0500_before_the_mounts(self):
         from agtbox.sandboxes.bwrap import Bwrap
-        args = Bwrap().base_args([], [Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
+        args = Bwrap().base_args([Mount("/mnt/a/proj", "rw", "/mnt/a/proj")])
         self.assertEqual(args[1:9], ["--perms", "0500", "--dir", "/mnt",
                                      "--perms", "0500", "--dir", "/mnt/a"])
         self.assertLess(args.index("/mnt/a"), args.index("--bind"))
@@ -327,7 +327,7 @@ class BwrapArgv(unittest.TestCase):
         self.assertIn("/app", argv)
         self.assertIn("--chdir", argv)
         self.assertEqual(argv[-1], "--resume")        # extra args last
-        self.assertIn("--setenv", argv)
+        self.assertNotIn("--setenv", argv)
 
     def test_command_is_bin_then_user_args(self):
         from agtbox.sandboxes.bwrap import Bwrap
@@ -368,13 +368,15 @@ class BwrapArgv(unittest.TestCase):
         from agtbox.sandboxes.bwrap import Bwrap
         ctx = self._ctx()
         captured = {}
-        with mock.patch("agtbox.sandboxes.bwrap.subprocess.run",
+        with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab), \
+             mock.patch("agtbox.sandboxes.bwrap.subprocess.run",
                         side_effect=lambda argv, **kw: captured.update(argv=argv)), \
              mock.patch("agtbox.sandboxes.bwrap.ensure_identity_files"):
             Bwrap().install(ctx, "SCRIPT", [("HTTPS_PROXY", "http://p"), ("AGT_NPM_PKGS", "x")])
         argv = captured["argv"]
         self.assertEqual(argv[0], "bwrap")
-        self.assertIn("HTTPS_PROXY", argv)            # forwarded proxy reaches install
+        self.assertIn("--args", argv)
+        self.assertNotIn("http://p", argv)
         self.assertEqual(argv[-3:], ["/usr/bin/bash", "-c", "SCRIPT"])
         self._triple(argv, "--bind", "/box/aarch64", "/h")
         self._triple(argv, "--bind", ctx.home.tmp_dir, "/tmp")
@@ -408,8 +410,7 @@ class PodmanArgv(unittest.TestCase):
             argv = Podman().build_run_argv(self._ctx())
         for w in ("podman", "run", "-i", "--rm", "--security-opt", "label=disable"):
             self.assertIn(w, argv)
-        self.assertIn("-e", argv)
-        self.assertIn("HOME=/h", argv)
+        self.assertNotIn("HOME=/h", argv)
         self.assertIn("/box/aarch64:/h", argv)
         self.assertIn(f"{unit_home().tmp_dir}:/tmp", argv)
         self.assertFalse([w for w in argv if "_aarch64" in w])
@@ -432,14 +433,16 @@ class PodmanArgv(unittest.TestCase):
     def test_install_mounts_home_and_arch_binds_only(self):
         from agtbox.sandboxes.podman import Podman
         ctx = self._ctx()
-        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+        with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab), \
+             mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
             Podman().install(ctx, "SCRIPT", [("AGT_NPM_PKGS", "x")])
         argv = run.call_args.args[0]
-        self.assertEqual(argv[-4:], ["agent-box", "/usr/bin/bash", "-c", "SCRIPT"])
+        self.assertEqual(argv[-3:], ["/usr/bin/bash", "-c", "SCRIPT"])
         self.assertIn("/box/aarch64:/h", argv)
         self.assertIn(f"{ctx.home.tmp_dir}:/tmp", argv)
         self.assertFalse([w for w in argv if "_aarch64" in w])
-        self.assertIn("AGT_NPM_PKGS=x", argv)
+        self.assertIn("--env-file", argv)
+        self.assertNotIn("AGT_NPM_PKGS=x", argv)
         for word in argv:
             for gone in ("/app", "/rw", "/ro", "skills/agent-box"):
                 self.assertNotIn(gone, word)
@@ -502,36 +505,78 @@ class PodmanArgv(unittest.TestCase):
         self.assertEqual([v for k, v in ctx.env if k == "TZ"], ["UTC"])
 
 
-# Migrated from test_agtbox.py, retargeted to Podman. Requires these imports at the
-# top of test/test_sandboxes.py: `import os, shutil, tempfile, types`,
-# `from pathlib import Path`, `from unittest import mock`.
 class RefreshCerts(unittest.TestCase):
+    # Public Amazon Root CA 3. Do not depend on the host's trust store.
+    CA = """-----BEGIN CERTIFICATE-----
+MIIBtjCCAVugAwIBAgITBmyf1XSXNmY/Owua2eiedgPySjAKBggqhkjOPQQDAjA5
+MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6b24g
+Um9vdCBDQSAzMB4XDTE1MDUyNjAwMDAwMFoXDTQwMDUyNjAwMDAwMFowOTELMAkG
+A1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJvb3Qg
+Q0EgMzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCmXp8ZBf8ANm+gBG1bG8lKl
+ui2yEujSLtf6ycXYqm0fc4E7O5hrOXwzpcVOho6AF2hiRVd9RFgdszflZwjrZt6j
+QjBAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSr
+ttvXBp43rDCGB5Fwx5zEGbF4wDAKBggqhkjOPQQDAgNJADBGAiEA4IWSoxe3jfkr
+BqWTrBqYaGFy+uGh0PsceGCmQ5nFuMQCIQCcAu/xlJyzlvnrxir4tiz+OpAUFteM
+YyRIHN8wfdVoOw==
+-----END CERTIFICATE-----
+"""
+
     def setUp(self):
-        from agtbox.sandboxes import podman
+        from agtbox.sandboxes.podman import Podman
+        self.podman = Podman()
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.addCleanup(setattr, podman, "PROJ_DIR", podman.PROJ_DIR)  # never touch the real repo
-        podman.PROJ_DIR = str(self.tmp / "proj")
-        self.dst = self.tmp / "proj/container/certs"
+        self.src = self.tmp / ".local/share/certs"
+        self.src.mkdir(parents=True)
         home = mock.patch("agtbox.core.HOME", str(self.tmp))
         home.start()
         self.addCleanup(home.stop)
 
-    def test_copies_crt_skips_dotfiles_and_dirs(self):
-        from agtbox.sandboxes.podman import Podman
-        src = self.tmp / ".local/share/certs"
-        (src / "sub").mkdir(parents=True)
-        (src / "company.crt").write_text("x")
-        (src / ".hidden.crt").write_text("x")
-        (src / "sub/nested.crt").write_text("x")
-        Podman().refresh_certs()
-        self.assertEqual(sorted(p.name for p in self.dst.iterdir()), ["company.crt"])
+    def test_fresh_cert_context_per_build(self):
+        cert = self.src / "company.crt"
+        cert.write_text(self.CA)
+        (self.src / "company.key").write_text("dummy key")
+        (self.src / ".hidden.crt").write_text("hidden")
+        (self.src / "sub.crt").mkdir()
+        (self.src / "link.crt").symlink_to(cert)
+        contexts = []
+
+        def inspect(argv, **kw):
+            root = Path(argv[-1])
+            contexts.append(root)
+            self.assertEqual({p.name for p in root.iterdir()}, {"certs", "Containerfile"})
+            staged = {p.name: p.read_text() for p in (root / "certs").iterdir()}
+            self.assertEqual(staged, {"company.crt": self.CA} if cert.exists() else {})
+
+        with mock.patch("subprocess.run", inspect):
+            self.podman._build()
+            cert.unlink()
+            self.podman._build()
+        self.assertEqual(len(contexts), 2)
+        self.assertFalse(any(p.exists() for p in contexts))
+
+    def test_invalid_cert_aborts_before_build(self):
+        for data in ("dummy", self.CA * 2, self.CA + "-----BEGIN PRIVATE KEY-----\ndummy",
+                     self.CA.replace("MIIB", "!!!!"), self.CA.replace("MIIB", "AAAA")):
+            with self.subTest(data=data[:5]), mock.patch("subprocess.run") as run:
+                (self.src / "bad.crt").write_text(data)
+                with self.assertRaisesRegex(SystemExit, "bad.crt") as exc:
+                    self.podman._build()
+                self.assertNotIn("dummy", str(exc.exception))
+                run.assert_not_called()
+
+    def test_unreadable_certificate_is_reported_without_contents(self):
+        (self.src / "unreadable.crt").write_text(self.CA)
+        with mock.patch.object(self.podman, "_ca_pem", side_effect=PermissionError("dummy")), \
+             self.assertRaisesRegex(SystemExit, "unreadable.crt") as exc:
+            self.podman.refresh_certs(self.tmp / "certs")
+        self.assertNotIn("dummy", str(exc.exception))
 
     def test_missing_source_is_fine(self):
-        from agtbox.sandboxes.podman import Podman
-        Podman().refresh_certs()   # no ~/.local/share/certs: must not raise
-        self.assertTrue(self.dst.is_dir())
-        self.assertEqual(list(self.dst.iterdir()), [])
+        self.src.rmdir()
+        dst = self.tmp / "certs"
+        self.podman.refresh_certs(dst)
+        self.assertEqual(list(dst.iterdir()), [])
 
 
 class BuildImage(unittest.TestCase):
@@ -540,7 +585,9 @@ class BuildImage(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.addCleanup(setattr, podman, "PROJ_DIR", podman.PROJ_DIR)
-        podman.PROJ_DIR = str(self.tmp)                 # refresh_certs writes here, not the repo
+        podman.PROJ_DIR = str(self.tmp)
+        (self.tmp / "container").mkdir()
+        (self.tmp / "container/Containerfile").write_text("FROM test")
         home = mock.patch("agtbox.core.HOME", str(self.tmp / "nohome"))  # no certs
         home.start()
         self.addCleanup(home.stop)
@@ -553,6 +600,9 @@ class BuildImage(unittest.TestCase):
         calls = []
 
         def fake_run(argv, **kw):
+            if argv[:2] == ["podman", "build"]:
+                self.context = Path(argv[-1])
+                self.assertEqual((self.context / "Containerfile").read_text(), "FROM test")
             calls.append(list(argv))
             rc = 1 if (argv[:3] == ["podman", "image", "exists"] and not image_present) else 0
             return types.SimpleNamespace(returncode=rc)
@@ -574,8 +624,8 @@ class BuildImage(unittest.TestCase):
     def test_rebuild_pulls_the_base_and_keeps_the_image(self):
         from agtbox.sandboxes.podman import Podman
         cmds = self._calls(Podman().rebuild, image_present=True)
-        build = (f"podman build --pull=always -t agent-box -f {self.tmp}/container/Containerfile "
-                 f"{self.tmp}/container")
+        build = (f"podman build --pull=always -t agent-box -f {self.context}/Containerfile "
+                 f"{self.context}")
         self.assertEqual([c for c in cmds if c.startswith("podman build")], [build])
         self.assertFalse(any("image rm" in c for c in cmds))
 
@@ -703,3 +753,34 @@ class RoBindFormatting(unittest.TestCase):
         self.assertEqual(Bwrap().fmt_mount(Mount("/d", "ro", "/s")), ["--ro-bind", "/s", "/d"])
         self.assertEqual(Bwrap().fmt_mount(Mount("/d", "rw", "/s")), ["--bind", "/s", "/d"])
         self.assertEqual(Podman().fmt_mount(Mount("/d", "ro", "/s")), ["-v", "/s:/d:ro"])
+
+
+class PrivateEnvironment(unittest.TestCase):
+    def test_transport_and_cleanup_on_failure(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        from agtbox.sandboxes.podman import Podman
+
+        value = "  ≠ 'secret'=\nsecond line  "
+        pairs = [("TOKEN", value), ("EMPTY", "")]
+        cmd = [sys.executable, "-c", ("import os;print(repr((os.environ['TOKEN'], "
+               "os.environ['EMPTY'], os.getenv('AGT_ENV'))))")]
+        for backend in (Bwrap(), Podman()):
+            with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab):
+                argv = backend.build_run_argv(unit_ctx(None), cmd)
+                with self.assertRaisesRegex(OSError, "spawn"), backend.invocation(argv, pairs) as (args, opts):
+                    path, = Path(ab).glob("*/*")
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                    self.assertNotIn("secret", str(args))
+                    if backend.name == "bwrap":
+                        fd, = opts["pass_fds"]
+                        self.assertEqual(os.read(fd, 4096),
+                                         os.fsencode(f"--setenv\0TOKEN\0{value}\0--setenv\0EMPTY\0\0"))
+                    else:
+                        data = path.read_text().strip().split("=", 1)[1]
+                        guest = args[args.index("--") + 2:]
+                        guest[0] = sys.executable
+                        out = subprocess.check_output(guest, env={"AGT_ENV": data}, text=True)
+                        self.assertEqual(out.strip(), repr((value, "", None)))
+                    raise OSError("spawn")
+                self.assertFalse(list(Path(ab).iterdir()))

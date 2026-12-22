@@ -84,7 +84,7 @@ def _under(path, roots):
     return any(path == r or is_within(path, r) for r in roots)
 
 
-def _nearest(entries, dst):
+def nearest(entries, dst):
     """The entry at `dst`, else the closest entry strictly above it."""
     best = None
     for e in entries:
@@ -163,7 +163,7 @@ def _missing_mountpoints(entries, own_roots, create):
     entries, whatever the parent's kind; anywhere else they are an error."""
     errors = []
     for e in entries:
-        parent = _nearest([a for a in entries if a.dst != e.dst], e.dst)
+        parent = nearest([a for a in entries if a.dst != e.dst], e.dst)
         if parent is None or parent.kind not in ("rw", "ro") or (
                 e.layer == SANDBOX and parent.layer == SANDBOX):
             continue

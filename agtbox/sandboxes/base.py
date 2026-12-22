@@ -1,9 +1,12 @@
-import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
+
+from agtbox import core
 
 
 class Sandbox(ABC):
@@ -15,7 +18,21 @@ class Sandbox(ABC):
         return bool(shutil.which(cls.name))
 
     @abstractmethod
-    def fmt_env(self, pairs): ...
+    def attach_env(self, argv, pairs, stream):
+        """Write guest settings to stream and return (argv, subprocess kwargs)."""
+
+    @contextmanager
+    def invocation(self, argv, pairs):
+        """Keep the private environment file alive until the sandbox exits."""
+        if not pairs:
+            yield argv, {}
+            return
+        with tempfile.TemporaryDirectory(dir=core.AGENT_BOX, prefix="env-") as directory, \
+                tempfile.NamedTemporaryFile(dir=directory) as stream:
+            command = self.attach_env(argv, pairs, stream)
+            stream.seek(0)
+            yield command
+
     @abstractmethod
     def mount_entries(self):
         """The sandbox layer: this sandbox's own system mounts (agtbox.mounts.Mount)."""
@@ -48,8 +65,7 @@ class Sandbox(ABC):
         return args
 
     def run(self, ctx):
-        argv = self.build_run_argv(ctx)
-        os.execvp(argv[0], argv)
+        raise SystemExit(self.wait(ctx))
 
     def wait(self, ctx):
         """Run without exec so the caller can clean up; returns the exit status.
@@ -68,7 +84,9 @@ class Sandbox(ABC):
                     signal.SIGINT: lambda signum, frame: None}
         previous = {s: signal.signal(s, h) for s, h in handlers.items()}
         try:
-            with subprocess.Popen(self.build_run_argv(ctx)) as child:
+            argv = self.build_run_argv(ctx)
+            with self.invocation(argv, ctx.env if ctx else []) as (args, opts), \
+                    subprocess.Popen(args, **opts) as child:
                 while True:  # poll, so a forward is never held up by a blocking wait
                     try:
                         code = child.wait(timeout=0.5)
@@ -83,15 +101,18 @@ class Sandbox(ABC):
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).
         stdin is /dev/null; stderr passes through."""
-        done = subprocess.run(self.build_run_argv(ctx, cmd, tty=False),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              encoding="utf-8", errors="replace", check=False)
+        argv = self.build_run_argv(ctx, cmd, tty=False)
+        with self.invocation(argv, ctx.env if ctx else []) as (args, opts):
+            done = subprocess.run(args, **opts, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  encoding="utf-8", errors="replace", check=False)
         return done.returncode, done.stdout
 
     def run_setup(self, ctx):
         if not ctx.harness.setup_args:
             return
         argv = self.build_run_argv(ctx, [ctx.harness.bin, *ctx.harness.setup_args])
-        if subprocess.run(argv, check=False).returncode != 0:
+        with self.invocation(argv, ctx.env) as (args, opts):
+            code = subprocess.run(args, **opts, check=False).returncode
+        if code != 0:
             print(f"Agent Box: warning: `{ctx.harness.name} {' '.join(ctx.harness.setup_args)}` "
                   "failed; launching anyway.", file=sys.stderr)

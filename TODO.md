@@ -13,59 +13,6 @@ Work in this order. Numbers in parentheses refer to the review findings at
 `b0583b1`. The numbered backlog below owns the longer-running items. In
 particular, leave Podman proxy inheritance for the network work in item 2.
 
-### Step A — Protect credentials and locate OpenCode storage
-
-[Design for step A](docs/superpowers/specs/2026-12-22-credentials-and-storage-design.md)
-
-- **Process arguments (#1)**. Start with backlog item 1 below. Keep it a
-  separate PR if it needs changes across both backends.
-- **Podman certificates (#3)**. In `Podman.refresh_certs` and
-  `container/Containerfile`, stage only public CA certificates from
-  `~/.local/share/certs`. Use a fresh temporary build context containing
-  the Containerfile and a certs directory, even when empty. Avoid modifying
-  the checkout or reusing stale files. Skip dotfiles, symlinks, directories,
-  special files and unrelated extensions. Report unreadable or malformed
-  candidates by name without printing contents. Check for a single PEM
-  certificate with no extra material, including private keys, even in a
-  file named `.crt`. Test a mixed directory, an empty one, a combined
-  cert/key file and two builds after removing a cert.
-- **Certificate formats**. The guest image determines the trust-store
-  format. Today's image is Debian trixie on every Podman host. Use one PEM
-  certificate per `.crt` in `/usr/local/share/ca-certificates`, then run
-  [update-ca-certificates](https://manpages.debian.org/trixie/ca-certificates/update-ca-certificates.8.en.html).
-  Ubuntu uses the [same convention](https://documentation.ubuntu.com/server/how-to/security/install-a-root-ca-certificate-in-the-trust-store/).
-  If we add other base images, keep PEM as the portable input and change
-  the destination and update command per image. [RHEL](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/security_guide/sec-shared-system-certificates)
-  accepts PEM or DER in `/etc/pki/ca-trust/source/anchors` with
-  `update-ca-trust`. [SUSE](https://documentation.suse.com/cloudnative/os-manager/1.8/en/installation/custom-certificate.html)
-  documents PEM in `/etc/pki/trust/anchors` with `update-ca-certificates`.
-  No need to copy arbitrary `.pem`, `.key`, bundles or DER files into the
-  Debian image. bwrap already uses the host trust store.
-- **OpenCode (#4)**. Allow sharing just `~/.config/opencode` with a host
-  installation. This is independent of the SQLite data and requires no
-  lock changes. A writable mapping also lets the agent change host settings,
-  and the existing service-disable setup writes there. Test both.
-- For shared **data**, prefer locating the lock beside the effective DB.
-  Support directory mappings with the existing layout selection. Leave
-  arbitrary XDG_DATA_HOME and OPENCODE_DB routing out of scope. Refuse
-  ambiguous overrides for mapped storage and suggest a directory mapping.
-  Resolve the sandbox path through the deepest matching destination in
-  `ctx.mounts` (reuse the planner's component-aware lookup), then append
-  the relative suffix to its source. Resolve the projects directory too,
-  since it can be mounted separately. Detect the filesystem at the actual
-  storage location. Keep the lock, path record and status message consistent
-  with the selected database. Preserve no-symlink checks and avoid creating
-  files in read-only mappings. Give a clear error if a requested shared DB
-  cannot be safely coordinated, including a separately mounted DB file.
-- **Cost estimate**. Mapping ordinary directory binds is a small change,
-  roughly half a day including tests. Budget another day or two to verify
-  redirected data, overrides and filesystem boundaries. A lookup scans the
-  final mounts once per path, with no new daemon. Test local home/network
-  data, the reverse, two homes sharing data, nested mappings, and an
-  unchanged config-only bind. The lock is cooperative. An OpenCode process
-  started outside Agent Box does not acquire it. Sharing settings alone is
-  the simplest way to keep independent sessions safe.
-
 ### Step B — Make repeated launches work as the host layout changes
 
 [Design for step B](docs/superpowers/specs/2026-12-22-mountpoint-reuse-design.md)
@@ -152,32 +99,6 @@ Keep the design notes below with their respective items. Confirm open
 design choices with Chris, then write a short design in
 `docs/superpowers/specs/`, plan, branch and open a PR. Remove completed
 work in the PR that lands it. Check references against the current code.
-
-## 1. Keep env values out of process argv
-
-**Goal:** no env value (API keys, tokens) appears on a command line, where any
-user on a shared host (HPC login nodes) can read it with `ps` or
-`/proc/<pid>/cmdline` while the sandbox runs.
-
-**Found / notes for the design:**
-- Today both sandboxes get every env pair as argv: bwrap `--setenv NAME VALUE`
-  (`Bwrap.fmt_env`), podman `-e NAME=VALUE` (`Podman.fmt_env`). This covers the
-  harness run, the setup step, the skeleton copy and the toolchain install
-  (`ensure_tools` passes the whole run env, config `env` included).
-- Config `env` invites literal secrets (`"ANTHROPIC_AUTH_TOKEN=sk-…"`), and
-  bare names pass exported keys the same way, so both forms are exposed.
-- Use one private temporary-file lifecycle across backends (step A).
-  bwrap reads its file via --args FD and Podman via --env-file. Keep
-  values away from host process settings. Test cleanup and interactive
-  signal behavior when replacing the ordinary exec path with wait.
-- A failed install's `CalledProcessError` traceback prints the argv, secrets
-  included. Test dummy literal and inherited secrets against both argv and
-  stderr on failures. Cover exec, locked wait, setup, capture and install.
-- Preserve host executable lookup and Podman's own host environment. Avoid
-  applying arbitrary guest settings to the launcher or sandbox binary
-  itself (especially PATH, HOME and loader variables). Test empty values,
-  spaces, newlines and unrelated host variables. Keep key files in private
-  Agent Box homes supported. No requirement to migrate them into env.
 
 ## 2. Network layer  *(largest; last; expect to iterate)*
 
@@ -332,7 +253,7 @@ escaping needs a hypervisor bug rather than a host-kernel one (bwrap and
 podman share the host kernel; unprivileged user namespaces are a common
 local privilege escalation route). It does **not** close the bigger accepted
 gaps (shared network, harnesses reading each other's logins, whatever is
-mounted): items 1 and 2 matter more.
+mounted): network item 2 matters more.
 
 **Found / notes for the design (discussed 2026-12-17):**
 - Two thin plugins, both close to `Podman` (image + `-v src:dst` + `-e`),
