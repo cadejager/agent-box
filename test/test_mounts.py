@@ -5,7 +5,6 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from agtbox.config import ConfigFile
 from agtbox.mounts import (
@@ -82,14 +81,6 @@ class Blocks(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check_blocks([(str(real), "-a")], [Block(str(self.t / "linkhome"), False, "c")])
 
-    def test_block_ignores_case_and_unicode_form_on_macos(self):
-        with mock.patch("agtbox.mounts.CASE_INSENSITIVE", True):
-            for path in ("/H/.Agent-Box", "/h/.agent-box/Config", "/h/caf\u00e9"):
-                with self.subTest(path=path), self.assertRaises(SystemExit):
-                    check_blocks([(path, "-w")], [Block("/h/.agent-box", True, "c"),
-                                                 Block("/h/cafe\u0301", False, "c")])
-        check_blocks([("/H/.Agent-Box", "-w")], [Block("/h/.agent-box", True, "c")])  # Linux
-
     def test_all_refusals_listed_with_origins(self):
         b = [Block("/h/.ssh", False, "builtin.json")]
         with self.assertRaises(SystemExit) as cm:
@@ -99,6 +90,20 @@ class Blocks(unittest.TestCase):
         self.assertIn("refusing to mount / (host.json)", msg)
         self.assertIn("/h/.ssh (builtin.json)", msg)
         self.assertTrue(msg.startswith("Error: "))
+
+    def test_parent_of_a_block_that_does_not_exist_yet_is_refused(self):
+        (self.t / ".local").mkdir()
+        b = [Block(str(self.t / ".local/share"), False, "c")]
+        with self.assertRaises(SystemExit):
+            check_blocks([(str(self.t / ".local"), "-r")], b)
+
+    def test_block_under_a_symlinked_home_matches_the_real_path(self):
+        (self.t / "gpfs/u/.config/gh").mkdir(parents=True)
+        (self.t / "u").symlink_to(self.t / "gpfs/u")
+        b = [Block(str(self.t / "u/.config"), False, "c")]
+        with self.assertRaises(SystemExit):
+            check_blocks([(str(self.t / "gpfs/u/.config"), "-r")], b)
+        check_blocks([(str(self.t / "gpfs/u/.config/gh"), "-r")], b)
 
 
 class Planner(unittest.TestCase):

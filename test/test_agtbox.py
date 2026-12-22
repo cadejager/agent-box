@@ -872,9 +872,14 @@ class ConfigCommand(LauncherTest):
                 deadline = time.time() + 20
                 while b"Apply these changes?" not in out and time.time() < deadline:
                     out += os.read(proc.stdout.fileno(), 4096)
-                proc.send_signal(signal.SIGINT)
-                rest, err = proc.communicate(timeout=20)
-                return proc.returncode, (out + rest).decode(), err.decode()
+                while True:  # one sent just before the read starts doesn't wake it
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        rest, err = proc.communicate(timeout=1)
+                        return proc.returncode, (out + rest).decode(), err.decode()
+                    except subprocess.TimeoutExpired:
+                        if time.time() > deadline:
+                            raise
             os.write(master, answer.encode())
             out, err = proc.communicate(timeout=20)
             return proc.returncode, out.decode(), err.decode()

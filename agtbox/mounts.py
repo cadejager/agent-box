@@ -2,15 +2,12 @@
 block list, resolved (layer precedence, missing paths) and sorted parent before
 child. Sandboxes only render the result."""
 import os
-import sys
-import unicodedata
 from dataclasses import dataclass, field
 from typing import Optional
 
 from agtbox import core, paths
 
 BUILTIN, SANDBOX, HOST, PROJECT_DIR, PROJECT, SKILL = range(1, 7)
-CASE_INSENSITIVE = sys.platform == "darwin"
 LAYER_NAMES = {BUILTIN: "built-in", SANDBOX: "sandbox", HOST: "host",
                PROJECT_DIR: "project dir", PROJECT: "project", SKILL: "skill"}
 
@@ -35,28 +32,11 @@ class Block:
 
 
 def is_within(path, parent):
-    """`path` is strictly below `parent`, compared by components."""
+    """Sandbox `path` is strictly below `parent`, compared by components."""
     path, parent = os.path.normpath(path), os.path.normpath(parent)
     if path == parent:
         return False
     return path.startswith(parent.rstrip("/") + "/")
-
-
-def _key(part):
-    """A host path component as compared: on macOS, ignoring case and Unicode form."""
-    if not CASE_INSENSITIVE:
-        return part
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
-
-
-def rel_under(path, root):
-    """The host `path`'s components below `root` ([] when they are the same path),
-    or None when it is not at or under `root`."""
-    p = [x for x in os.path.normpath(path).split("/") if x]
-    r = [x for x in os.path.normpath(root).split("/") if x]
-    if len(p) < len(r) or [_key(x) for x in p[:len(r)]] != [_key(x) for x in r]:
-        return None
-    return p[len(r):]
 
 
 def blocks_from(files):
@@ -71,8 +51,8 @@ def blocks_from(files):
 
 
 def _refuses(block, path):
-    r, b = os.path.realpath(path), os.path.realpath(block.path)
-    return rel_under(b, r) is not None or (block.subtree and bool(rel_under(r, b)))
+    return paths.at_or_inside(block.path, path) or (
+        block.subtree and paths.at_or_inside(path, block.path))
 
 
 def check_blocks(requests, blocks):

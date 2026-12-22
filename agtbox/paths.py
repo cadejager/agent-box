@@ -1,5 +1,6 @@
-"""lstat walks over host paths: find a symlink in a path, and check or create a
-mountpoint under a root without following links."""
+"""Host paths: lstat walks that find a symlink in a path or check or create a
+mountpoint under a root without following links, and whether one path is inside
+another."""
 import os
 import stat
 
@@ -94,3 +95,21 @@ def ensure_mountpoint(root, rel, is_dir):
                          f"is not writable.") from None
     _check_type(path, is_dir)
     return path
+
+
+def _samefile(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def at_or_inside(path, parent):
+    """Host `path` is `parent` or below it. Both are resolved; `path` and each dir
+    above it are compared with `parent` by name (it may not exist) and as files."""
+    path, parent = os.path.realpath(path), os.path.realpath(parent)
+    while path != parent and not _samefile(path, parent):
+        if path == "/":
+            return False
+        path = os.path.dirname(path)
+    return True
