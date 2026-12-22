@@ -108,20 +108,13 @@ def _project_files(project_dir):
 
 
 def _plan(files, project_dir, sandbox, skills_dir):
-    """Check the configured paths and plan the mounts: (home, entries, plan)."""
+    """Check the configured paths and plan the mounts: (home, plan)."""
     project = files[2]
     if not project.home:
         sys.exit(configure.no_home(project.path))
     home = Home(project.home)
     configure.check_config(files, project.home, project_dir)
-    entries, plan = configure.plan_for(files, home, sandbox, project_dir, skills_dir)
-    return home, entries, plan
-
-
-def _install_plan(entries, home):
-    """The install's mounts: the built-in and sandbox layers only."""
-    return mounts.plan([e for e in entries if e.layer in (mounts.BUILTIN, mounts.SANDBOX)],
-                       configure.own_roots(home))
+    return home, configure.plan_for(files, home, sandbox, project_dir, skills_dir)
 
 
 def _launch(ns, extra, sandboxes, harnesses):
@@ -131,13 +124,13 @@ def _launch(ns, extra, sandboxes, harnesses):
     files = _project_files(project_dir)
     if files is None:
         sys.exit(configure.unconfigured(project_dir))
-    home, entries, plan = _plan(files, project_dir, sandbox, harness.skills_dir)
+    home, plan = _plan(files, project_dir, sandbox, harness.skills_dir)
     for w in plan.warnings:
         print(f"Agent Box: warning: {w}", file=sys.stderr)
-    install = _install_plan(entries, home)
+    install = configure.install_plan(home, sandbox)
 
     core.ensure_agent_box()
-    home.prepare(harness.skills_dir)
+    home.prepare()
     for c in plan.create:
         paths.ensure_mountpoint(*c)
 
@@ -162,7 +155,7 @@ def _update(ns, sandboxes, harnesses):
     mounts.check_blocks([(base, "-H" if ns.home else "home")], mounts.blocks_from(files))
     home = Home(base)
     print(f"Agent Box: updating the toolchain in {home.root}", file=sys.stderr)
-    install = _install_plan(home.mount_entries() + sandbox.mount_entries(), home)
+    install = configure.install_plan(home, sandbox)
 
     core.ensure_agent_box()
     home.prepare()

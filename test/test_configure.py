@@ -76,7 +76,7 @@ class Requested(unittest.TestCase):
                              home=str(T / "h/link"))
         with mock.patch.object(core, "HOME", str(T / "h")):
             rw, ro, home = configure.requested(ns)
-            self.assertEqual(configure.tilde(str(T / "h")), "~")
+            self.assertEqual(core.tilde(str(T / "h"), core.HOME), "~")
         self.assertEqual(rw, [{"dst": "~/link", "src": str(T / "real")}])
         self.assertEqual(ro, [{"dst": str(T / "real"), "src": str(T / "real")}])
         self.assertEqual(home, str(T / "real"))

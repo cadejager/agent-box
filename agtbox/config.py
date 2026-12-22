@@ -36,13 +36,10 @@ def _expand(value, path, key, home_dir):
     """Absolute, `~` or `~/...`; `~` expands to home_dir."""
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
-    if value == "~":
-        return core.normpath(home_dir)
-    if value.startswith("~/"):
-        return core.normpath(home_dir.rstrip("/") + value[1:])
-    if not value.startswith("/"):
+    full = core.expand_tilde(value, home_dir)
+    if not full.startswith("/"):
         _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
-    return core.normpath(value)
+    return core.normpath(full)
 
 
 def _paths(value, path, key, home_dir):

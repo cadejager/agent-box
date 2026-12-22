@@ -852,6 +852,22 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(rc, 0, err)
         self.assertBind(argv, "--bind", REPO, REPO)
 
+    def test_launch_creates_the_skill_mountpoint_read_only(self):
+        self.assertFalse((self.root / ".claude").exists())
+        rc, _argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual(rc, 0, err)
+        mp = self.root / ".claude/skills/agent-box"
+        self.assertEqual(stat.S_IMODE(mp.stat().st_mode), 0o500)
+
+    def test_symlink_planted_above_the_skill_mountpoint_refused(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.root / ".claude").symlink_to(outside)
+        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual((rc, argv), (1, []), err)
+        self.assertIn(f"contains a symlink: {self.root / '.claude'}", err)
+        self.assertEqual(list(outside.iterdir()), [])
+
 
 class ConfigCommand(LauncherTest):
     """`config` with changes: resolve, validate, preview, confirm, write."""

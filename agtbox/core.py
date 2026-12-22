@@ -22,6 +22,27 @@ def normpath(path):
     return "/" + path.lstrip("/") if path.startswith("//") else path
 
 
+def tilde(path, home_dir):
+    """`path` as `~` or `~/...` when it is `home_dir` or under it."""
+    if path == home_dir:
+        return "~"
+    prefix = home_dir.rstrip("/") + "/"
+    return "~/" + path[len(prefix):] if path.startswith(prefix) else path
+
+
+def expand_tilde(path, home_dir):
+    """`~` or `~/...` as a path under `home_dir`; anything else is unchanged."""
+    if path == "~":
+        return home_dir
+    return home_dir.rstrip("/") + path[1:] if path.startswith("~/") else path
+
+
+def refuse(errors):
+    """Exit listing every error; does nothing when there are none."""
+    if errors:
+        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
+
+
 def path_id(path, sep):
     """`<sanitized basename of realpath><sep><12 hex of sha256(realpath)>`."""
     real = os.path.realpath(path)

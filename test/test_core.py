@@ -160,6 +160,19 @@ class EnsureAgentBox(unittest.TestCase):
             os.umask(old)
 
 
+class TildeAndRefuse(unittest.TestCase):
+    def test_tilde_and_expand_tilde(self):
+        for full, short in (("/h", "~"), ("/h/a b", "~/a b"), ("/hx", "/hx"), ("/", "/")):
+            self.assertEqual(_canon_core.tilde(full, "/h"), short)
+            self.assertEqual(_canon_core.expand_tilde(short, "/h"), full)
+
+    def test_refuse_lists_every_error(self):
+        _canon_core.refuse([])
+        with self.assertRaises(SystemExit) as cm:
+            _canon_core.refuse(["a", "b"])
+        self.assertEqual(cm.exception.code, "Error: a\nError: b")
+
+
 if __name__ == "__main__":
     unittest.main()
 

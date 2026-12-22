@@ -65,8 +65,7 @@ def check_blocks(requests, blocks):
                 errors.append(f"refusing to mount {path} ({origin}): it is or contains "
                               f"blocked {b.path}{'/*' if b.subtree else ''} ({b.origin})")
                 break
-    if errors:
-        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
+    core.refuse(errors)
 
 
 @dataclass
@@ -75,11 +74,6 @@ class Plan:
     create: list        # (root, rel, is_dir) mountpoints to create before launch
     warnings: list      # message bodies; the caller prefixes and prints them
     overrides: dict = field(default_factory=dict)  # dst -> the highest entry it replaced
-
-
-def _fail(errors):
-    if errors:
-        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
 
 
 def _who(m):
@@ -110,7 +104,7 @@ def _same_layer_dupes(entries):
             errors.append(f"{e.dst} is given twice in the {LAYER_NAMES[e.layer]} layer ({where})")
         else:
             seen[key] = e
-    _fail(errors)
+    core.refuse(errors)
 
 
 def _highest_per_path(entries, overrides):
@@ -147,7 +141,7 @@ def _check_sources(entries, own_roots, warnings):
             errors.append(f"{e.src} ({_who(e)}) does not exist")
         else:
             warnings.append(f"{e.src} ({_who(e)}) does not exist; skipping it")
-    _fail(errors)
+    core.refuse(errors)
     return kept
 
 
@@ -155,7 +149,7 @@ def _no_ro_inside_rw(entries):
     """Refuse a host/project ro entry whose host path is at or inside a rw one's:
     the sandbox could change it there."""
     rw = [e for e in entries if e.kind == "rw"]
-    _fail([f"{e.src} ({_who(e)}) is read-only but inside {w.src}, "
+    core.refuse([f"{e.src} ({_who(e)}) is read-only but inside {w.src}, "
            f"mounted read-write ({_who(w)})"
            for e in entries if e.kind == "ro" and e.layer in (HOST, PROJECT)
            for w in rw if paths.at_or_inside(e.src, w.src)])
@@ -184,7 +178,7 @@ def _missing_mountpoints(entries, own_roots, create):
             continue
         errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
                       f"({_who(parent)}); create it or mount something narrower")
-    _fail(errors)
+    core.refuse(errors)
 
 
 def sort_mounts(entries):
@@ -207,12 +201,6 @@ def plan(entries, own_roots):
                 overrides=overrides)
 
 
-def _tilde(path, home_dir):
-    if path == home_dir or is_within(path, home_dir):
-        return "~" + path[len(home_dir.rstrip("/")):]
-    return path
-
-
 def print_tree(p, home_dir, out):
     """One line per mount, indented under its nearest ancestor entry."""
     rows, stack = [], []
@@ -220,7 +208,7 @@ def print_tree(p, home_dir, out):
         while stack and not is_within(m.dst, stack[-1].dst):
             stack.pop()
         name = os.path.relpath(m.dst, stack[-1].dst) if stack else m.dst
-        src = _tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
+        src = core.tilde(m.src, home_dir) if m.src and m.src != m.dst else ""
         layer = LAYER_NAMES[m.layer]
         old = p.overrides.get(os.path.normpath(m.dst))
         if old is not None:
@@ -232,7 +220,7 @@ def print_tree(p, home_dir, out):
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
     for root, rel, is_dir in p.create:
         path = os.path.join(root, rel)
-        print(f"create: {_tilde(path, home_dir)} ({'dir' if is_dir else 'file'})", file=out)
+        print(f"create: {core.tilde(path, home_dir)} ({'dir' if is_dir else 'file'})", file=out)
 
 
 def skill_mount(skills_dir):
