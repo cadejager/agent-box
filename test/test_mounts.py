@@ -162,7 +162,7 @@ class Planner(unittest.TestCase):
 
     def test_missing_own_src_gets_a_dir_mountpoint(self):
         p = self.plan([M("/sbx", "rw", src=self.OWN, layer=BUILTIN),
-                       M("/sbx/home", "rw", src=f"{self.OWN}/not-yet/arch", layer=BUILTIN)])
+                       M("/sbx/home", "rw", src=f"{self.OWN}/not-yet/arch", layer=BUILTIN, prepared=True)])
         self.assertEqual(p.create, [(self.OWN, "home", True)])
 
     def test_override_recorded_and_printed(self):
@@ -219,8 +219,39 @@ class Planner(unittest.TestCase):
         self.assertEqual([(m.dst, m.kind) for m in p.mounts], [("/x", "rw")])
 
     def test_missing_source_under_own_root_is_kept_not_created(self):
-        p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX)])
+        p = self.plan([M("/sbx/x", "ro", src=f"{self.OWN}/passwd", layer=SANDBOX, prepared=True)])
         self.assertEqual((p.create, p.warnings, len(p.mounts)), ([], [], 1))
+
+    def test_missing_user_sources_in_managed_storage(self):
+        src = f"{self.OWN}/missing"
+        with self.assertRaisesRegex(SystemExit, "does not exist"):
+            self.plan([M("/data", "rw", src=src, layer=PROJECT)])
+        result = self.plan([M("/data", "ro", src=src, layer=HOST)])
+        self.assertFalse(result.mounts)
+        self.assertEqual(len(result.warnings), 1)
+
+    def test_recheck_before_replacing_empty_file(self):
+        target = Path(self.OWN) / "data"
+        target.touch()
+        entries = [M("/h", "rw", src=self.OWN),
+                   M("/h/data", "rw", src=f"{self.T}/src", layer=PROJECT)]
+        pending = self.plan(entries)
+        target.write_text("new content")
+        with self.assertRaisesRegex(SystemExit, "changed"):
+            pending.prepare_mountpoints()
+        self.assertEqual(target.read_text(), "new content")
+        target.write_text("")
+        os.link(target, target.with_name("other"))
+        with self.assertRaisesRegex(SystemExit, "cannot replace"):
+            self.plan(entries)
+
+    def test_special_mountpoint_is_never_replaced(self):
+        target = Path(self.OWN) / "data"
+        os.mkfifo(target)
+        with self.assertRaisesRegex(SystemExit, "cannot replace"):
+            self.plan([M("/h", "rw", src=self.OWN),
+                       M("/h/data", "rw", src=f"{self.T}/hf", layer=PROJECT)])
+        self.assertTrue(target.is_fifo())
 
     def test_builtin_mountpoint_in_host_tree_goes_to_create(self):
         T = self.T

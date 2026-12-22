@@ -3,6 +3,7 @@ mountpoint under a root without following links, and whether one path is inside
 another."""
 import os
 import stat
+from dataclasses import dataclass
 
 
 def _parts(rel):
@@ -60,19 +61,20 @@ def _check_type(path, is_dir):
         refuse_link(path, path)
     if is_dir and not stat.S_ISDIR(st.st_mode):
         raise SystemExit(f"Error: {path} is not a directory.")
-    if not is_dir and stat.S_ISDIR(st.st_mode):
-        raise SystemExit(f"Error: {path} is a directory.")
+    if not is_dir and not stat.S_ISREG(st.st_mode):
+        reason = "is a directory" if stat.S_ISDIR(st.st_mode) else "is not a regular file"
+        raise SystemExit(f"Error: {path} {reason}.")
 
 
 def ensure_mountpoint(root, rel, is_dir):
-    """Create the mountpoint `root/rel` (a 0500 dir, or an empty 0400 file) and
+    """Create the mountpoint `root/rel` (a 0700 dir, or an empty 0400 file) and
     its missing parent dirs, refusing any symlink or wrong-type component.
     Returns the full path."""
-    parent = ensure_home_dir(root, os.path.dirname(rel.strip("/")))
+    parent = ensure_home_dir(root, os.path.dirname(rel.strip("/")), mode=0o700)
     path = os.path.join(parent, os.path.basename(rel.rstrip("/")))
     try:
         if is_dir:
-            os.mkdir(path, 0o500)
+            os.mkdir(path, 0o700)
         else:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
             os.fchmod(fd, 0o400)
@@ -84,6 +86,82 @@ def ensure_mountpoint(root, rel, is_dir):
                          f"is not writable.") from None
     _check_type(path, is_dir)
     return path
+
+
+@dataclass(frozen=True)
+class Repair:
+    path: str
+    action: str
+    identity: tuple
+
+    def apply(self):
+        """Only touch the same object that was inspected during planning."""
+        if not walk("/", self.path):
+            raise SystemExit(f"Error: mountpoint disappeared: {self.path}")
+        st = os.lstat(self.path)
+        if (st.st_dev, st.st_ino) != self.identity or not _eligible(self.path, st, self.action):
+            raise SystemExit(f"Error: mountpoint changed: {self.path}")
+        if self.action == "chmod 0700":
+            fd = os.open(self.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            try:
+                current = os.fstat(fd)
+                if (current.st_dev, current.st_ino) != self.identity:
+                    raise SystemExit(f"Error: mountpoint changed: {self.path}")
+                os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
+        elif self.action == "replace with directory":
+            os.unlink(self.path)
+            os.mkdir(self.path, 0o700)
+        else:
+            os.rmdir(self.path)
+            ensure_mountpoint(os.path.dirname(self.path), os.path.basename(self.path), False)
+
+
+def _eligible(path, st, action):
+    if st.st_uid != os.getuid():
+        return False
+    if action == "chmod 0700":
+        return stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o500
+    if action == "replace with directory":
+        return stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
+    return stat.S_ISDIR(st.st_mode) and not os.listdir(path)
+
+
+def inspect_mountpoint(root, rel, dst, is_dir, managed, repairs):
+    """Return whether the leaf will exist after repairs, without changing it."""
+    path = root
+    leaf = os.path.join(root, rel)
+    legacy = None
+    for part in _parts(rel):
+        path = os.path.join(path, part)
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            if legacy:
+                repairs[legacy.path] = legacy
+            return False
+        except NotADirectoryError:
+            raise SystemExit(f"Error: {root} is not a directory (mountpoint for {dst}).") from None
+        if stat.S_ISLNK(st.st_mode):
+            refuse_link(leaf, path, f"mountpoint for {dst}")
+        need_dir = path != leaf or is_dir
+        identity = (st.st_dev, st.st_ino)
+        matches = stat.S_ISDIR if need_dir else stat.S_ISREG
+        if matches(st.st_mode):
+            legacy = None
+            if managed and need_dir and _eligible(path, st, "chmod 0700"):
+                legacy = Repair(path, "chmod 0700", identity)
+            continue
+        action = "replace with directory" if need_dir else "replace with file"
+        if not managed or not _eligible(path, st, action):
+            raise SystemExit(f"Error: cannot {action} at {path} (mountpoint for {dst}).")
+        if legacy:
+            repairs[legacy.path] = legacy
+        repairs[path] = Repair(path, action, identity)
+        # A replacement parent will be empty. Its children can be created later.
+        return path == leaf
+    return True
 
 
 def _samefile(a, b):

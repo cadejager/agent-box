@@ -13,36 +13,6 @@ Work in this order. Numbers in parentheses refer to the review findings at
 `b0583b1`. The numbered backlog below owns the longer-running items. In
 particular, leave Podman proxy inheritance for the network work in item 2.
 
-### Step B — Make repeated launches work as the host layout changes
-
-[Design for step B](docs/superpowers/specs/2026-12-22-mountpoint-reuse-design.md)
-
-- **Directory modes (#5)**. Use `0700` for new directory placeholders in
-  private Agent Box storage. The owner can already chmod a `0500` directory.
-  The tradeoff is that writes after unmount can now silently land in the
-  home. Keep the skill's guidance about leftover directories current. Leave
-  bwrap's ephemeral parent dirs and file modes alone. Handle old
-  `0500` placeholders when they become parents, without recursively changing
-  permissions. Test `~/src` then `~/src/sub` in one home, including an old
-  placeholder, and the reverse order.
-- **Type changes (#7)**. Compare existing mountpoint type against the
-  source in `_missing_mountpoints`. Automatically replace obsolete empty
-  placeholders in managed storage in either direction. Use emptiness and type without a registry,
-  including empty user-created regular files or directories. Recheck at creation time, never follow
-  links, and preserve nonempty files, nonempty directories, special files and
-  external project contents. Report conflicts with both paths. Test both
-  conversions and data preservation. The config preview should show
-  replacements and make no filesystem changes.
-- **Missing sources (#8)**. If simpler, replace the broad exemption for
-  everything below `own_roots` with an internal `Mount` flag indicating
-  that preparation supplies this source (home, tmp, bwrap identity files).
-  Keep source creation separate from destination creation. No new JSON
-  option needed. Test missing user rw/ro entries under managed roots,
-  including override ordering, and first launch with no home yet.
-- **Accepted (#6)**. Leave creation of the bundled skill's empty mountpoint
-  under a mapped parent alone. The skill itself is bind-mounted read-only.
-  This exception does not authorize replacing existing user content.
-
 ### Step C — Simplify installation and recovery
 
 [Design for step C](docs/superpowers/specs/2026-12-22-installation-recovery-design.md)

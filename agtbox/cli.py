@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from agtbox import config, configure, core, mounts, paths
+from agtbox import config, configure, core, mounts
 from agtbox.context import RunContext
 from agtbox.discovery import discover_harnesses, discover_sandboxes
 from agtbox.home import SKEL_CMD, Home
@@ -131,8 +131,7 @@ def _launch(ns, extra, sandboxes, harnesses):
 
     core.ensure_agent_box()
     home.prepare()
-    for c in plan.create:
-        paths.ensure_mountpoint(*c)
+    plan.prepare_mountpoints()
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
@@ -159,8 +158,7 @@ def _update(ns, sandboxes, harnesses):
 
     core.ensure_agent_box()
     home.prepare()
-    for c in install.create:
-        paths.ensure_mountpoint(*c)
+    install.prepare_mountpoints()
     ctx = RunContext(harness=None, env=core.resolve_env(files), home=home,
                      install_mounts=install.mounts)
     sandbox.prepare(ctx)

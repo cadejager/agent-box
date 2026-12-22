@@ -83,7 +83,7 @@ class EnsureMountpoint(PathsTest):
         self.assertTrue(stat.S_ISREG(st.st_mode))
         self.assertEqual(st.st_size, 0)
         self.assertEqual(stat.S_IMODE(st.st_mode), 0o400)
-        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x/y").st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x/y").st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x").st_mode) & 0o200, 0o200)
 
     def test_ensure_mountpoint_keeps_existing(self):

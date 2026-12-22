@@ -69,8 +69,8 @@ def _tree_lines(plan):
 
 
 def own_roots(home):
-    """Agent Box's own storage: the arch home, its /tmp dir and ~/.agent-box."""
-    return [home.root, home.tmp_dir, core.AGENT_BOX]
+    """Agent Box's own storage: the arch home and its /tmp dir."""
+    return [home.root, home.tmp_dir]
 
 
 def plan_for(files, home, sandbox, project_dir, skills_dir):
