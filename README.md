@@ -416,7 +416,7 @@ python3 -m unittest -v test.smoke_sandbox
 AGTBOX_SMOKE_BACKEND=podman python3 -m unittest -v test.smoke_sandbox
 ```
 
-CI runs the Bubblewrap test on Ubuntu 24.04. A blocked namespace or proc mount during the initial probe produces a warning and a skip. Once the probe succeeds, any launch failure fails the job. The optional local Podman run needs a working rootless engine and may build the image.
+CI runs the Bubblewrap test on Ubuntu 26.04. A blocked namespace or proc mount during the initial probe produces a warning and a skip. Once the probe succeeds, any launch failure fails the job. The optional local Podman run needs a working rootless engine and may build the image.
 
 ## Notes & caveats
 

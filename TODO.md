@@ -10,7 +10,7 @@ Treat explicit mappings as intentional. Keep the launcher stdlib-only.
 
 ## Follow-up from the whole-project review
 
-- Check the first hosted `ubuntu-24.04` Bubblewrap smoke run. Verify that
+- Check the first hosted `ubuntu-26.04` Bubblewrap smoke run. Verify that
   both launches ran. Once namespace and proc support are confirmed,
   require a successful probe in CI. Keep Podman smoke testing local.
 - Verify the Podman environment transport with a remote engine and check
