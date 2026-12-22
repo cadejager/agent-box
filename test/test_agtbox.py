@@ -839,6 +839,19 @@ class ConfigLayers(LauncherTest):
                 self.assertEqual(rc, 0, err)
                 self.assertBind(argv, "--ro-bind", self.home / d, self.home / d)
 
+    def test_project_making_a_host_ro_mount_writable_is_refused(self):
+        self.write_host({"mounts": {"ro": [{"dst": "/ref", "src": str(self.src / "client-x")}]}})
+        self.configure(project=self.src)
+        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(self.src))
+        self.assertEqual((rc, argv), (1, []), err)
+        self.assertIn("is read-only but inside", err)
+
+    def test_the_agent_box_repo_itself_can_be_the_project(self):
+        self.configure(project=REPO)
+        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(REPO))
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--bind", REPO, REPO)
+
 
 class ConfigCommand(LauncherTest):
     """`config` with changes: resolve, validate, preview, confirm, write."""

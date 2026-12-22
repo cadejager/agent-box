@@ -317,6 +317,45 @@ class Planner(unittest.TestCase):
         self.assertEqual(p.warnings,
                          [f"{T}/gone (p.json, project layer) does not exist; skipping it"])
 
+    def test_ro_inside_rw_on_the_host_is_refused(self):
+        T = self.T
+        rw = M(f"{T}/src", "rw", layer=PROJECT_DIR, origin="project dir")
+        for name, ro in {
+            "same place": M(f"{T}/src/proj", "ro", layer=PROJECT, origin="p.json"),
+            "mapped elsewhere": M("/x", "ro", src=f"{T}/src/proj", layer=PROJECT, origin="p.json"),
+            "same source": M("/x", "ro", src=f"{T}/src", layer=PROJECT, origin="p.json"),
+            "host layer": M("/x", "ro", src=f"{T}/src/proj", layer=HOST, origin="p.json"),
+        }.items():
+            with self.subTest(name), self.assertRaises(SystemExit) as cm:
+                self.plan([rw, ro])
+            self.assertIn(f"{ro.src} (p.json, ", str(cm.exception.code))
+            self.assertIn(f"is read-only but inside {T}/src, mounted read-write (project dir, ",
+                          str(cm.exception.code))
+
+    def test_ro_of_something_in_the_agent_box_home_is_refused(self):
+        os.mkdir(f"{self.OWN}/x")
+        with self.assertRaises(SystemExit):
+            self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
+                       M("/x", "ro", src=f"{self.OWN}/x", layer=PROJECT)])
+
+    def test_ro_from_elsewhere_inside_a_rw_sandbox_path_is_fine(self):
+        T = self.T
+        p = self.plan([M("/sbx/home", "rw", src=self.OWN, layer=BUILTIN),
+                       M("/sbx/home/data", "ro", src=f"{T}/cfg", layer=PROJECT)])
+        self.assertEqual([m.kind for m in p.mounts], ["rw", "ro"])
+
+    def test_ro_replacing_the_rw_mount_and_rw_inside_ro_are_fine(self):
+        T = self.T
+        self.plan([M(f"{T}/src", "rw", layer=PROJECT_DIR), M(f"{T}/src", "ro", layer=PROJECT)])
+        self.plan([M(f"{T}/src", "ro", layer=HOST), M(f"{T}/src/proj", "rw", layer=PROJECT_DIR)])
+
+    def test_agent_box_own_ro_mounts_are_not_checked(self):
+        T = self.T
+        p = self.plan([M(f"{T}/src", "rw", layer=PROJECT_DIR),
+                       M("/skill", "ro", src=f"{T}/src/proj", layer=SKILL),
+                       M("/sys", "ro", src=f"{T}/src/client-x", layer=SANDBOX)])
+        self.assertEqual(len(p.mounts), 3)
+
 
 class Tree(unittest.TestCase):
     def test_tree_indents_under_ancestor_entries(self):

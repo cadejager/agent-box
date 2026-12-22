@@ -151,6 +151,16 @@ def _check_sources(entries, own_roots, warnings):
     return kept
 
 
+def _no_ro_inside_rw(entries):
+    """Refuse a host/project ro entry whose host path is at or inside a rw one's:
+    the sandbox could change it there."""
+    rw = [e for e in entries if e.kind == "rw"]
+    _fail([f"{e.src} ({_who(e)}) is read-only but inside {w.src}, "
+           f"mounted read-write ({_who(w)})"
+           for e in entries if e.kind == "ro" and e.layer in (HOST, PROJECT)
+           for w in rw if paths.at_or_inside(e.src, w.src)])
+
+
 def _missing_mountpoints(entries, own_roots, create):
     """Each mount's mountpoint on the host, inside its nearest parent bind, walked
     with lstat (no symlinks; a sandbox mount inside another sandbox mount is not
@@ -184,12 +194,14 @@ def sort_mounts(entries):
 
 def plan(entries, own_roots):
     """Resolve the entries into the mounts to render: refuse same-layer duplicates,
-    keep the highest layer per path, check the sources of what is left, and list
-    mountpoints to create. Blocks are checked separately (check_blocks)."""
+    keep the highest layer per path, check the sources of what is left, refuse
+    ro inside rw, and list mountpoints to create. Blocks are checked separately
+    (check_blocks)."""
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
     entries = _highest_per_path(entries, overrides)
     entries = _check_sources(entries, own_roots, warnings)
+    _no_ro_inside_rw(entries)
     _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
                 overrides=overrides)
