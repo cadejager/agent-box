@@ -13,7 +13,9 @@ from agtbox.sandboxes.base import Sandbox
 PROJ_DIR = str(Path(__file__).resolve().parents[2])   # .../agtbox/sandboxes/podman.py -> repo root
 
 
-CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\s.*?-----END CERTIFICATE-----", re.DOTALL)
+# Return incomplete blocks for validation too, stopping before the next certificate.
+CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\s.*?"
+                  rb"(?:-----END CERTIFICATE-----|(?=-----BEGIN CERTIFICATE-----)|\Z)", re.DOTALL)
 
 
 def ca_cert(block):

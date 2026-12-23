@@ -608,6 +608,14 @@ Pi0D
         self.assertEqual(err.count("warning"), 1)
         self.assertRegex(err, "certificate 2 in .*bundle.crt: not a valid CA certificate")
 
+    def test_unterminated_certificates_do_not_hide_a_valid_ca(self):
+        bad = "-----BEGIN CERTIFICATE-----\nAAAA\n"
+        (self.src / "bundle.crt").write_text(bad + self.CA + bad)
+        staged, err = self.stage()
+        self.assertEqual(staged, [self.CA])
+        self.assertIn("certificate 1 in", err)
+        self.assertIn("certificate 3 in", err)
+
     def test_a_server_certificate_is_skipped(self):
         (self.src / "server.crt").write_text(self.SERVER)
         staged, err = self.stage()
