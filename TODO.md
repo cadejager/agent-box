@@ -171,7 +171,7 @@ user namespaces inside the bwrap sandbox. Not on by default.
 ## 5. MicroVM sandboxes (one VM per launch)
 
 **Done:** Apple's `container` on Apple silicon (`agtbox/sandboxes/container.py`),
-chosen ahead of podman. bwrap stays first on Linux.
+available explicitly with `-s container`. bwrap stays first on Linux.
 
 **Not included:** podman with the krun runtime on Linux. Debian packages no
 libkrun and builds `crun` without it (checked 2026-12-23), so it can't be tested

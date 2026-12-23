@@ -1,6 +1,6 @@
 # Agent Box
 
-Run terminal AI coding agents in their harnesses — **Claude Code**, **opencode**, **OpenAI Codex**, and **pi** — inside an unprivileged sandbox. Agent Box defaults to **[bubblewrap](https://github.com/containers/bubblewrap)** on Linux and prefers **Apple Container** on Apple Silicon Macs, with **Podman** as a fallback. The sandbox backends share the same per-user Agent Box home and toolchain.
+Run terminal AI coding agents in their harnesses — **Claude Code**, **opencode**, **OpenAI Codex**, and **pi** — inside an unprivileged sandbox. Agent Box defaults to **[bubblewrap](https://github.com/containers/bubblewrap)** on Linux and **Podman** on macOS. The sandbox backends share the same per-user Agent Box home and toolchain.
 
 The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin shim over it.
 
@@ -13,7 +13,7 @@ The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin sh
 
 ## Requirements
 
-- **A sandbox.** Automatic selection tries **bubblewrap** (`bwrap`, with unprivileged user namespaces), **Apple Container** on Apple Silicon, then **Podman**. On macOS, set up Podman with `brew install podman && podman machine init && podman machine start`. See [Apple Container](#apple-container) for its setup.
+- **A sandbox.** Automatic selection tries **bubblewrap** (`bwrap`, with unprivileged user namespaces), then **Podman**. On macOS, set up Podman with `brew install podman && podman machine init && podman machine start`. See [Apple Container](#apple-container) for its setup.
 - **Python 3.11 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under the container sandboxes those come from the image.
 - Everything else — node, `uv`, and the harness CLIs — is **installed automatically on first run** into the Agent Box home, under `~/.local` (the same toolchain for both sandboxes), with `uv`, `gh`, and `glab` fetched from their GitHub/GitLab release tarballs. Local-model *serving* is out of scope (run e.g. [LM Studio](https://lmstudio.ai) separately and point an agent at it; see below).
 
@@ -57,7 +57,7 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | Flag | Meaning |
 |------|---------|
 | `-p DIR`, `--project DIR` | The project directory (default: the current directory) |
-| `-s SANDBOX` | Sandbox: `bwrap`, `container` or `podman` (default: the first available, in that order) |
+| `-s SANDBOX` | Defaults to `bwrap`, then `podman`. Use `-s container` to opt into Apple Container |
 | `-w PATH` | (`config`) mount PATH **read-write** (repeatable) |
 | `-r PATH` | (`config`) mount PATH **read-only** (repeatable) |
 | `-H HOME`, `--home HOME` | (`config`/`update`) the Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: the host config's `home`, else `~/.agent-box/home`) |
@@ -173,7 +173,7 @@ launches off one database.
 
 ## Apple Container
 
-On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`; Agent Box then picks it ahead of Podman. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. The virtual machine may use up to half of your Mac's memory, and is stopped when the terminal closes. Apple Container can't mount a single file as well as the folder it is in, so Agent Box refuses that; mount just the folder. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
+On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`. Select this experimental backend explicitly for each command, for example `agtbox.py codex -s container`. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. The virtual machine may use up to half of your Mac's memory, and is stopped when the terminal closes. Apple Container can't mount a single file as well as the folder it is in, so Agent Box refuses that; mount just the folder. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
 
 After changing your CA certificates, run `agtbox.py build -s container`.
 

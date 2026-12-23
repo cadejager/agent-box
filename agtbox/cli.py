@@ -19,7 +19,7 @@ def build_parser(sandbox_names, harness_names):
         epilog="Pass harness args after `--`, e.g. `%(prog)s claude -- --resume`.")
     sandbox = argparse.ArgumentParser(add_help=False)
     sandbox.add_argument("-s", dest="sandbox", choices=tuple(sandbox_names),
-                         help="sandbox (default: auto -- highest priority available)")
+                         help="sandbox (default: bwrap then podman, container requires -s)")
     project = argparse.ArgumentParser(add_help=False)
     project.add_argument("-p", "--project", dest="project", metavar="DIR",
                          help="project directory (default: the current directory)")
@@ -54,12 +54,13 @@ def resolve_sandbox(name, sandboxes, required=True):
             print(f"Error: sandbox '{name}' is unavailable. {cls.requirements}", file=sys.stderr)
             sys.exit(1)
         return cls()
-    for cls in sorted(sandboxes.values(), key=lambda cls: cls.priority, reverse=True):
+    automatic = [cls for cls in sandboxes.values() if cls.priority is not None]
+    for cls in sorted(automatic, key=lambda cls: cls.priority, reverse=True):
         if cls.is_available():
             return cls()
     if not required:
         return None
-    print(f"Error: no sandbox found (need one of: {', '.join(sorted(sandboxes))}).",
+    print(f"Error: no sandbox found (automatic choices: {', '.join(sorted(cls.name for cls in automatic))}).",
           file=sys.stderr)
     sys.exit(1)
 

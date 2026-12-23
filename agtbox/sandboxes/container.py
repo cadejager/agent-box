@@ -13,7 +13,7 @@ from agtbox.sandboxes.podman import Podman
 
 class Container(Podman):
     name = "container"
-    priority = 15
+    priority = None  # experimental, explicit selection only
     image = f"localhost/{core.IMAGE}:latest"
     pull_flag = "--pull"
     run_flags = ("--init", "--cap-drop", "ALL", "--user", f"{os.getuid()}:{os.getgid()}")

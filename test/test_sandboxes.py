@@ -502,7 +502,7 @@ esac
                 else:
                     self.assertEqual(set(log[1:]), {f"stop {name}"})
 
-    def test_automatic_order_prefers_bwrap_then_container_then_podman(self):
+    def test_automatic_order_skips_container_even_without_podman(self):
         from agtbox.cli import resolve_sandbox
         from agtbox.discovery import discover_sandboxes
         from agtbox.sandboxes.bwrap import Bwrap
@@ -516,9 +516,11 @@ esac
             self.assertIs(type(resolve_sandbox(None, sandboxes)), Bwrap)
             container.assert_not_called()
             bwrap.return_value = False
-            self.assertIs(type(resolve_sandbox(None, sandboxes)), Container)
-            container.return_value = False
             self.assertIs(type(resolve_sandbox(None, sandboxes)), Podman)
+            with mock.patch.object(Podman, "is_available", return_value=False):
+                self.assertIsNone(resolve_sandbox(None, sandboxes, required=False))
+            container.assert_not_called()
+            self.assertIs(type(resolve_sandbox("container", sandboxes)), Container)
 
     def test_container_requires_a_supported_cli_and_running_service(self):
         from agtbox.sandboxes import container
