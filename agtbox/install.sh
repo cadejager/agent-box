@@ -37,7 +37,7 @@ _download() {  # url  dest  [extra tar args...]
     *.tar.xz) taropt=-xJ ;;
     *)        taropt=-xz ;;
   esac
-  mkdir -p "$dest"
+  mkdir -p "$dest" || return 1
   curl -fsSL "$url" | tar "$taropt" "$@" -C "$dest"
 }
 
@@ -48,8 +48,10 @@ _try_tree() {  # api where field url_tmpl workdir dest keep clean
   _download "$url" "$5" --strip-components=1 || return 1
   # Remove the stamp; it is written again once the core tools are installed.
   rm -f -- "${AGT_STAMP:?}" || return 1
-  for d in $8; do rm -rf "${6:?}/${d}"; done
-  mkdir -p "$6"
+  for d in $8; do
+    rm -rf "${6:?}/${d}" || return 1
+  done
+  mkdir -p "$6" || return 1
   for k in $7; do
     if [ -e "${5}/${k}" ]; then cp -a "${5}/${k}" "${6}/" || return 1; fi
   done
@@ -62,7 +64,7 @@ _try_bins() {  # api where field url_tmpl dir  src:dst...
   url=$(_subst "$tmpl" "$ver") || return 1
   _download "$url" "$dir" || return 1
   for pair in "$@"; do
-    src=$(_subst "${pair%%:*}" "$ver")
+    src=$(_subst "${pair%%:*}" "$ver") || return 1
     dst=${pair##*:}
     install -m755 "${dir}/${src}" "${AGT_PREFIX}/bin/${dst}" || return 1
   done
@@ -74,6 +76,7 @@ _try_bins() {  # api where field url_tmpl dir  src:dst...
 install_tool() {  # name required tree|bins api where field url args...
   local name=$1 req=$2 mode=$3 api=$4 where=$5 field=$6 tmpl=$7; shift 7
   echo "Agent Box: installing ${name}..." >&2
+  # This conditional disables errexit inside the helpers. Propagate failures explicitly.
   "_try_${mode}" "$api" "$where" "$field" "$tmpl" "${WORK}/${name}" "$@" && return 0
   local host=${api:-$tmpl}; host=${host#https://}; host=${host%%/*}
   if [ "$req" = required ]; then

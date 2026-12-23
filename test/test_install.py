@@ -253,6 +253,21 @@ class SkipPathEndToEnd(unittest.TestCase):
                 self.assertIn("ERROR -- node install failed", r.stderr)
                 self.assertEqual((stamp, node), ("old", "old"))
 
+    def test_failed_cleanup_or_directory_creation_stops_before_copy(self):
+        # The target prefix exists, so ignoring mkdir failure would still let cp succeed.
+        for tool, target, expected in (
+            ("mkdir", "*/node", "old"),  # work directory, before the install changes
+            ("rm", "*/lib/node_modules/npm", None),
+            ("rm", "*/include/node", None),
+            ("mkdir", "*/prefix", None),
+        ):
+            with self.subTest(tool=tool, target=target):
+                stub = (f'#!/bin/sh\ncase "$*" in {target}) exit 1 ;; esac\n'
+                        f'exec "{shutil.which(tool)}" "$@"\n')
+                r, stamp, node = self._refresh(tool, stub)
+                self.assertNotEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((stamp, node), (expected, "old"))
+
     def test_failed_or_interrupted_copy_leaves_no_stamp(self):
         for end in ("exit 1", "kill -TERM $PPID; exit 1", "kill -HUP $PPID; exit 1", "kill -KILL $PPID; exit 1"):
             with self.subTest(end=end):
