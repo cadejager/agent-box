@@ -150,10 +150,10 @@ class Podman(Sandbox):
 
     def install_machine(self):
         """The image's arch, which runs the toolchain (not the host's)."""
-        return subprocess.run(self._run_argv([], ["uname", "-m"]),
-                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        return self._execute(self._run_argv([], ["uname", "-m"]),
+                             check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def install(self, ctx, script, pairs):
         argv = self._run_argv(self.mount_args(ctx.install_mounts), ["/usr/bin/bash", "-c", script])
         with self.with_env(argv, pairs) as (argv, fd):
-            subprocess.run(argv, pass_fds=(fd,), check=True)
+            self._execute(argv, pass_fds=(fd,), check=True)

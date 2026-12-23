@@ -396,11 +396,19 @@ class MicroVMArgv(unittest.TestCase):
         sandbox = Container()
         ctx = unit_ctx(Bash(), volumes=["/extra"])
         launch = sandbox.build_run_argv(ctx, tty=True)
-        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+        with mock.patch.object(sandbox, "_execute") as run:
             sandbox.install(ctx, "SCRIPT", [("TOKEN", "sk-secret")])
             install, fd = run.call_args.args[0], run.call_args.kwargs["pass_fds"][0]
             sandbox.install_machine()
             probe = run.call_args.args[0]
+            run.return_value.returncode = 0
+            sandbox.capture(ctx, ["true"])
+            capture = run.call_args.args[0]
+            ctx.harness.setup_args = ("setup",)
+            sandbox.run_setup(ctx)
+            setup = run.call_args.args[0]
+        names = {argv[argv.index("--name") + 1] for argv in (launch, install, probe, capture, setup)}
+        self.assertEqual(len(names), 5)
         user = f"{os.getuid()}:{os.getgid()}"
         for argv in (launch, install, probe):
             self.assertEqual(argv[:3], ["container", "run", "--rm"])
@@ -466,7 +474,8 @@ class MicroVMArgv(unittest.TestCase):
         stub = """#!/bin/bash
 cd "$STUB"; echo "$*" >> log
 case $1 in
-  stop) touch stopped ;;
+  stop) if [ "$DELAY" ] && [ ! -e retry ]; then touch retry; exit 1; fi
+        touch stopped ;;
   run) trap '' TERM; touch started
        [ -n "$EXIT" ] && exit "$EXIT"
        while [ ! -e stopped ]; do sleep 0.05; done; exit 143 ;;
@@ -475,11 +484,13 @@ esac
         code = ("import types; from agtbox.sandboxes.container import Container; "
                 "h = types.SimpleNamespace(bin='x', default_args=()); "
                 "Container().run(types.SimpleNamespace(env=[], mounts=[], project_dir='/', harness=h, extra_args=()))")
-        for how, status in (("hangup", 129), ("terminate", 143), ("client killed", 137), ("0", 0), ("3", 3)):
+        for how, status in (("hangup", 129), ("terminate", 143), ("early", 143),
+                            ("client killed", 137), ("0", 0), ("3", 3)):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as t:
                 Path(t, "container").write_text(stub)
                 Path(t, "container").chmod(0o755)
                 env = {**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "STUB": t,
+                       "DELAY": "1" if how == "early" else "",
                        "EXIT": how if how.isdigit() else ""}
                 with subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True,
                                       stdin=subprocess.DEVNULL, cwd=Path(__file__).parents[1]) as p, \
@@ -490,7 +501,7 @@ esac
                         time.sleep(0.01)
                     if how == "hangup":
                         os.killpg(p.pid, signal.SIGHUP)
-                    elif how == "terminate":
+                    elif how in ("terminate", "early"):
                         p.send_signal(signal.SIGTERM)
                     elif how == "client killed":
                         subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=True)

@@ -3,8 +3,10 @@
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import uuid
 
 from agtbox import core, paths
@@ -18,7 +20,6 @@ class Container(Podman):
     pull_flag = "--pull"
     run_flags = ("--init", "--cap-drop", "ALL", "--user", f"{os.getuid()}:{os.getgid()}")
     line_breaks = "\n\v\f\r\x85\u2028\u2029"
-    vm = None  # the name of the VM `wait` runs
     requirements = "Requires Apple silicon, Apple Container 1.3+, and `container system start`."
 
     @classmethod
@@ -49,8 +50,8 @@ class Container(Podman):
 
     def _run_argv(self, args, cmd):
         ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-        name = ["--name", self.vm] if self.vm else []
-        return super()._run_argv([*name, "--memory", f"{ram // 2 >> 20}M", *args], cmd)
+        name = f"agent-box-{uuid.uuid4().hex[:12]}"
+        return super()._run_argv(["--name", name, "--memory", f"{ram // 2 >> 20}M", *args], cmd)
 
     def check_mounts(self, mounts):
         """Apple Container shares a file's whole folder, once and with one mode. It
@@ -70,18 +71,82 @@ class Container(Podman):
         raise SystemExit(self.wait(ctx))
 
     def wait(self, ctx):
-        """The VM runs in a service, not under the `container` command, so stop it
-        by name on a signal or if that command fails."""
-        self.vm = f"agent-box-{uuid.uuid4().hex[:12]}"
-        code = super().wait(ctx)
-        if code:
-            self.stop_vm().wait()
-        return code
+        with self.with_env(self.build_run_argv(ctx), ctx.env) as (argv, fd):
+            return self._execute(argv, pass_fds=(fd,), interactive=True).returncode
 
-    def end(self, child, signum):
-        self.stop_vm()
+    def _execute(self, argv, *, check=False, interactive=False, **kwargs):
+        """The service owns the VM. Losing the client alone can leave it running."""
+        name = argv[argv.index("--name") + 1]
+        pending = None
 
-    def stop_vm(self):
-        """Start stopping the VM, in a session of its own so a hangup can't end it."""
-        return subprocess.Popen([self.name, "stop", self.vm], start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def request_stop(signum, frame):
+            nonlocal pending
+            pending = pending or signum
+
+        # Interactive Ctrl-C goes through the terminal to the harness.
+        handlers = {signal.SIGHUP: request_stop, signal.SIGTERM: request_stop,
+                    signal.SIGINT: (lambda *_: None) if interactive else request_stop}
+        previous = {sig: signal.signal(sig, fn) for sig, fn in handlers.items()}
+        try:
+            with subprocess.Popen(argv, **kwargs) as child:
+                stopped = False
+                deadline = None
+                try:
+                    while True:
+                        try:
+                            stdout, stderr = child.communicate(timeout=0.25)
+                            break
+                        except subprocess.TimeoutExpired:
+                            # A stop can race VM registration. Retry while the
+                            # client is alive, outside the signal handler.
+                            if pending:
+                                if deadline is None:
+                                    deadline = time.monotonic() + 30
+                                elif time.monotonic() >= deadline:
+                                    raise SystemExit(128 + pending)
+                                if not stopped:
+                                    stopped = self._stop(name)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                    if not stopped and (pending or child.returncode):
+                        self._cleanup(name, interrupted=bool(pending or child.returncode < 0))
+        finally:
+            for sig, fn in previous.items():
+                signal.signal(sig, fn)
+
+        if pending:
+            # A setup or skeleton-copy failure normally just warns. On a
+            # termination request we must not proceed to start another VM.
+            raise SystemExit(128 + pending)
+        code = child.returncode
+        result = subprocess.CompletedProcess(argv, code if code >= 0 else 128 - code, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result
+
+    def _control(self, command, name):
+        try:
+            return subprocess.run([self.name, command, name], start_new_session=True,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=15).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    def _stop(self, name):
+        return self._control("stop", name) == 0
+
+    def _cleanup(self, name, interrupted):
+        # --rm normally removes the VM even for nonzero harness exits. If the
+        # client died early, allow time for an in-flight create to finish.
+        if self._stop(name):
+            return
+        if interrupted:
+            for delay in (0.1, 0.3, 0.6):
+                time.sleep(delay)
+                if self._stop(name):
+                    return
+        if self._control("inspect", name) in (0, None):
+            print(f"Agent Box: could not confirm shutdown. Check `container inspect {name}`.",
+                  file=sys.stderr)

@@ -86,7 +86,7 @@ class Sandbox(ABC):
         def forward(signum, frame):
             if child is None:  # not started yet: end the launch instead
                 raise SystemExit(128 + signum)
-            self.end(child, signum)
+            child.send_signal(signum)
 
         # A Python no-op, not SIG_IGN: the sandbox must not inherit an ignored SIGINT.
         handlers = {signal.SIGTERM: forward, signal.SIGHUP: forward,
@@ -106,17 +106,17 @@ class Sandbox(ABC):
                 signal.signal(signum, handler)
         return code if code >= 0 else 128 - code
 
-    def end(self, child, signum):
-        """Pass a signal that should end the sandbox to the running `child`."""
-        child.send_signal(signum)
+    def _execute(self, argv, **kwargs):
+        """Run one sandbox command, including any backend-specific cleanup."""
+        return subprocess.run(argv, **kwargs)
 
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).
         stdin is /dev/null; stderr passes through."""
         with self.with_env(self.build_run_argv(ctx, cmd, tty=False), ctx.env) as (argv, fd):
-            done = subprocess.run(argv, pass_fds=(fd,),
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  encoding="utf-8", errors="replace", check=False)
+            done = self._execute(argv, pass_fds=(fd,),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 encoding="utf-8", errors="replace", check=False)
         return done.returncode, done.stdout
 
     def run_setup(self, ctx):
@@ -124,7 +124,7 @@ class Sandbox(ABC):
             return
         argv = self.build_run_argv(ctx, [ctx.harness.bin, *ctx.harness.setup_args])
         with self.with_env(argv, ctx.env) as (argv, fd):
-            code = subprocess.run(argv, pass_fds=(fd,), check=False).returncode
+            code = self._execute(argv, pass_fds=(fd,), check=False).returncode
         if code != 0:
             print(f"Agent Box: warning: `{ctx.harness.name} {' '.join(ctx.harness.setup_args)}` "
                   "failed; launching anyway.", file=sys.stderr)
