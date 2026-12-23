@@ -106,9 +106,9 @@ class Sandbox(ABC):
                 signal.signal(signum, handler)
         return code if code >= 0 else 128 - code
 
-    def _execute(self, argv, **kwargs):
+    def _execute(self, argv, *, check, **kwargs):
         """Run one sandbox command, including any backend-specific cleanup."""
-        return subprocess.run(argv, **kwargs)
+        return subprocess.run(argv, check=check, **kwargs)
 
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).

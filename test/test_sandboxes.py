@@ -491,27 +491,35 @@ class MicroVMArgv(unittest.TestCase):
 
     def test_container_vm_is_stopped_when_its_launch_is_ended(self):
         # Like Apple's client on a terminal: dies on a hangup, ignores SIGTERM,
-        # and returns when the VM stops.
+        # and returns when the VM is gone. Like Apple's service: the boot goes on
+        # without the client, `stop` does nothing until the VM runs, and `delete`
+        # waits for the boot but refuses a running VM.
         stub = """#!/bin/bash
 cd "$STUB"; echo "$*" >> log
 case $1 in
-  stop) if [ "$DELAY" ] && [ ! -e retry ]; then touch retry; exit 1; fi
-        touch stopped ;;
-  run) trap '' TERM; touch started
-       [ -n "$EXIT" ] && exit "$EXIT"
-       while [ ! -e stopped ]; do sleep 0.05; done; exit 143 ;;
+  stop) [ -e running ] && touch gone; exit 0 ;;
+  delete) [ -e gone ] || [ -e running ] && exit 1
+          while [ ! -e booted ]; do sleep 0.05; done; touch gone ;;
+  inspect) [ ! -e gone ] ;;
+  run) trap '' TERM
+       [ -n "$EXIT" ] && touch gone started && exit "$EXIT"
+       if [ "$BOOT" ]; then (trap '' HUP; sleep "$BOOT"; touch booted) & touch started; else touch booted; fi
+       while [ ! -e booted ]; do sleep 0.05; done
+       [ -e gone ] && exit 1
+       touch running started
+       while [ ! -e gone ]; do sleep 0.05; done; exit 143 ;;
 esac
 """
         code = ("import types; from agtbox.sandboxes.container import Container; "
                 "h = types.SimpleNamespace(bin='x', default_args=()); "
                 "Container().run(types.SimpleNamespace(env=[], mounts=[], project_dir='/', harness=h, extra_args=()))")
-        for how, status in (("hangup", 129), ("terminate", 143), ("early", 143),
-                            ("client killed", 137), ("0", 0), ("3", 3)):
+        for how, status in (("hangup", 129), ("terminate", 143),
+                            ("hangup in boot", 129), ("terminate in boot", 143), ("client killed", 137), ("0", 0), ("3", 3)):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as t:
                 Path(t, "container").write_text(stub)
                 Path(t, "container").chmod(0o755)
                 env = {**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "STUB": t,
-                       "DELAY": "1" if how == "early" else "",
+                       "BOOT": "1" if "boot" in how else "",
                        "EXIT": how if how.isdigit() else ""}
                 with subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True,
                                       stdin=subprocess.DEVNULL, cwd=Path(__file__).parents[1]) as p, \
@@ -520,19 +528,30 @@ esac
                     deadline = time.monotonic() + 10
                     while not Path(t, "started").exists() and time.monotonic() < deadline:
                         time.sleep(0.01)
-                    if how == "hangup":
+                    if how.startswith("hangup"):
                         os.killpg(p.pid, signal.SIGHUP)
-                    elif how in ("terminate", "early"):
+                    elif how.startswith("terminate"):
                         p.send_signal(signal.SIGTERM)
                     elif how == "client killed":
                         subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=True)
                     self.assertEqual(p.wait(timeout=10), status)
+                self.assertTrue(Path(t, "gone").exists())
                 log = Path(t, "log").read_text().splitlines()
                 name = log[0].split()[log[0].split().index("--name") + 1]
                 if how == "0":
                     self.assertEqual(len(log), 1)
                 else:
-                    self.assertEqual(set(log[1:]), {f"stop {name}"})
+                    self.assertEqual(set(log[1:]), {f"{c} {name}" for c in ("stop", "delete", "inspect")})
+
+    def test_container_warns_when_its_vm_does_not_go_away(self):
+        from agtbox.sandboxes import container
+
+        err = io.StringIO()
+        with mock.patch.object(container.Container, "_control", return_value=0), \
+                mock.patch.object(container, "time") as clock, contextlib.redirect_stderr(err):
+            clock.monotonic.side_effect = range(100)
+            container.Container()._cleanup("vm-name", interrupted=False)
+        self.assertIn("container inspect vm-name", err.getvalue())
 
     def test_automatic_order_skips_container_even_without_podman(self):
         from agtbox.cli import resolve_sandbox

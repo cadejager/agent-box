@@ -108,7 +108,6 @@ class Container(Podman):
         previous = {sig: signal.signal(sig, fn) for sig, fn in handlers.items()}
         try:
             with subprocess.Popen(argv, **kwargs) as child:
-                stopped = False
                 deadline = None
                 try:
                     while True:
@@ -116,20 +115,19 @@ class Container(Podman):
                             stdout, stderr = child.communicate(timeout=0.25)
                             break
                         except subprocess.TimeoutExpired:
-                            # A stop can race VM registration. Retry while the
-                            # client is alive, outside the signal handler.
+                            # Retry while the client is alive, outside the
+                            # signal handler: the VM may not be up yet.
                             if pending:
                                 if deadline is None:
                                     deadline = time.monotonic() + 30
                                 elif time.monotonic() >= deadline:
                                     raise SystemExit(128 + pending)
-                                if not stopped:
-                                    stopped = self._stop(name)
+                                self._remove(name)
                 finally:
                     if child.poll() is None:
                         child.kill()
                         child.wait()
-                    if not stopped and (pending or child.returncode):
+                    if pending or child.returncode:
                         self._cleanup(name, interrupted=bool(pending or child.returncode < 0))
         finally:
             for sig, fn in previous.items():
@@ -147,25 +145,30 @@ class Container(Podman):
 
     def _control(self, command, name):
         try:
-            return subprocess.run([self.name, command, name], start_new_session=True,
+            return subprocess.run([self.name, command, name], check=False, start_new_session=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=15).returncode
         except (OSError, subprocess.TimeoutExpired):
             return None
 
-    def _stop(self, name):
-        return self._control("stop", name) == 0
+    def _remove(self, name):
+        """Stop and remove the VM; return whether it is gone. While a VM boots, `stop`
+        succeeds without effect, but `delete` waits for the boot and then ends it."""
+        self._control("stop", name)
+        self._control("delete", name)
+        return self._control("inspect", name) not in (0, None)
 
     def _cleanup(self, name, interrupted):
-        # --rm normally removes the VM even for nonzero harness exits. If the
-        # client died early, allow time for an in-flight create to finish.
-        if self._stop(name):
-            return
-        if interrupted:
-            for delay in (0.1, 0.3, 0.6):
-                time.sleep(delay)
-                if self._stop(name):
-                    return
-        if self._control("inspect", name) in (0, None):
-            print(f"Agent Box: could not confirm shutdown. Check `container inspect {name}`.",
-                  file=sys.stderr)
+        """Remove the VM, retrying for up to 10 s. After an interruption, look for at
+        least 1 s: the service may still be creating it."""
+        start = time.monotonic()
+        while True:
+            gone = self._remove(name)
+            waited = time.monotonic() - start
+            if gone and (waited >= 1 or not interrupted):
+                return
+            if waited >= 10:
+                print(f"Agent Box: could not confirm shutdown. Check `container inspect {name}`.",
+                      file=sys.stderr)
+                return
+            time.sleep(0.25)
