@@ -129,7 +129,8 @@ To relocate data, map a writable directory at `~/.local/share/opencode`.
 Leave `XDG_DATA_HOME` and `OPENCODE_DB` unset when mapping storage.
 Agent Box checks the filesystem backing the data directory and follows
 a separate `projects` mapping when placing per-project locks and path records.
-Mount the whole directory so SQLite files stay together. An independent
+Mount the whole directory so SQLite files stay together. Agent Box refuses
+symlinks at the managed database and its SQLite sidecar paths. An independent
 host OpenCode process does not acquire Agent Box's lock.
 
 Agent Box picks the database layout itself.

@@ -219,12 +219,25 @@ class Layouts(unittest.TestCase):
             self.assertIn("as a directory", code)
             sandbox.run_setup.assert_not_called()
 
-    def test_a_symlinked_database_still_launches(self):
-        self.data.mkdir(parents=True, exist_ok=True)
-        (self.data / "opencode.db").symlink_to(self.home / "elsewhere.db")
-        sandbox = mock.Mock()
-        self.assertIsNone(self.run_harness(sandbox, self.context())[0])
-        sandbox.run.assert_called_once()
+    def test_database_and_sidecar_symlinks_refused_before_setup(self):
+        pid, _, _ = self.files()
+        shared = self.home / "elsewhere.db"
+        shared.write_text("preserve")
+        for fs in ("ext4", "nfs"):
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                with self.subTest(fs=fs, suffix=suffix):
+                    ctx, root = self.mapped(".local/share/opencode/projects")
+                    db = root / f"{pid}.db" if fs == "nfs" else self.data / "opencode.db"
+                    link = db.with_name(db.name + suffix)
+                    link.symlink_to(shared if not suffix else self.home / "missing")
+                    sandbox = mock.Mock()
+                    code, _, _ = self.run_harness(sandbox, ctx, fs)
+                    self.assertIn("symlink", code)
+                    self.assertIn(str(link), code)
+                    sandbox.run_setup.assert_not_called()
+                    self.assertFalse((root / f"{pid}.path").exists())
+                    link.unlink()
+        self.assertEqual(shared.read_text(), "preserve")
 
     def test_data_dir_is_plain_files_in_the_home(self):
         self.assertFalse(hasattr(Opencode(), "binds"))
