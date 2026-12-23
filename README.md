@@ -175,7 +175,18 @@ launches off one database.
 
 On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`. Select this experimental backend explicitly for each command, for example `agtbox.py codex -s container`. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. The virtual machine may use up to half of your Mac's memory, and is stopped when the terminal closes. Apple Container can't mount a single file as well as the folder it is in, so Agent Box refuses that; mount just the folder. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
 
-After changing your CA certificates, run `agtbox.py build -s container`.
+Apple Container normally attaches each VM to its [default network](https://github.com/apple/container/blob/1.3.0/docs/networking.md). If the guest loses internet access, use `agtbox.py codex -s podman` with the same Agent Box home. Reinstalling Codex won't repair a VM network failure.
+
+On macOS 26 or later, you can use a separate Apple network if the default one is broken or its subnet conflicts with your VPN. Create it once, or use an existing network name in the second command.
+
+```sh
+container network create agent-box
+AGTBOX_CONTAINER_NETWORK=agent-box agtbox.py codex -s container
+```
+
+The network selection applies to each run, including tool installation. Apple manages the image builder separately. On macOS 15, leave this variable unset and follow [Apple's subnet guidance](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
+
+If only hostname lookups fail, set `AGTBOX_CONTAINER_DNS` in the **host shell** to the IP address of a DNS server reachable from the VM. This passes `--dns` to both builds and runs. Neither setting changes the system defaults. After changing your CA certificates, run `agtbox.py build -s container`.
 
 ## How it works
 

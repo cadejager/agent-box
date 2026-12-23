@@ -1,5 +1,6 @@
 """Run the sandbox in an Apple Container microVM on macOS."""
 
+import ipaddress
 import os
 import re
 import shutil
@@ -43,15 +44,33 @@ class Container(Podman):
         return subprocess.run([self.name, "image", "inspect", self.image], check=False,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
+    @staticmethod
+    def _dns_args():
+        address = os.environ.get("AGTBOX_CONTAINER_DNS")
+        if not address:
+            return []
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            raise SystemExit("Error: AGTBOX_CONTAINER_DNS must be a DNS server IP address.") from None
+        return ["--dns", address]
+
     def _build(self, *args):
-        super()._build(*args, "--build-arg", f"AGTBOX_UID={os.getuid()}",
+        super()._build(*args, *self._dns_args(), "--build-arg", f"AGTBOX_UID={os.getuid()}",
                        "--build-arg", f"AGTBOX_GID={os.getgid()}",
                        "--build-arg", f"AGTBOX_HOME={core.HOME}")
 
     def _run_argv(self, args, cmd):
         ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         name = f"agent-box-{uuid.uuid4().hex[:12]}"
-        return super()._run_argv(["--name", name, "--memory", f"{ram // 2 >> 20}M", *args], cmd)
+        flags = ["--name", name, "--memory", f"{ram // 2 >> 20}M", *self._dns_args()]
+        # macOS 15 only supports implicit attachment to the default network.
+        network = os.environ.get("AGTBOX_CONTAINER_NETWORK")
+        if network:
+            if network.startswith("-") or network.strip() != network:
+                raise SystemExit("Error: invalid AGTBOX_CONTAINER_NETWORK name.")
+            flags.extend(["--network", network])
+        return super()._run_argv([*flags, *args], cmd)
 
     def check_mounts(self, mounts):
         """Apple Container shares a file's whole folder, once and with one mode. It

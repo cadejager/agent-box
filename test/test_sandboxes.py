@@ -421,6 +421,27 @@ class MicroVMArgv(unittest.TestCase):
         self.assertNotIn("sk-secret", " ".join(install))
         self.assertEqual(probe[-2:], ["uname", "-m"])
 
+    def test_container_network_overrides_are_optional(self):
+        from agtbox.sandboxes.container import Container
+        from agtbox.sandboxes.podman import Podman
+
+        sandbox = Container()
+        with mock.patch.dict(os.environ, AGTBOX_CONTAINER_NETWORK="", AGTBOX_CONTAINER_DNS=""):
+            argv = sandbox._run_argv([], ["true"])
+            self.assertNotIn("--network", argv)
+            self.assertNotIn("--dns", argv)
+            os.environ.update(AGTBOX_CONTAINER_NETWORK="work", AGTBOX_CONTAINER_DNS="192.0.2.1")
+            argv = sandbox._run_argv([], ["true"])
+            self.assertEqual(argv[argv.index("--network") + 1], "work")
+            self.assertEqual(argv[argv.index("--dns") + 1], "192.0.2.1")
+            with mock.patch.object(Podman, "_build") as build:
+                sandbox._build("--pull")
+                self.assertEqual(build.call_args.args[:3], ("--pull", "--dns", "192.0.2.1"))
+                self.assertNotIn("--network", build.call_args.args)
+            os.environ["AGTBOX_CONTAINER_DNS"] = "bad"
+            with self.assertRaisesRegex(SystemExit, "AGTBOX_CONTAINER_DNS"):
+                sandbox._run_argv([], ["true"])
+
     def test_container_refuses_every_line_break_its_env_file_would_split_on(self):
         from agtbox.sandboxes.container import Container
 
