@@ -186,7 +186,7 @@ def _write(path, data):
 def run_config(ns, sandbox):
     """Print the project's config and mount tree. With changes (or no config yet):
     resolve and validate them, print the result, confirm, write."""
-    project_dir = os.path.realpath(ns.project or os.getcwd())
+    project_dir = core.project_dir(ns.project)
     builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
     change = resolve_change(ns, project_dir, builtin, host)
     changed = bool(change.rw or change.ro or ns.home) or not change.exists

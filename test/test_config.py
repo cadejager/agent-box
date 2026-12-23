@@ -40,6 +40,13 @@ class Parse(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "null byte"):
                 parse(json.dumps(data), "f.json", "/h")
 
+    def test_env_errors_never_show_a_value(self):
+        for entry, named in (("MY-KEY=sk-secret", "'MY-KEY' is not a valid"), ("KEY=sk-secret\0", "'KEY' contains a null"),
+                             ({"KEY": "sk-secret"}, "got a dict"), ("HOME=sk-secret", "HOME is reserved")):
+            with self.subTest(entry=entry), self.assertRaisesRegex(SystemExit, named) as cm:
+                parse(json.dumps({"env": [entry]}), "f.json", "/h")
+            self.assertNotIn("secret", str(cm.exception))
+
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
         self.assertEqual((c.home, c.block, c.rw, c.ro, c.env),

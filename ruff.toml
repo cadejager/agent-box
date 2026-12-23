@@ -1,2 +1,2 @@
-# Match the minimum host interpreter and the single CI version.
-target-version = "py313"
+# Match the minimum host interpreter (agtbox/__init__.py) and the oldest CI version.
+target-version = "py311"

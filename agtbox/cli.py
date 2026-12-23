@@ -103,10 +103,6 @@ def _main(argv):
         _launch(ns, extra, sandboxes, harnesses)
 
 
-def _project_dir(ns):
-    return os.path.realpath(ns.project or os.getcwd())
-
-
 def _project_files(project_dir):
     """The three layers, or None when the project has no config."""
     if not os.path.lexists(config.project_path(project_dir, core.AGENT_BOX)):
@@ -133,7 +129,7 @@ def _prepare_storage(home, plan):
 def _launch(ns, extra, sandboxes, harnesses):
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     harness = harnesses[ns.command]()
-    project_dir = _project_dir(ns)
+    project_dir = core.project_dir(ns.project)
     files = _project_files(project_dir)
     if files is None:
         sys.exit(configure.unconfigured(project_dir))

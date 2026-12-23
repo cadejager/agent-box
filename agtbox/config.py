@@ -69,12 +69,12 @@ def _env(value, path):
     seen = set()
     for entry in value:
         if not isinstance(entry, str):
-            _fail(path, f"env: expected a string, got {json.dumps(entry)}")
+            _fail(path, f"env: expected a string, got a {type(entry).__name__}")
+        name = entry.partition("=")[0]  # errors show only this: the value may be a secret
         if "\0" in entry:
-            _fail(path, f"env: {entry!r} contains a null byte")
-        name = entry.partition("=")[0]
+            _fail(path, f"env: {name!r} contains a null byte")
         if not core.ENV_NAME.fullmatch(name):
-            _fail(path, f"env: {entry!r}: {name!r} is not a valid variable name")
+            _fail(path, f"env: {name!r} is not a valid variable name")
         if name in core.ENV_PROTECTED or name.startswith(core.ENV_RESERVED_PREFIX):
             _fail(path, f"env: {name} is reserved for Agent Box and can't be changed")
         if name in seen:

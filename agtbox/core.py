@@ -115,6 +115,14 @@ def _kv(entry):
     return key, val
 
 
+def project_dir(path):
+    """The project dir: `path`, else the current directory, resolved."""
+    try:
+        return os.path.realpath(path or os.getcwd())
+    except FileNotFoundError:
+        raise SystemExit("Error: the current directory no longer exists.") from None
+
+
 def resolve_env(files):
     """The env as (key, value) pairs: AGENT_ENV, then the config files' `env`
     entries (lowest file first; for one name the highest entry wins).

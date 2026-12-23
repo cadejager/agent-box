@@ -26,9 +26,9 @@ class CtrlC(unittest.TestCase):
 
 class EntryPoint(unittest.TestCase):
     def test_minimum_python(self):
-        with mock.patch.object(sys, "version_info", (3, 12)), self.assertRaisesRegex(SystemExit, "3.13"):
+        with mock.patch.object(sys, "version_info", (3, 10)), self.assertRaisesRegex(SystemExit, "3.11"):
             agtbox.main()
-        for version in ((3, 13), (3, 14)):
+        for version in ((3, 11), (3, 14)):
             with mock.patch.object(sys, "version_info", version), mock.patch.object(cli, "main") as run:
                 agtbox.main()
                 run.assert_called_once_with()
@@ -42,6 +42,12 @@ class EntryPoint(unittest.TestCase):
                 cli.main([])
             self.assertIn(expected, str(cm.exception))
             self.assertNotIn("secret", str(cm.exception))
+
+    def test_deleted_working_directory_is_named(self):
+        with mock.patch("os.getcwd", side_effect=FileNotFoundError(2, "No such file or directory")):
+            for command in ("bash", "config"):
+                with self.assertRaisesRegex(SystemExit, "current directory no longer exists"):
+                    cli.main([command, "-s", "bwrap"])
 
 
 class Parser(unittest.TestCase):

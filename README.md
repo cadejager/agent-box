@@ -14,7 +14,7 @@ The implementation is the `agtbox/` Python package; `bin/agtbox.py` is a thin sh
 ## Requirements
 
 - **A sandbox:** either **bubblewrap** (`bwrap`) + **unprivileged user namespaces** — the default on most modern Linux, no root/setuid (Debian/Ubuntu: `apt install bubblewrap`) — **or podman** (used automatically when bwrap is absent, e.g. on **macOS**: `brew install podman && podman machine init && podman machine start`). The launcher prefers bwrap when present; force one with `-s bwrap|podman`.
-- **Python 3.13 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under podman those come from the image, so the host needs only podman + python3.
+- **Python 3.11 or newer** on the host, available as `python3`. The launcher uses only the standard library. Under bwrap, the host also supplies the tools the agents lean on (`git`, `curl`, `tar` during setup; `ripgrep`/`jq`/compilers as projects need them); under podman those come from the image, so the host needs only podman + python3.
 - Everything else — node, `uv`, and the harness CLIs — is **installed automatically on first run** into the Agent Box home, under `~/.local` (the same toolchain for both sandboxes), with `uv`, `gh`, and `glab` fetched from their GitHub/GitLab release tarballs. Local-model *serving* is out of scope (run e.g. [LM Studio](https://lmstudio.ai) separately and point an agent at it; see below).
 
 ## Quick start
@@ -402,7 +402,7 @@ test/
   smoke_sandbox.py        # opt-in real sandbox test
   test_discovery.py       # plugin discovery
 .github/workflows/
-  lint.yml                # CI: Python 3.13, Ruff, unit tests and Bubblewrap smoke test
+  lint.yml                # CI: Python 3.11 and 3.13, Ruff, unit tests and Bubblewrap smoke test
 CLAUDE.md                 # terse architecture reference (for AI assistants)
 ```
 
@@ -416,7 +416,7 @@ python3 -m unittest -v test.smoke_sandbox
 AGTBOX_SMOKE_BACKEND=podman python3 -m unittest -v test.smoke_sandbox
 ```
 
-CI runs the Bubblewrap test on Ubuntu 26.04. A blocked namespace or proc mount during the initial probe produces a warning and a skip. Once the probe succeeds, any launch failure fails the job. The optional local Podman run needs a working rootless engine and may build the image.
+CI runs the Bubblewrap test on Ubuntu 26.04. It is never skipped: if bwrap can't start there, the job fails. The optional local Podman run needs a working rootless engine and the image (`agtbox.py build -s podman`).
 
 ## Notes & caveats
 
