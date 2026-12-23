@@ -75,11 +75,8 @@ class Plan:
     create: list        # (root, rel, is_dir) mountpoints to create before launch
     warnings: list      # message bodies; the caller prefixes and prints them
     overrides: dict = field(default_factory=dict)  # dst -> the highest entry it replaced
-    repairs: list = field(default_factory=list)
 
     def prepare_mountpoints(self):
-        for repair in self.repairs:
-            repair.apply()
         for entry in self.create:
             paths.ensure_mountpoint(*entry)
 
@@ -158,7 +155,7 @@ def _no_ro_inside_rw(entries):
                  for w in rw if paths.at_or_inside(e.src, w.src)])
 
 
-def _missing_mountpoints(entries, own_roots, create, repairs):
+def _missing_mountpoints(entries, own_roots, create):
     """Each mount's mountpoint on the host, inside its nearest parent bind, walked
     with lstat (no symlinks; a sandbox mount inside another sandbox mount is not
     walked).
@@ -173,10 +170,10 @@ def _missing_mountpoints(entries, own_roots, create, repairs):
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
         is_dir = e.src is None or os.path.isdir(e.src) or (e.prepared and e.kind == "rw")
-        managed = _under(parent.src, own_roots)
-        if paths.inspect_mountpoint(parent.src, rel, e.dst, is_dir, managed, repairs):
+        if paths.walk(parent.src, rel, f"mountpoint for {e.dst}"):
+            paths.check_type(mp, is_dir)
             continue
-        if managed or e.layer in (BUILTIN, SKILL):
+        if _under(parent.src, own_roots) or e.layer in (BUILTIN, SKILL):
             create.append((parent.src, rel, is_dir))
             continue
         errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
@@ -199,10 +196,9 @@ def plan(entries, own_roots):
     entries = _highest_per_path(entries, overrides)
     entries = _check_sources(entries, warnings)
     _no_ro_inside_rw(entries)
-    repairs = {}
-    _missing_mountpoints(entries, own_roots, create, repairs)
+    _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,
-                overrides=overrides, repairs=[repairs[k] for k in sorted(repairs)])
+                overrides=overrides)
 
 
 def print_tree(p, home_dir, out):
@@ -222,8 +218,6 @@ def print_tree(p, home_dir, out):
     widths = [max((len(r[i]) for r in rows), default=0) for i in range(3)]
     for r in rows:
         print("  ".join([r[i].ljust(widths[i]) for i in range(3)] + [r[3]]).rstrip(), file=out)
-    for repair in p.repairs:
-        print(f"{repair.action}: {core.tilde(repair.path, home_dir)}", file=out)
     for root, rel, is_dir in p.create:
         path = os.path.join(root, rel)
         print(f"create: {core.tilde(path, home_dir)} ({'dir' if is_dir else 'file'})", file=out)

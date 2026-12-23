@@ -99,8 +99,8 @@ class EnsureMountpoint(PathsTest):
         (self.tmp / "link").symlink_to(self.tmp / "d")
         self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link", True)
         self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link/x", True)
-        self.assertRefused("is a directory", paths.ensure_mountpoint, str(self.tmp), "d", False)
-        self.assertRefused("is not a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
+        self.assertRefused("is a directory, but the mount needs a file", paths.ensure_mountpoint, str(self.tmp), "d", False)
+        self.assertRefused("needs a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
 
 
 class AtOrInside(PathsTest):

@@ -230,27 +230,13 @@ class Planner(unittest.TestCase):
         self.assertFalse(result.mounts)
         self.assertEqual(len(result.warnings), 1)
 
-    def test_recheck_before_replacing_empty_file(self):
-        target = Path(self.OWN) / "data"
-        target.touch()
-        entries = [M("/h", "rw", src=self.OWN),
-                   M("/h/data", "rw", src=f"{self.T}/src", layer=PROJECT)]
-        pending = self.plan(entries)
-        target.write_text("new content")
-        with self.assertRaisesRegex(SystemExit, "changed"):
-            pending.prepare_mountpoints()
-        self.assertEqual(target.read_text(), "new content")
-        target.write_text("")
-        os.link(target, target.with_name("other"))
-        with self.assertRaisesRegex(SystemExit, "cannot replace"):
-            self.plan(entries)
-
-    def test_special_mountpoint_is_never_replaced(self):
+    def test_special_file_is_a_fine_mountpoint_for_a_file(self):
         target = Path(self.OWN) / "data"
         os.mkfifo(target)
-        with self.assertRaisesRegex(SystemExit, "cannot replace"):
-            self.plan([M("/h", "rw", src=self.OWN),
-                       M("/h/data", "rw", src=f"{self.T}/hf", layer=PROJECT)])
+        entries = [M("/h", "rw", src=self.OWN)]
+        self.assertEqual(self.plan([*entries, M("/h/data", "rw", src=f"{self.T}/hf", layer=PROJECT)]).create, [])
+        with self.assertRaisesRegex(SystemExit, "needs a directory"):
+            self.plan([*entries, M("/h/data", "rw", src=f"{self.T}/src", layer=PROJECT)])
         self.assertTrue(target.is_fifo())
 
     def test_builtin_mountpoint_in_host_tree_goes_to_create(self):
