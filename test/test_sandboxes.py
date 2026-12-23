@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import shutil
@@ -5,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -431,6 +433,74 @@ class MicroVMArgv(unittest.TestCase):
         self.assertLess(argv.index("/app:/app"), argv.index("/source:/app/data:ro"))
         self.assertNotIn("-t", argv)
         self.assertEqual(argv[-4:], ["localhost/agent-box:latest", "bash", "-c", "true"])
+
+    def test_container_gets_half_of_the_memory(self):
+        from agtbox.sandboxes.container import Container
+
+        with mock.patch("agtbox.sandboxes.container.os.sysconf",
+                        side_effect={"SC_PHYS_PAGES": 1 << 20, "SC_PAGE_SIZE": 16384}.get):
+            argv = Container()._run_argv([], ["true"])
+        self.assertEqual(argv[argv.index("--memory") + 1], "8192M")
+
+    def test_container_refuses_file_mounts_it_would_break(self):
+        from agtbox.sandboxes.container import Container
+
+        with tempfile.TemporaryDirectory() as t:
+            for f in ("a", "b"):
+                Path(t, f).touch()
+            os.mkdir(f"{t}/sub")
+            Path(t, "sub/c").touch()
+            folder, a, b, c = (Mount(f"/{n or 'top'}", "ro", f"{t}/{n}".rstrip("/")) for n in ("", "a", "b", "sub/c"))
+            writable = Mount("/b", "rw", f"{t}/b")
+            for bad in ([folder, a], [a, folder], [a, writable]):
+                with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "Apple Container can't mount the file"):
+                    Container().check_mounts(bad)
+            missing = Mount("/m", "rw", f"{t}/missing")
+            for good in ([a, b], [folder, c], [folder, missing], [Mount("/dev", "dev", ""), a]):
+                with self.subTest(good=good):
+                    Container().check_mounts(good)
+
+    def test_container_vm_is_stopped_when_its_launch_is_ended(self):
+        # Like Apple's client on a terminal: dies on a hangup, ignores SIGTERM,
+        # and returns when the VM stops.
+        stub = """#!/bin/bash
+cd "$STUB"; echo "$*" >> log
+case $1 in
+  stop) touch stopped ;;
+  run) trap '' TERM; touch started
+       [ -n "$EXIT" ] && exit "$EXIT"
+       while [ ! -e stopped ]; do sleep 0.05; done; exit 143 ;;
+esac
+"""
+        code = ("import types; from agtbox.sandboxes.container import Container; "
+                "h = types.SimpleNamespace(bin='x', default_args=()); "
+                "Container().run(types.SimpleNamespace(env=[], mounts=[], project_dir='/', harness=h, extra_args=()))")
+        for how, status in (("hangup", 129), ("terminate", 143), ("client killed", 137), ("0", 0), ("3", 3)):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as t:
+                Path(t, "container").write_text(stub)
+                Path(t, "container").chmod(0o755)
+                env = {**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "STUB": t,
+                       "EXIT": how if how.isdigit() else ""}
+                with subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True,
+                                      stdin=subprocess.DEVNULL, cwd=Path(__file__).parents[1]) as p, \
+                        contextlib.ExitStack() as cleanup:
+                    cleanup.callback(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+                    deadline = time.monotonic() + 10
+                    while not Path(t, "started").exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if how == "hangup":
+                        os.killpg(p.pid, signal.SIGHUP)
+                    elif how == "terminate":
+                        p.send_signal(signal.SIGTERM)
+                    elif how == "client killed":
+                        subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=True)
+                    self.assertEqual(p.wait(timeout=10), status)
+                log = Path(t, "log").read_text().splitlines()
+                name = log[0].split()[log[0].split().index("--name") + 1]
+                if how == "0":
+                    self.assertEqual(len(log), 1)
+                else:
+                    self.assertEqual(set(log[1:]), {f"stop {name}"})
 
     def test_automatic_order_prefers_bwrap_then_container_then_podman(self):
         from agtbox.cli import resolve_sandbox

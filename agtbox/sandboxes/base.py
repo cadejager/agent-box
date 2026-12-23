@@ -41,6 +41,8 @@ class Sandbox(ABC):
     @abstractmethod
     def fmt_mount(self, m):
         """argv for one planned Mount."""
+    def check_mounts(self, mounts):
+        """Exit if this sandbox can't show the planned `mounts` as configured."""
     @abstractmethod
     def build_run_argv(self, ctx, cmd=None, tty=None): ...
     @abstractmethod
@@ -84,7 +86,7 @@ class Sandbox(ABC):
         def forward(signum, frame):
             if child is None:  # not started yet: end the launch instead
                 raise SystemExit(128 + signum)
-            child.send_signal(signum)
+            self.end(child, signum)
 
         # A Python no-op, not SIG_IGN: the sandbox must not inherit an ignored SIGINT.
         handlers = {signal.SIGTERM: forward, signal.SIGHUP: forward,
@@ -103,6 +105,10 @@ class Sandbox(ABC):
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
         return code if code >= 0 else 128 - code
+
+    def end(self, child, signum):
+        """Pass a signal that should end the sandbox to the running `child`."""
+        child.send_signal(signum)
 
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).

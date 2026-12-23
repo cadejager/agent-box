@@ -177,11 +177,8 @@ chosen ahead of podman. bwrap stays first on Linux.
 libkrun and builds `crun` without it (checked 2026-12-23), so it can't be tested
 on the Pi, and compiling it isn't worth it. Look again if Debian packages it.
 
-**Open, to check on a Mac** (found by reading Apple Container's source, 1.3.0
-and 1.8.0):
-- A single-file mount whose folder is itself the source of another mount makes
-  that other mount disappear.
-- The guest gets 1 GiB of memory unless the user's `container` config says more.
-- Closing the terminal may leave the VM running.
+**Open, to check on a Mac** (from reading Apple Container's source, 1.3.0 and
+1.8.0):
+- Closing the terminal stops the VM (`container list` shows none).
 - On a case-insensitive disk, another spelling of a path may get around a
   read-only mount nested in a writable one.

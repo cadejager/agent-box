@@ -74,8 +74,11 @@ def own_roots(home):
 
 def plan_for(files, home, sandbox, project_dir, skills_dir):
     """The mounts of a run, from every layer."""
-    return mounts.plan(layer_entries(files, home, sandbox, project_dir, skills_dir),
+    plan = mounts.plan(layer_entries(files, home, sandbox, project_dir, skills_dir),
                        own_roots(home))
+    if sandbox is not None:
+        sandbox.check_mounts(plan.mounts)
+    return plan
 
 
 def install_plan(home, sandbox):

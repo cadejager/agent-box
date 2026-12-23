@@ -173,7 +173,7 @@ launches off one database.
 
 ## Apple Container
 
-On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`; Agent Box then picks it ahead of Podman. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
+On Apple silicon, [Apple Container](https://github.com/apple/container#initial-install) runs each launch in its own small virtual machine. Install version 1.3 or later and run `container system start`; Agent Box then picks it ahead of Podman. It uses the same image recipe, mounts, home and `/tmp` as Podman, and runs as your own user and group. The virtual machine may use up to half of your Mac's memory, and is stopped when the terminal closes. Apple Container can't mount a single file as well as the folder it is in, so Agent Box refuses that; mount just the folder. macOS 15 has [extra networking limits](https://github.com/apple/container/blob/1.3.0/docs/technical-overview.md#macos-15-limitations).
 
 After changing your CA certificates, run `agtbox.py build -s container`.
 
