@@ -3,7 +3,6 @@ import hashlib
 import os
 import re
 import secrets
-import stat
 import sys
 
 HOME = os.environ.get("HOME")
@@ -21,6 +20,27 @@ def normpath(path):
     """os.path.normpath, with a leading // collapsed to / as well."""
     path = os.path.normpath(path)
     return "/" + path.lstrip("/") if path.startswith("//") else path
+
+
+def tilde(path, home_dir):
+    """`path` as `~` or `~/...` when it is `home_dir` or under it."""
+    if path == home_dir:
+        return "~"
+    prefix = home_dir.rstrip("/") + "/"
+    return "~/" + path[len(prefix):] if path.startswith(prefix) else path
+
+
+def expand_tilde(path, home_dir):
+    """`~` or `~/...` as a path under `home_dir`; anything else is unchanged."""
+    if path == "~":
+        return home_dir
+    return home_dir.rstrip("/") + path[1:] if path.startswith("~/") else path
+
+
+def refuse(errors):
+    """Exit listing every error; does nothing when there are none."""
+    if errors:
+        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
 
 
 def path_id(path, sep):
@@ -65,31 +85,6 @@ def replace_file(directory, name, text, mode=0o644):
         except FileNotFoundError:
             pass
         raise
-
-
-HIDDEN_DIR = f"{AGENT_BOX}/hidden-dir"     # mounted ro over a hidden dir
-HIDDEN_FILE = f"{AGENT_BOX}/hidden-file"   # mounted ro over a hidden file
-
-
-def ensure_placeholders():
-    """Create the hide placeholders if missing and force them to mode 0000."""
-    try:
-        os.mkdir(HIDDEN_DIR, 0)
-    except FileExistsError:
-        pass
-    try:
-        os.close(os.open(HIDDEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0))
-    except FileExistsError:
-        pass
-    for path, want_dir in ((HIDDEN_DIR, True), (HIDDEN_FILE, False)):
-        st = os.lstat(path)
-        if stat.S_ISLNK(st.st_mode):
-            raise SystemExit(f"Error: {path} is a symlink; refusing to use it.")
-        if stat.S_ISDIR(st.st_mode) != want_dir or not (want_dir or stat.S_ISREG(st.st_mode)):
-            raise SystemExit(f"Error: {path} is not a {'directory' if want_dir else 'file'}.")
-        if st.st_uid != os.getuid():
-            raise SystemExit(f"Error: {path} is owned by another user.")
-        os.chmod(path, 0)
 
 
 AGENT_ENV = [

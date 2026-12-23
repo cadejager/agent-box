@@ -2,7 +2,6 @@ import importlib.util
 import io
 import os
 import shutil
-import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -144,36 +143,6 @@ class ResolveEnv(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
 
-class EnsurePlaceholders(_HomeCase):
-    def test_created_0000_and_rechmodded(self):
-        c = fresh_core(self._home())
-        c.ensure_agent_box()
-        c.ensure_placeholders()
-        for p, isdir in ((c.HIDDEN_DIR, True), (c.HIDDEN_FILE, False)):
-            st = os.lstat(p)
-            self.assertEqual(stat.S_IMODE(st.st_mode), 0)
-            self.assertEqual(stat.S_ISDIR(st.st_mode), isdir)
-        os.chmod(c.HIDDEN_DIR, 0o755)
-        os.chmod(c.HIDDEN_FILE, 0o644)
-        c.ensure_placeholders()
-        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_DIR).st_mode), 0)
-        self.assertEqual(stat.S_IMODE(os.lstat(c.HIDDEN_FILE).st_mode), 0)
-        os.chmod(c.HIDDEN_DIR, 0o700)  # so cleanup can remove it
-
-    def test_symlink_or_wrong_type_refused(self):
-        quiet_stderr(self)
-        c = fresh_core(self._home())
-        c.ensure_agent_box()
-        os.symlink("/tmp", c.HIDDEN_DIR)
-        with self.assertRaises(SystemExit):
-            c.ensure_placeholders()
-        os.unlink(c.HIDDEN_DIR)
-        os.unlink(c.HIDDEN_FILE)
-        os.mkdir(c.HIDDEN_FILE)
-        with self.assertRaises(SystemExit):
-            c.ensure_placeholders()
-
-
 class EnsureAgentBox(unittest.TestCase):
     def test_created_or_existing_dir_ends_up_0700(self):
         tmp = Path(tempfile.mkdtemp())
@@ -189,6 +158,19 @@ class EnsureAgentBox(unittest.TestCase):
                 self.assertEqual(box.stat().st_mode & 0o777, 0o700)
         finally:
             os.umask(old)
+
+
+class TildeAndRefuse(unittest.TestCase):
+    def test_tilde_and_expand_tilde(self):
+        for full, short in (("/h", "~"), ("/h/a b", "~/a b"), ("/hx", "/hx"), ("/", "/")):
+            self.assertEqual(_canon_core.tilde(full, "/h"), short)
+            self.assertEqual(_canon_core.expand_tilde(short, "/h"), full)
+
+    def test_refuse_lists_every_error(self):
+        _canon_core.refuse([])
+        with self.assertRaises(SystemExit) as cm:
+            _canon_core.refuse(["a", "b"])
+        self.assertEqual(cm.exception.code, "Error: a\nError: b")
 
 
 if __name__ == "__main__":

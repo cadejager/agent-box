@@ -4,6 +4,8 @@ import io
 import json
 import os
 import sys
+from dataclasses import dataclass
+from typing import Optional
 
 from agtbox import config, core, mounts, paths
 from agtbox.home import Home, ensure_private_tree
@@ -19,30 +21,15 @@ def layer_entries(files, home, sandbox, project_dir, skills_dir):
     for f, layer in ((builtin, mounts.BUILTIN), (host, mounts.HOST), (project, mounts.PROJECT)):
         entries += [mounts.Mount(dst, "rw", src, layer, f.path) for dst, src in f.rw]
         entries += [mounts.Mount(dst, "ro", src, layer, f.path) for dst, src in f.ro]
-        entries += [mounts.Mount(h, "hide", None, layer, f.path) for h in f.hide]
     entries.append(mounts.Mount(project_dir, "rw", project_dir, mounts.PROJECT_DIR, "project dir"))
     if skills_dir:
         entries.append(mounts.skill_mount(skills_dir))
     return entries
 
 
-def tilde(path):
-    """`path` as `~` or `~/...` when it is under $HOME."""
-    if path == core.HOME:
-        return "~"
-    if mounts.is_within(path, core.HOME):
-        return "~" + path[len(core.HOME.rstrip("/")):]
-    return path
-
-
-def _fail(errors):
-    if errors:
-        raise SystemExit("\n".join(f"Error: {e}" for e in errors))
-
-
 def check_config(files, home_base, project_dir):
     """Blocks (project dir, home, every host/project src) and no symlink in the
-    home, a host/project src or an existing host/project hide."""
+    home or a host/project src."""
     user = [f for f in files if f.kind in ("host", "project")]
     project = files[2]
     requests = [(project_dir, "project dir"), (home_base, f"home, {project.path}")]
@@ -52,14 +39,9 @@ def check_config(files, home_base, project_dir):
 
     checks = [(home_base, "home", project.path)]
     for f in user:
-        checks += [(src, f"mounted at {tilde(dst)}", f.path) for dst, src in f.rw + f.ro]
-        checks += [(h, "hidden", f.path) for h in f.hide if os.path.lexists(h)]
-    errors = []
+        checks += [(src, f"mounted at {core.tilde(dst, core.HOME)}", f.path) for dst, src in f.rw + f.ro]
     for path, what, origin in checks:
-        link = paths.first_symlink(path)
-        if link is not None:
-            errors.append(f"{path} ({what}, {origin}) contains a symlink: {link}")
-    _fail(errors)
+        paths.walk("/", path, f"{what}, {origin}")
 
 
 def print_report(files, project_dir, home, plan, env_names, out, sandbox=None):
@@ -92,8 +74,14 @@ def own_roots(home):
 
 
 def plan_for(files, home, sandbox, project_dir, skills_dir):
-    entries = layer_entries(files, home, sandbox, project_dir, skills_dir)
-    return entries, mounts.plan(entries, own_roots(home), core.HIDDEN_DIR, core.HIDDEN_FILE)
+    """The mounts of a run, from every layer."""
+    return mounts.plan(layer_entries(files, home, sandbox, project_dir, skills_dir),
+                       own_roots(home))
+
+
+def install_plan(home, sandbox):
+    """The mounts of a toolchain install: the home's and the sandbox's own."""
+    return mounts.plan(home.mount_entries() + sandbox.mount_entries(), own_roots(home))
 
 
 def unconfigured(project_dir):
@@ -108,16 +96,12 @@ def no_home(pfile):
 
 def requested(ns):
     """The command line's entries, resolved: rw and ro as {"dst", "src"} (dst is
-    the path as typed, made absolute; src its realpath), hides and home realpath'd."""
+    the path as typed, made absolute; src its realpath), and the home realpath'd."""
     def entry(p):
-        return {"dst": tilde(core.normpath(os.path.abspath(p))), "src": os.path.realpath(p)}
+        return {"dst": core.tilde(core.normpath(os.path.abspath(p)), core.HOME),
+                "src": os.path.realpath(p)}
     return ([entry(p) for p in ns.rw], [entry(p) for p in ns.ro],
-            [os.path.realpath(p) for p in ns.hide],
             os.path.realpath(ns.home) if ns.home else None)
-
-
-def _expand(dst):
-    return core.HOME if dst == "~" else core.HOME.rstrip("/") + dst[1:] if dst.startswith("~/") else dst
 
 
 def _confirm(yes):
@@ -136,16 +120,22 @@ def _confirm(yes):
         sys.exit(1)
 
 
-def run_config(ns, sandbox):
-    """Print the project's config and mount tree. With changes (or no config yet):
-    resolve and validate them, print the result, confirm, write."""
-    project_dir = os.path.realpath(ns.project or os.getcwd())
+@dataclass
+class Change:
+    """What one `config` run would write to the project file `pfile`."""
+    pfile: str
+    exists: bool               # the project already has a config
+    data: dict                 # the whole new config
+    old_home: Optional[str]
+    rw: list                   # the entries being added
+    ro: list
+
+
+def resolve_change(ns, project_dir, builtin, host):
+    """The project's config with the command line's entries added. Writes nothing."""
     pfile = config.project_path(project_dir, core.AGENT_BOX)
     exists = os.path.lexists(pfile)
-    builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
-    rw, ro, hides, new_home = requested(ns)
-    changes = bool(rw or ro or hides or new_home) or not exists
-
+    rw, ro, new_home = requested(ns)
     if exists:
         config.load(pfile, core.HOME, "project")  # refuse a bad file before editing it
         with open(pfile) as f:
@@ -159,51 +149,64 @@ def run_config(ns, sandbox):
     if not data.get("home"):
         sys.exit(no_home(pfile))
     m = data.setdefault("mounts", {})
-    for key, items in (("rw", rw), ("ro", ro), ("hide", hides)):
+    for key, items in (("rw", rw), ("ro", ro)):
         m[key] = list(m.get(key, [])) + items
+    core.refuse([f"{e['src']} does not exist" for e in rw + ro if not os.path.exists(e["src"])])
+    return Change(pfile, exists, data, old_home, rw, ro)
 
-    _fail([f"{e['src']} does not exist" for e in rw + ro if not os.path.exists(e["src"])])
-    project = config.parse(config.to_text(data), pfile, core.HOME, "project")
+
+def print_change(change, host, out):
+    """The entries being added, a new or changed home, and a host config to create."""
+    home = change.data["home"]
+    print(f"Changes to {change.pfile}{'' if change.exists else '  (new)'}:", file=out)
+    for kind, items in (("rw", change.rw), ("ro", change.ro)):
+        for e in items:
+            linked = core.expand_tilde(e["dst"], core.HOME) != e["src"]
+            print(f"  {kind}  {e['dst']} \u2192 {e['src']}"
+                  f"{'  (through a symlink)' if linked else ''}", file=out)
+    if not change.exists:
+        print(f"  home: {home}", file=out)
+    elif home != change.old_home:
+        print(f"  home: {change.old_home} \u2192 {home}", file=out)
+    if not host.exists:
+        print(f"  will create the host config {host.path}", file=out)
+
+
+def write_change(change, host):
+    """Write the project file, and an empty host config if there is none."""
+    core.ensure_agent_box()
+    ensure_private_tree(core.AGENT_BOX, ["config"])
+    if not os.path.lexists(host.path):
+        _write(host.path, config.SKELETON)
+    _write(change.pfile, change.data)
+
+
+def _write(path, data):
+    core.replace_file(os.path.dirname(path), os.path.basename(path), config.to_text(data), 0o600)
+
+
+def run_config(ns, sandbox):
+    """Print the project's config and mount tree. With changes (or no config yet):
+    resolve and validate them, print the result, confirm, write."""
+    project_dir = os.path.realpath(ns.project or os.getcwd())
+    builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
+    change = resolve_change(ns, project_dir, builtin, host)
+    changed = bool(change.rw or change.ro or ns.home) or not change.exists
+
+    project = config.parse(config.to_text(change.data), change.pfile, core.HOME, "project")
     files = (builtin, host, project)
     home = Home(project.home)
     check_config(files, project.home, project_dir)
-    _entries, plan = plan_for(files, home, sandbox, project_dir, "")
+    plan = plan_for(files, home, sandbox, project_dir, "")
 
     out = sys.stdout
-    if changes:
-        print(f"Changes to {pfile}{'' if exists else '  (new)'}:", file=out)
-        for kind, items in (("rw", rw), ("ro", ro)):
-            for e in items:
-                mark = "  (through a symlink)" if _expand(e["dst"]) != e["src"] else ""
-                print(f"  {kind}  {e['dst']} \u2192 {e['src']}{mark}", file=out)
-        for h in hides:
-            note = "" if os.path.lexists(h) else "  (does not exist yet; nothing is hidden until it does)"
-            print(f"  hide  {h}{note}", file=out)
-        if data["home"] != old_home or not exists:
-            print(f"  home: {data['home']}" if not exists
-                  else f"  home: {old_home} \u2192 {data['home']}", file=out)
-        if not host.exists:
-            print(f"  will create the host config {host.path}", file=out)
+    if changed:
+        print_change(change, host, out)
         print("\nThe result:", file=out)
     print_report(files, project_dir, home, plan, [k for k, _ in core.resolve_env(files)], out, sandbox)
-    if not changes:
+    if not changed:
         return
     out.flush()
     _confirm(ns.yes)
-
-    core.ensure_agent_box()
-    ensure_private_tree(core.AGENT_BOX, ["config"])
-    try:
-        config.write_new(host.path, config.SKELETON)
-    except FileExistsError:
-        pass
-    if exists:
-        core.replace_file(os.path.dirname(pfile), os.path.basename(pfile),
-                          config.to_text(data), 0o600)
-    else:
-        try:
-            config.write_new(pfile, data)
-        except FileExistsError:
-            sys.exit(f"Error: {pfile} was created by another command meanwhile; "
-                     f"nothing written. Run agtbox.py config again.")
-    print(f"Wrote {pfile}.", file=out)
+    write_change(change, host)
+    print(f"Wrote {change.pfile}.", file=out)

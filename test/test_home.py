@@ -48,10 +48,10 @@ class HomeCase(unittest.TestCase):
     def test_prepare_creates_layout(self):
         with mock.patch.object(Home, "tmp_base", new_callable=mock.PropertyMock) as tb:
             tb.return_value = str(self.tmp)
-            self.h.prepare(".claude/skills")
+            self.h.prepare()
             for d in (self.base, self.root, f"{self.root}/.ssh"):
                 self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700, d)
-            self.assertTrue(os.path.isdir(f"{self.root}/.claude/skills/agent-box"))
+            self.assertFalse(os.path.exists(f"{self.root}/.claude"))
             self.assertEqual([p for p, _, _ in os.walk(self.base) if p.endswith("_aarch64")], [])
             self.assertTrue(os.path.isdir(self.h.tmp_dir))
             self.h.prepare()  # idempotent
@@ -119,9 +119,9 @@ class HomeSymlinks(unittest.TestCase):
         tb.start()
         self.addCleanup(tb.stop)
 
-    def refused(self, planted, skills_dir=""):
+    def refused(self, planted):
         with self.assertRaises(SystemExit) as cm:
-            self.h.prepare(skills_dir)
+            self.h.prepare()
         self.assertIn(str(planted), str(cm.exception))
         self.assertTrue(str(cm.exception).startswith("Error:"))
         self.assertEqual(sorted(os.listdir(self.outside)), ["marker"])
@@ -145,11 +145,6 @@ class HomeSymlinks(unittest.TestCase):
         link.symlink_to(self.outside)
         self.refused(link)
 
-    def test_symlinked_dir_above_skill_mountpoint(self):
-        link = self.root / ".claude"
-        link.symlink_to(self.outside)
-        self.refused(link, ".claude/skills")
-
     def test_world_writable_root_refused(self):
         os.chmod(self.root, 0o777)
         self.refused(self.root)
@@ -169,9 +164,9 @@ class HomeSymlinks(unittest.TestCase):
             self.refused(self.root)
 
     def test_existing_normal_home_is_fine(self):
-        self.h.prepare(".claude/skills")
-        self.h.prepare(".claude/skills")
-        self.assertTrue(os.path.isdir(self.root / ".claude/skills/agent-box"))
+        self.h.prepare()
+        self.h.prepare()
+        self.assertTrue(os.path.isdir(self.root / ".ssh"))
 
 
 class EnsureHomeDir(unittest.TestCase):
@@ -266,6 +261,7 @@ class Skeleton(unittest.TestCase):
     def test_copy_never_overwrites(self):
         # It runs on every launch, so it must not clobber a customised .bashrc.
         self.assertIn("cp -an /etc/skel/.", SKEL_CMD[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agtbox import config
+from agtbox import config, core
 from agtbox.config import (
     BUILTIN_PATH,
     SKELETON,
@@ -17,19 +17,18 @@ from agtbox.config import (
     parse,
     project_path,
     to_text,
-    write_new,
 )
 
 
 class Parse(unittest.TestCase):
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
-        self.assertEqual((c.home, c.block, c.rw, c.ro, c.hide, c.env),
-                         (None, [], [], [], [], []))
+        self.assertEqual((c.home, c.block, c.rw, c.ro, c.env),
+                         (None, [], [], [], []))
 
     def test_skeleton_shape(self):
         self.assertEqual(SKELETON, {"home": "", "block": [],
-                                    "mounts": {"rw": [], "ro": [], "hide": []}, "env": []})
+                                    "mounts": {"rw": [], "ro": []}, "env": []})
 
     def test_env_parsed(self):
         c = parse('{"env":["A_1","B=x=y","C="]}', "f", "/h")
@@ -72,10 +71,10 @@ class Parse(unittest.TestCase):
             self.assertIn("mounts.rw", str(cm.exception.code))
 
     def test_tilde_allowed_everywhere(self):
-        text = '{"home":"~/h","mounts":{"ro":[{"dst":"~/d","src":"~/x"}],"hide":["~/y"]}}'
+        text = '{"home":"~/h","mounts":{"ro":[{"dst":"~/d","src":"~/x"}]}}'
         for kind in ("builtin", "host", "project"):
             c = parse(text, "f", "/h", kind)
-            self.assertEqual((c.home, c.ro, c.hide), ("/h/h", [("/h/d", "/h/x")], ["/h/y"]))
+            self.assertEqual((c.home, c.ro), ("/h/h", [("/h/d", "/h/x")]))
         self.assertEqual(parse('{"home":"~"}', "f", "/h/", "project").home, "/h")
 
     def test_old_string_entry_refused(self):
@@ -87,7 +86,7 @@ class Parse(unittest.TestCase):
         for text in ['{', '{"hom":""}', '{"mounts":{"block":[]}}', '{"mounts":{"rw":"x"}}',
                      '{"mounts":{"ro":["rel/path"]}}', '{"block":["/a*b"]}',
                      '{"block":["/a/*/b"]}', '{"home":3}', '[]', '{"mounts":[]}',
-                     '{"mounts":{"hide":[true]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
+                     '{"mounts":{"hide":[]}}', '{"home":"rel"}', '{"block":["~user/x"]}',
                      '{"env":{}}', '{"env":"A"}', '{"env":[1]}', '{"env":["=x"]}',
                      '{"env":["1A"]}', '{"env":["A-B"]}', '{"env":["HOME"]}',
                      '{"env":["PATH=/x"]}', '{"env":["A","A=1"]}',
@@ -115,41 +114,20 @@ class Load(unittest.TestCase):
         f.write_text("{}")
         self.assertTrue(load(str(f), "/h", "host").exists)
 
-    def test_write_new_is_exclusive_and_0600(self):
+    def test_config_file_is_complete_before_it_replaces_the_old_one(self):
         f = self.tmp / "c.json"
-        write_new(str(f), {"home": "/a"})
-        self.assertEqual(f.read_text(), to_text({"home": "/a"}))
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
-        with self.assertRaises(FileExistsError):
-            write_new(str(f), {"home": "/b"})
-        self.assertEqual(json.loads(f.read_text()), {"home": "/a"})
-        self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])  # temp file removed
+        f.write_text("old")
+        real, seen = os.replace, []
 
-    def test_concurrent_creation_never_reads_a_partial_file(self):
-        import threading
-        files = [str(self.tmp / f"c{i}.json") for i in range(150)]
-        errors = []
+        def replace(src, dst):
+            seen.append((f.read_text(), Path(src).read_text(), stat.S_IMODE(os.stat(src).st_mode)))
+            real(src, dst)
 
-        def worker(barrier):
-            barrier.wait()
-            for f in files:
-                try:
-                    write_new(f, SKELETON)
-                except FileExistsError:
-                    pass
-                try:
-                    load(f, "/h", "host")
-                except SystemExit as e:
-                    errors.append(str(e.code))
-
-        barrier = threading.Barrier(6)
-        threads = [threading.Thread(target=worker, args=(barrier,)) for _ in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual(errors, [])
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(os.path.basename(f) for f in files))
+        with mock.patch.object(core.os, "replace", replace):
+            core.replace_file(str(self.tmp), "c.json", to_text(SKELETON), 0o600)
+        self.assertEqual(seen, [("old", to_text(SKELETON), 0o600)])
+        self.assertEqual(f.read_text(), to_text(SKELETON))
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["c.json"])
 
     def test_builtin_config_is_valid_and_has_spec_entries(self):
         c = load(BUILTIN_PATH, "/h", "builtin")
@@ -157,9 +135,11 @@ class Load(unittest.TestCase):
         for b in ["/h", "/h/.agent-box", "/h/.agent-box/config.json", "/h/.agent-box/config/*",
                   "/h/.agent-box/passwd", "/h/.agent-box/group", "/run/*", "/var/run/*", "/proc/*"]:
             self.assertIn(b, c.block)
-        for h in ["/h/.ssh", "/h/.config/gh", "/h/.config/google-chrome", "/h/.mozilla",
-                  "/h/.local/share/keyrings", "/h/.lima"]:
-            self.assertIn(h, c.hide)
+        for b in ["/h/.config", "/h/.local/share", "/h/Library",
+                  "/h/Library/Application Support", "/h/Library/Application Support/Google",
+                  "/h/.docker", "/h/snap"]:
+            self.assertIn(b, c.block)
+        self.assertFalse([b for b in c.block if "hidden-" in b])
         self.assertEqual((c.rw, c.ro), ([], []))
 
     def test_missing_builtin_is_an_error(self):
@@ -189,6 +169,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(default_home(builtin, ConfigFile(path="h", home=str(tmp / "link/h"))),
                          str(tmp / "real/h"))
         self.assertEqual(default_home(builtin, ConfigFile(path="h")), "/b/home")
+
 
 if __name__ == "__main__":
     unittest.main()

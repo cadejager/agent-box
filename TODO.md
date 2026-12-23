@@ -1,7 +1,7 @@
 # TODO — roadmap
 
 Five pieces of work left (the harnesses rename, the Agent Box home dir, mount
-ordering + hide + block + JSON config layers, and env in the config layers are
+ordering + block + JSON config layers, and env in the config layers are
 done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
 fresh session can start from here instead of re-deriving it. Anything marked
 **open** still needs a decision with Chris before planning. Check the code
@@ -160,8 +160,8 @@ user namespaces inside the bwrap sandbox. Not on by default.
     are reachable (12 seen on a desktop: systemd, D-Bus, the compositor's
     bus); there is no file to hide, only `--unshare-net` closes it (item 2).
     Path sockets are fine: `/run` isn't mounted, `/tmp` is private, and the
-    built-in hides cover the home's socket dirs (`find / -type s` inside
-    found none).
+    real home's socket dirs are only there if the user mounts them (`~/.config`
+    and `~/.local/share` are blocked as a whole).
   - TTY injection (`TIOCSTI`): bwrap runs on the user's real terminal
     (host fix: `dev.tty.legacy_tiocsti=0`); podman `-t` gives the container
     its own pty. A launcher-owned pty relay would close it for bwrap.

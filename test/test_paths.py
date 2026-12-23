@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agtbox import paths
 
@@ -19,27 +20,31 @@ class PathsTest(unittest.TestCase):
         self.assertIn(text, str(cm.exception.code))
 
 
-class FirstSymlink(PathsTest):
-    def test_first_symlink_none_for_plain_path(self):
+class WalkFromRoot(PathsTest):
+    """`walk("/", path)`: the check of a configured host path."""
+
+    def test_plain_path(self):
         (self.tmp / "a/b").mkdir(parents=True)
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "a/b")))
+        self.assertTrue(paths.walk("/", str(self.tmp / "a/b")))
 
-    def test_first_symlink_finds_middle_component(self):
+    def test_symlink_in_the_middle_or_at_the_end_refused(self):
         (self.tmp / "real/x").mkdir(parents=True)
-        (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertEqual(paths.first_symlink(str(self.tmp / "link/x")), str(self.tmp / "link"))
+        link = self.tmp / "link"
+        link.symlink_to(self.tmp / "real")
+        for p in (link / "x", link):
+            with self.subTest(p=p):
+                self.assertRefused(f"Error: {p} (w) contains a symlink: {link}",
+                                   paths.walk, "/", str(p), "w")
 
-    def test_first_symlink_final_component(self):
-        (self.tmp / "real").mkdir()
-        (self.tmp / "link").symlink_to(self.tmp / "real")
-        self.assertEqual(paths.first_symlink(str(self.tmp / "link")), str(self.tmp / "link"))
+    def test_missing_component_stops_the_walk(self):
+        self.assertFalse(paths.walk("/", str(self.tmp / "missing/x")))
+        self.assertFalse((self.tmp / "missing").exists())
 
-    def test_first_symlink_stops_at_missing(self):
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "missing/link")))
-
-    def test_first_symlink_stops_under_a_file(self):
+    def test_path_under_a_file_refused(self):
         (self.tmp / "f").write_text("")
-        self.assertIsNone(paths.first_symlink(str(self.tmp / "f/x")))
+        p = str(self.tmp / "f/x")
+        self.assertRefused(f"Error: {p} (w): {self.tmp / 'f'} is not a directory.",
+                           paths.walk, "/", p, "w")
 
 
 class MountpointExists(PathsTest):
@@ -96,6 +101,40 @@ class EnsureMountpoint(PathsTest):
         self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link/x", True)
         self.assertRefused("is a directory", paths.ensure_mountpoint, str(self.tmp), "d", False)
         self.assertRefused("is not a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
+
+
+class AtOrInside(PathsTest):
+    def test_same_inside_and_outside(self):
+        (self.tmp / "a/b").mkdir(parents=True)
+        (self.tmp / "ab").mkdir()
+        a = str(self.tmp / "a")
+        self.assertTrue(paths.at_or_inside(a, a))
+        self.assertTrue(paths.at_or_inside(f"{a}/b", a))
+        self.assertTrue(paths.at_or_inside(a, "/"))
+        self.assertFalse(paths.at_or_inside(a, f"{a}/b"))
+        self.assertFalse(paths.at_or_inside(str(self.tmp / "ab"), a))
+
+    def test_paths_that_do_not_exist_compare_by_name(self):
+        gone = str(self.tmp / "gone")
+        self.assertTrue(paths.at_or_inside(gone, gone))
+        self.assertTrue(paths.at_or_inside(f"{gone}/x", gone))
+        self.assertFalse(paths.at_or_inside(gone, f"{gone}/x"))
+
+    def test_symlinks_are_resolved_on_both_sides(self):
+        (self.tmp / "real/x").mkdir(parents=True)
+        (self.tmp / "link").symlink_to(self.tmp / "real")
+        self.assertTrue(paths.at_or_inside(str(self.tmp / "link/x"), str(self.tmp / "real")))
+        self.assertTrue(paths.at_or_inside(str(self.tmp / "real/x"), str(self.tmp / "link")))
+
+    def test_two_names_for_one_directory_match(self):
+        # What a case-insensitive filesystem reports for ~/library and ~/Library.
+        for d in ("Library", "library"):
+            (self.tmp / d / "x").mkdir(parents=True, exist_ok=True)
+        real = os.path.samefile
+        with mock.patch.object(paths.os.path, "samefile",
+                               side_effect=lambda a, b: real(a, b) or a.lower() == b.lower()):
+            self.assertTrue(paths.at_or_inside(str(self.tmp / "library/x"),
+                                               str(self.tmp / "Library")))
 
 
 if __name__ == "__main__":

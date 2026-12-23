@@ -1,5 +1,6 @@
-"""lstat walks over host paths: find a symlink in a path, and check or create a
-mountpoint under a root without following links."""
+"""Host paths: lstat walks that find a symlink in a path or check or create a
+mountpoint under a root without following links, and whether one path is inside
+another."""
 import os
 import stat
 
@@ -8,9 +9,13 @@ def _parts(rel):
     return [p for p in rel.split("/") if p]
 
 
+def _described(path, what):
+    return f"{path} ({what})" if what else path
+
+
 def refuse_link(path, link, what=""):
     """Exit: `path` (described by `what`) has the symlink `link` in it."""
-    raise SystemExit(f"Error: {path}{f' ({what})' if what else ''} contains a symlink: {link}")
+    raise SystemExit(f"Error: {_described(path, what)} contains a symlink: {link}")
 
 
 def walk(root, rel, what="", create=False, mode=0o777):
@@ -25,7 +30,8 @@ def walk(root, rel, what="", create=False, mode=0o777):
         try:
             st = os.lstat(path)
         except NotADirectoryError:
-            raise SystemExit(f"Error: {os.path.dirname(path)} is not a directory.") from None
+            raise SystemExit(f"Error: {_described(os.path.join(root, rel), what)}: "
+                             f"{os.path.dirname(path)} is not a directory.") from None
         except FileNotFoundError:
             if not create:
                 return False
@@ -46,22 +52,6 @@ def ensure_home_dir(root, rel, mode=0o777):
     if not os.path.isdir(path):
         raise SystemExit(f"Error: {path} is not a directory.")
     return path
-
-
-def first_symlink(path):
-    """The first component of the absolute `path`, from `/`, that is a symlink;
-    None if there is none. Stops (None) at a missing component or one under a
-    non-directory. Creates nothing."""
-    cur = "/"
-    for part in _parts(os.path.normpath(path)):
-        cur = os.path.join(cur, part)
-        try:
-            st = os.lstat(cur)
-        except (FileNotFoundError, NotADirectoryError):
-            return None
-        if stat.S_ISLNK(st.st_mode):
-            return cur
-    return None
 
 
 def _check_type(path, is_dir):
@@ -94,3 +84,21 @@ def ensure_mountpoint(root, rel, is_dir):
                          f"is not writable.") from None
     _check_type(path, is_dir)
     return path
+
+
+def _samefile(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def at_or_inside(path, parent):
+    """Host `path` is `parent` or below it. Both are resolved; `path` and each dir
+    above it are compared with `parent` by name (it may not exist) and as files."""
+    path, parent = os.path.realpath(path), os.path.realpath(parent)
+    while path != parent and not _samefile(path, parent):
+        if path == "/":
+            return False
+        path = os.path.dirname(path)
+    return True

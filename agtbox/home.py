@@ -99,13 +99,10 @@ class Home:
             return sandbox_path
         return f"{self.root}/{sandbox_path[len(prefix):]}"
 
-    def prepare(self, skills_dir=""):
-        """Create the home layout: the base and arch dirs private, then the
-        mountpoints inside the home and the /tmp dir."""
+    def prepare(self):
+        """Create the private base and arch dirs, ~/.ssh and the /tmp dir."""
         parent, name = os.path.split(self.base)
         os.makedirs(parent, exist_ok=True)
         ensure_private_tree(parent, [name, self.arch])
         ensure_home_dir(self.root, ".ssh", mode=0o700)
-        if skills_dir:
-            ensure_home_dir(self.root, f"{skills_dir}/{core.SKILL_NAME}")
         ensure_private_tree(self.tmp_base, self.tmp_levels)

@@ -92,7 +92,7 @@ class LauncherTest(unittest.TestCase):
         self.tmpdir = self.home_tmp(self.base)
         self.configure()
 
-    def configure(self, rw=(), ro=(), hide=(), home=None, project=None, host=None):
+    def configure(self, rw=(), ro=(), home=None, project=None, host=None):
         """Write the project config for `project` (default self.app) directly, as
         `create` would: same-path entries, the home resolved. `host`: the host
         config's data, written when given."""
@@ -105,7 +105,6 @@ class LauncherTest(unittest.TestCase):
         data["home"] = os.path.realpath(home or self.base)
         for key, items in (("rw", rw), ("ro", ro)):
             data["mounts"][key] = [{"dst": str(p), "src": str(p)} for p in items]
-        data["mounts"]["hide"] = [str(p) for p in hide]
         path = Path(project_path(os.path.realpath(project or self.app), str(ab)))
         path.write_text(json.dumps(data))
         if host is not None:
@@ -540,6 +539,7 @@ class HomeFlag(LauncherTest):
         self.assertIn("Agent Box: warning: couldn't copy /etc/skel into the home.", r.err)
         self.assertArg(r.argv, "/usr/bin/bash")
 
+
 class Passthrough(LauncherTest):
     def test_dash_leading_harness_arg_passes_through(self):
         # everything after `--` reaches the harness verbatim, incl. `-`-leading args
@@ -573,9 +573,8 @@ class Volumes(LauncherTest):
         self.assertEqual(argv, [])
 
 
-
 class ConfigLayers(LauncherTest):
-    """The JSON config layers, blocks, hides and the config report."""
+    """The JSON config layers, blocks and the config report."""
 
     def setUp(self):
         super().setUp()
@@ -596,7 +595,6 @@ class ConfigLayers(LauncherTest):
                 self.assertEqual(rc, 1, err)
                 self.assertIn("refusing to mount", err)
                 self.assertEqual(argv, [])
-        self.assertFalse((self.ab / "hidden-dir").exists())
 
     def test_home_set_to_the_real_home_is_refused(self):
         self.configure(home=self.home)
@@ -623,22 +621,6 @@ class ConfigLayers(LauncherTest):
         self.assertLess(self.assertBind(a[1], "--ro-bind", self.src, self.src),
                         self.assertBind(a[1], "--bind", self.src / "proj", self.src / "proj"))
 
-    def test_hide_under_ro_tree(self):
-        self.configure(ro=[str(self.src)], hide=[str(self.src / "client-x")])
-        rc, argv, err = self.launch("claude", "-s", "bwrap")
-        self.assertEqual(rc, 0, err)
-        hide = self.assertBind(argv, "--ro-bind", self.ab / "hidden-dir", self.src / "client-x")
-        self.assertLess(self.assertBind(argv, "--ro-bind", self.src, self.src), hide)
-        self.assertEqual(stat.S_IMODE(os.lstat(self.ab / "hidden-dir").st_mode), 0)
-        os.chmod(self.ab / "hidden-dir", 0o700)  # let cleanup remove it
-
-    def test_mount_inside_hide_errors(self):
-        self.configure(ro=[str(self.src), str(self.src / "client-x/a")], hide=[str(self.src / "client-x")])
-        rc, argv, err = self.launch("claude", "-s", "bwrap")
-        self.assertEqual(rc, 1, err)
-        self.assertIn("inside the hidden", err)
-        self.assertEqual(argv, [])
-
     def test_missing_ro_under_the_home_base_warns(self):
         # Only the arch home is Agent Box's own: another arch's missing dir under
         # the base is a plain missing ro mount, skipped with a warning.
@@ -648,7 +630,7 @@ class ConfigLayers(LauncherTest):
         self.configure(home=box, ro=[other])
         rc, argv, err = self.launch("bash", "-s", "bwrap")
         self.assertEqual(rc, 0, err)
-        self.assertIn("does not exist; skipping it", err)
+        self.assertIn("does not exist; not mounting ", err)
         self.assertNoArg(argv, str(other))
 
     def test_host_config_adds_ro_mount_and_missing_ro_warns(self):
@@ -657,7 +639,7 @@ class ConfigLayers(LauncherTest):
         rc, argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 0, err)
         self.assertBind(argv, "--ro-bind", self.ro, self.ro)
-        self.assertIn("does not exist; skipping it", err)
+        self.assertIn("does not exist; not mounting ", err)
         self.assertNoArg(argv, str(self.tmp / "missing"))
 
     def test_missing_rw_errors(self):
@@ -790,7 +772,6 @@ class ConfigLayers(LauncherTest):
         self.assertIn("project dir", p.stdout)
         self.assertIn(f"project: {self.app}", p.stdout)
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith("ARG:")])
-        self.assertFalse((self.ab / "hidden-dir").exists())
         self.assertFalse(self.root.joinpath(".ssh").exists())
 
     def test_config_needs_no_sandbox(self):
@@ -827,6 +808,69 @@ class ConfigLayers(LauncherTest):
         self.assertIn(f"~/.agent-box/home/{ARCH} ", p.stdout)   # tree shows $HOME as ~
         self.assertNotIn(f"_{ARCH}", p.stdout)
 
+    def test_a_hide_key_is_refused_even_when_empty(self):
+        path = self.configure()
+        data = json.loads(path.read_text())
+        data["mounts"]["hide"] = []
+        path.write_text(json.dumps(data))
+        for args in (["claude", "-s", "bwrap"], ["config", "-s", "bwrap"]):
+            with self.subTest(args=args):
+                rc, argv, err = self.launch(*args)
+                self.assertEqual((rc, argv), (1, []), err)
+                self.assertIn(str(path), err)
+                self.assertIn("unknown key 'hide'", err)
+
+    def test_mixed_credential_folders_are_blocked_but_named_paths_inside_are_not(self):
+        for d in (".config/gh", ".local/share/fonts", "snap/tool", ".docker/cli-plugins",
+                  "Library/Application Support/Tool",
+                  "Library/Application Support/Google/Tool"):
+            (self.home / d).mkdir(parents=True)
+        for d in (".config", ".local", ".local/share", "snap", ".docker", "Library",
+                  "Library/Application Support", "Library/Application Support/Google"):
+            with self.subTest(refused=d):
+                self.configure(ro=[self.home / d])
+                rc, argv, err = self.launch("claude", "-s", "bwrap")
+                self.assertEqual((rc, argv), (1, []), err)
+                self.assertIn("refusing to mount", err)
+        for d in (".config/gh", ".local/share/fonts", "snap/tool", ".docker/cli-plugins",
+                  "Library/Application Support/Tool",
+                  "Library/Application Support/Google/Tool"):
+            with self.subTest(allowed=d):
+                self.configure(ro=[self.home / d])
+                rc, argv, err = self.launch("claude", "-s", "bwrap")
+                self.assertEqual(rc, 0, err)
+                self.assertBind(argv, "--ro-bind", self.home / d, self.home / d)
+
+    def test_project_making_a_host_ro_mount_writable_is_refused(self):
+        self.write_host({"mounts": {"ro": [{"dst": "/ref", "src": str(self.src / "client-x")}]}})
+        self.configure(project=self.src)
+        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(self.src))
+        self.assertEqual((rc, argv), (1, []), err)
+        self.assertIn("is read-only but inside", err)
+
+    def test_the_agent_box_repo_itself_can_be_the_project(self):
+        self.configure(project=REPO)
+        rc, argv, err = self.launch("claude", "-s", "bwrap", cwd=str(REPO))
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--bind", REPO, REPO)
+
+    def test_launch_creates_the_skill_mountpoint_read_only(self):
+        self.assertFalse((self.root / ".claude").exists())
+        rc, _argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual(rc, 0, err)
+        mp = self.root / ".claude/skills/agent-box"
+        self.assertEqual(stat.S_IMODE(mp.stat().st_mode), 0o500)
+
+    def test_symlink_planted_above_the_skill_mountpoint_refused(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.root / ".claude").symlink_to(outside)
+        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual((rc, argv), (1, []), err)
+        self.assertIn(f"contains a symlink: {self.root / '.claude'}", err)
+        self.assertEqual(list(outside.iterdir()), [])
+
+
 class ConfigCommand(LauncherTest):
     """`config` with changes: resolve, validate, preview, confirm, write."""
 
@@ -859,9 +903,14 @@ class ConfigCommand(LauncherTest):
                 deadline = time.time() + 20
                 while b"Apply these changes?" not in out and time.time() < deadline:
                     out += os.read(proc.stdout.fileno(), 4096)
-                proc.send_signal(signal.SIGINT)
-                rest, err = proc.communicate(timeout=20)
-                return proc.returncode, (out + rest).decode(), err.decode()
+                while True:  # one sent just before the read starts doesn't wake it
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        rest, err = proc.communicate(timeout=1)
+                        return proc.returncode, (out + rest).decode(), err.decode()
+                    except subprocess.TimeoutExpired:
+                        if time.time() > deadline:
+                            raise
             os.write(master, answer.encode())
             out, err = proc.communicate(timeout=20)
             return proc.returncode, out.decode(), err.decode()
@@ -984,13 +1033,6 @@ class ConfigCommand(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("[overrides sandbox ro]", p.stdout)
 
-    def test_nonexistent_hide_warned_in_preview(self):
-        env = self.proj / ".env"
-        p = self._run(["config", "-y", "-x", str(env)], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"hide  {env}  (does not exist yet; nothing is hidden until it does)", p.stdout)
-        self.assertEqual(json.loads(self.pfile().read_text())["mounts"]["hide"], [str(env)])
-
     def test_home_flag_is_resolved_and_add_shows_the_change(self):
         real = self.tmp / "realbox"
         real.mkdir()
@@ -1008,15 +1050,6 @@ class ConfigCommand(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("project  [overrides project dir rw]", p.stdout.split("Wrote")[0])
 
-    def test_config_existing_previews_the_mount_a_new_hide_overrides(self):
-        link = self.tmp / "rwlink"
-        link.symlink_to(self.rw)
-        p = self._run(["config", "-y", "-r", str(link)], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        p = self._run(["config", "-y", "-x", str(self.rw)], cwd=str(self.proj))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("project  [overrides project ro]", p.stdout)
-
     def test_config_new_starts_no_sandbox(self):
         empty = self.tmp / "empty"
         empty.mkdir()
@@ -1025,6 +1058,14 @@ class ConfigCommand(LauncherTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse([ln for ln in p.stdout.splitlines() if ln.startswith(("ARG:", "BUILD:"))])
         self.assertFalse((self.root / ".ssh").exists())
+
+    def test_config_leaves_an_existing_host_config_alone(self):
+        text = '{"env": ["MINE"]}'
+        (self.home / ".agent-box/config.json").write_text(text)
+        p = self._run(["config", "-y", "-r", str(self.ro)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("will create the host config", p.stdout)
+        self.assertEqual((self.home / ".agent-box/config.json").read_text(), text)
 
 
 class EngineSelect(LauncherTest):
@@ -1050,6 +1091,7 @@ class EngineSelect(LauncherTest):
         other.mkdir()
         r = self.launch_capture("build", "-s", "bwrap", cwd=str(other))
         self.assertEqual(r.rc, 0, r.err)
+
 
 class ErrorCases(LauncherTest):
     # argparse owns flag/tool/engine validation: usage errors -> stderr, exit 2.

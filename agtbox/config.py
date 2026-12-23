@@ -3,7 +3,6 @@
 All three have the same shape; see SKELETON."""
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -11,7 +10,7 @@ from agtbox import core
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
-SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": [], "hide": []}, "env": []}
+SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": []}, "env": []}
 TOP_KEYS = tuple(SKELETON)
 MOUNT_KEYS = tuple(SKELETON["mounts"])
 
@@ -24,7 +23,6 @@ class ConfigFile:
     block: list = field(default_factory=list)
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
-    hide: list = field(default_factory=list)
     env: list = field(default_factory=list)
     kind: str = "host"
     exists: bool = False
@@ -38,13 +36,10 @@ def _expand(value, path, key, home_dir):
     """Absolute, `~` or `~/...`; `~` expands to home_dir."""
     if not isinstance(value, str):
         _fail(path, f"{key}: expected a path string, got {json.dumps(value)}")
-    if value == "~":
-        return core.normpath(home_dir)
-    if value.startswith("~/"):
-        return core.normpath(home_dir.rstrip("/") + value[1:])
-    if not value.startswith("/"):
+    full = core.expand_tilde(value, home_dir)
+    if not full.startswith("/"):
         _fail(path, f"{key}: {value!r} must be an absolute path or start with ~/")
-    return core.normpath(value)
+    return core.normpath(full)
 
 
 def _paths(value, path, key, home_dir):
@@ -114,25 +109,12 @@ def parse(text, path, home_dir, kind="host"):
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
     c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir)
     c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir)
-    c.hide = _paths(mounts.get("hide", []), path, "mounts.hide", home_dir)
     c.env = _env(data.get("env", []), path)
     return c
 
 
 def to_text(data):
     return json.dumps(data, indent=2) + "\n"
-
-
-def write_new(path, data):
-    """Create `path` (mode 0600) holding `data`, never visible half-written: a
-    temp file hard-linked into place. FileExistsError if `path` exists."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".new-")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(to_text(data))
-        os.link(tmp, path)
-    finally:
-        os.unlink(tmp)
 
 
 def load(path, home_dir, kind):

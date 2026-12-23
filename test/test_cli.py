@@ -41,9 +41,9 @@ class Parser(unittest.TestCase):
         self.assertIsNone(self.parse("claude").project)
 
     def test_config_flags(self):
-        ns = self.parse("config", "-w", "/a", "-w", "/b", "-r", "/c", "-x", "/d", "-H", "/h", "-y")
-        self.assertEqual((ns.rw, ns.ro, ns.hide, ns.home, ns.yes),
-                         (["/a", "/b"], ["/c"], ["/d"], "/h", True))
+        ns = self.parse("config", "-w", "/a", "-w", "/b", "-r", "/c", "-H", "/h", "-y")
+        self.assertEqual((ns.rw, ns.ro, ns.home, ns.yes),
+                         (["/a", "/b"], ["/c"], "/h", True))
         ns = self.parse("config", "-p", "/p", "-s", "bwrap")
         self.assertEqual((ns.command, ns.project, ns.rw, ns.yes, ns.sandbox),
                          ("config", "/p", [], False, "bwrap"))
@@ -55,7 +55,7 @@ class Parser(unittest.TestCase):
     def test_old_top_level_flags_are_gone(self):
         for args in (["-a", "/x", "claude"], ["claude", "-w", "/x"], ["claude", "-u"],
                      ["claude", "-b"], ["claude", "-H", "/h"], ["--print-mounts", "claude"],
-                     ["build", "-p", "/x"], ["update", "-p", "/x"]):
+                     ["config", "-x", "/x"], ["build", "-p", "/x"], ["update", "-p", "/x"]):
             with self.subTest(args=args):
                 self.assertEqual(self.exits(*args), 2)
 
@@ -107,8 +107,6 @@ class SkeletonChmod(unittest.TestCase):
         try:
             with mock.patch.object(cli, "discover_sandboxes", return_value={"fake": Fake}), \
                     mock.patch.object(cli.core, "AGENT_BOX", str(agent_box)), \
-                    mock.patch.object(cli.core, "HIDDEN_DIR", str(agent_box / "hidden-dir")), \
-                    mock.patch.object(cli.core, "HIDDEN_FILE", str(agent_box / "hidden-file")), \
                     self.assertRaises(SystemExit) as cm:  # Ctrl-C -> exit 130
                 cli.main(["bash", "-p", str(app)])
             self.assertEqual(cm.exception.code, 130)
