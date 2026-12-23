@@ -5,64 +5,63 @@ home and run. Projects can have other writers. The launcher and its temporary
 files must stay independent of the working directory. Continue supporting
 credentials stored directly in the private Agent Box home.
 
-## One temporary file per sandbox invocation
+## One deleted temporary file per sandbox invocation
 
-Use one context manager in `sandboxes/base.py` for the lifetime of a private
-temporary file. Each backend renders its own native input, just as each
-renders mounts. There is no platform detection or fallback transport.
+`Sandbox.with_env` in `sandboxes/base.py` writes the settings to a
+`tempfile.TemporaryFile()`: already deleted, mode 0600, in the default temp
+dir. The sandbox process inherits only its descriptor. There is nothing to
+clean up, so nothing is left after a hangup or a hard kill, and an ordinary
+launch still ends in `exec`. Don't put the file under `~/.agent-box`: on NFS,
+deleting an open file leaves a `.nfsXXXX` file with the secrets on the server.
 
-Create a fresh mode 0700 directory under host-only `~/.agent-box` after
-preparation. Use an exclusive 0600 file, flush and rewind before spawning,
-and clean up in a finally block. Never use the project, guest home or guest
-tmp for this file. Use the same mechanism for the skeleton, setup, run,
-locked wait and install. Build the final pairs immediately before each
-invocation so OpenCode's changes and install-only AGT_ variables are included.
-Leave host PATH, loader settings, HOME and the Podman connection environment
-alone. Never print file contents, resolved pairs or the full failed command.
+Use a new file for each invocation (skeleton, setup, run, locked wait and
+install), built just before it so OpenCode's changes and the install's AGT_
+variables are included. Never print the pairs. Leave the host PATH, loader
+settings, HOME and Podman's connection environment alone.
 
-- [Bubblewrap](https://manpages.debian.org/testing/bubblewrap/bwrap.1.en.html)
-  reads a file through `--args FD`. Put NUL-separated `--setenv`, name,
-  value triples in the file with a final NUL. Retain `--clearenv` before
-  `--args`. Pass only the open file's descriptor via `pass_fds`. This is
-  how bwrap reads a temporary file, with no separate pipe implementation.
-- [Podman](https://docs.podman.io/en/latest/markdown/podman-run.1.html#env-file-file)
-  reads a local filename via `--env-file`, including with a remote engine.
-  Its format is line based. Preserve empty, multiline and whitespace-sensitive
-  values by writing a single internal AGT_ variable containing base64 of
-  JSON pairs. In the Debian image use a fixed `/usr/bin/python3 -I -S -c`
-  snippet to pop and decode it, update the environment and exec the original
-  absolute command with its original arguments. Use this for every Podman
-  invocation with pairs. The snippet contains no values. Check the extra
-  interpreter startup cost and test image PATH, HOME and working directory.
-  A mapping that hides the image's Python can prevent startup. Keep this
-  dependency explicit. Encoding handles framing only. Podman inspection
-  and processes in the guest remain within the user's trust boundary.
+Each sandbox supplies two small pieces, the file's content and the options
+that read it. The options go just before the `--` that ends its own options.
 
-A successful host `exec` skips Python cleanup. Use the existing supervised
-wait path for ordinary launches too, returning the same exit status. Keep
-capture's stdin closed, preserve interactive TTY behavior and forward signals
-as in the locked path. Close and unlink on failed spawn, setup failure,
-normal exit and handled signals. A hard kill can leave a private file behind.
-Check this tradeoff against the current exec behavior in a real terminal
-before merging. Keep proxy inheritance in network backlog item 2.
+| | Content | Options |
+| --- | --- | --- |
+| [Bubblewrap](https://manpages.debian.org/testing/bubblewrap/bwrap.1.en.html) | NUL-terminated `--setenv`, name, value | `--args FD` (after `--clearenv`) |
+| [Podman](https://docs.podman.io/en/latest/markdown/podman-run.1.html#env-file-file) | `NAME=value` lines | `--env-file /dev/fd/FD` |
+
+Podman's format is line based. A value with a line break would define a second
+variable, and a trailing CR is dropped, so Podman refuses any value containing
+a line break, with an error naming the variable and never its value. bwrap
+passes them. Podman also rejects a single value over about 64 KB. An earlier
+version decoded base64 JSON with the image's Python instead. It was dropped:
+it left SIGPIPE ignored in the guest, capped the whole environment at about
+48 KB and needed the image's Python on every start.
+
+Python ignores SIGPIPE and SIGXFSZ, and exec passes that on, which breaks
+pipelines in the sandbox. Reset both to their defaults before exec.
+`subprocess` already does so on the other paths.
 
 Test literal and inherited dummy tokens, spaces, quotes, equals signs, empty
-strings, Unicode and newlines. Inspect actual argv, failure output, file
-modes, exact guest values, unrelated host variables and cleanup across all
-launch paths. Verify no values reach the outer process via new host env
-settings. Check Ctrl-C, TERM, HUP, child failures and locked cleanup.
+strings, Unicode and newlines. Inspect the argv and failure output of every
+launch path, the exact guest values, the exit status of an ordinary launch,
+and the guest's ignored signals. Keep proxy inheritance in network backlog
+item 2. macOS (`/dev/fd/N` with a remote engine) is still to be confirmed.
 
 ## Podman trust store
 
 Use a fresh temporary build context containing only the trusted Containerfile
 and a certs directory. Do this on first build and rebuild. Leave the checkout
-untouched. Accept one PEM X.509 CA certificate per visible regular `.crt`
-from `~/.local/share/certs`. An absent directory is fine. Skip links, devices,
-directories and other extensions. Open without following links and check
-the opened file. Require one complete CERTIFICATE block, strict base64 and
-only whitespace outside it. Validate with the stdlib SSL certificate loader
-and stage only the certificate. Fail on a malformed or unreadable candidate
-with its name, never its contents. Never stage a key or a cert/key bundle.
+untouched. Read every `.crt` in `~/.local/share/certs`, following symlinks (the
+directory may be one too). An absent directory is fine.
+
+A file may hold several certificates. Take only its CERTIFICATE blocks, so a
+private key or other text beside them never reaches the image. Check each
+block with the stdlib SSL loader: a single malformed one makes the image's
+whole trust store unusable while the build still reports success. Write each
+valid CA certificate as canonical PEM to its own file, named by its SHA-256.
+
+Warn, by name and never with contents, about everything skipped: other
+extensions, dangling links, non-regular or unreadable files, files without a
+certificate, and blocks that aren't valid CA certificates. Skip dotfiles
+silently. Import `ssl` only here, so a Python built without it still launches.
 
 The suffix is our input convention. The guest chooses installation paths.
 No distribution detection on the host is needed.
@@ -75,8 +74,8 @@ No distribution detection on the host is needed.
 | [SUSE](https://documentation.suse.com/cloudnative/os-manager/1.8/en/installation/custom-certificate.html) | PEM under `/etc/pki/trust/anchors`, rename to `.pem` where required, then `update-ca-certificates` |
 | [Arch](https://man.archlinux.org/man/update-ca-trust.8) | PEM under `/etc/ca-certificates/trust-source/anchors`, then `update-ca-trust` |
 
-Implement only Debian today. Test an empty build, mixed files, a key inside
-a .crt, and removing a certificate between builds. Verify Debian trusts the
+Implement only Debian today. Test an empty build, mixed files, links, bundles,
+a key inside a .crt, a malformed block, and removing a certificate between builds. Verify Debian trusts the
 test CA after building. bwrap continues to use the host trust store.
 
 ## OpenCode directory mappings
@@ -94,7 +93,8 @@ when using the per-project layout. Never place a lock in the shadowed home.
 - Network data uses the existing project ID and relative database name.
   Place the lock, path record and reported host DB path in the resolved
   projects directory. Hold the lock through setup and child exit. Reject
-  individual DB, sidecar or lock mounts that split this storage.
+  individual DB, sidecar or lock mounts that split this storage. A symlinked
+  database file inside the directory is the user's own and keeps working.
 - Preserve existing OPENCODE_DB behavior for unmapped homes. For redirected
   data, refuse explicit DB or XDG data overrides that would make the chosen
   path ambiguous. Do not add routing for arbitrary env paths. Explain how

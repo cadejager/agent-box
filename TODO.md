@@ -8,6 +8,7 @@ Projects may be shared with other users. A project checkout should never
 supply launcher code, configuration or secrets just because it is the cwd.
 Treat explicit mappings as intentional. Keep the launcher stdlib-only.
 
+Where a step below differs from its design doc, the design doc is current.
 Work in this order. Numbers in parentheses refer to the review findings at
 `b0583b1`. The numbered backlog below owns the longer-running items. In
 particular, leave Podman proxy inheritance for the network work in item 2.

@@ -1,20 +1,24 @@
 # C — Recover from an interrupted core install
 
 Keep the existing one-stamp model and preserve the separation between
-launch and update. A failed core refresh must cause the next launch to
-retry core installation, even when the old harness binary still exists.
+launch and update. A core refresh that fails after it started changing the
+installed tools must cause the next launch to retry core installation, even
+when the old harness binary still exists.
 
 ## Stamp lifetime
 
-Inside the sandbox, in the AGT_DO_CORE branch, remove the previous stamp
-with `rm -f -- "${AGT_STAMP:?}"` before the first tool can change the
-installed tree. Abort if removal fails. The install may prepare its work
-directory first. Preserve required Node failure and best-effort auxiliary
-tools. Publish the stamp after core success, before installing npm packages.
-Write the date to a sibling temporary file and rename it into place so a
-failed write cannot leave an empty success marker. Keep harness-only runs
-away from the stamp. A failed npm install after core success leaves the
-core stamp intact.
+Remove the previous stamp with `rm -f -- "${AGT_STAMP:?}"` once Node has been
+downloaded and unpacked in the work directory, just before its files replace
+the installed ones. Node is the first tool, so nothing in the installed tree
+has changed until then: an update that can't reach nodejs.org leaves a working
+toolchain that still launches. A failure or interruption after that point
+leaves no stamp. Abort if the removal fails.
+
+Preserve required Node failure and best-effort auxiliary tools. Publish the
+stamp after core success, before installing npm packages. Write the date to a
+sibling temporary file and rename it into place so a failed write cannot leave
+an empty success marker. Keep harness-only runs away from the stamp. A failed
+npm install after core success leaves the core stamp intact.
 
 This change provides retry on the next launch. It leaves concurrent
 installers, atomic toolchain replacement, package repair and verification
@@ -53,8 +57,9 @@ checks before mutation and the launch-only chmod after skeleton copying.
 Check script extraction separately from stamp behavior and CLI cleanup.
 Render x86_64 and aarch64, check substitutions and run `bash -n`. Render
 from an unrelated cwd. With fake tools and disposable prefixes, preseed a
-stamp, force required download failure, assert the stamp is gone and verify
-the next launch requests core setup. Repeat with success, optional failure,
-stamp removal failure, npm failure and harness-only mode. Use the existing
+stamp and fail the download: the stamp and the installed files must be
+untouched. Fail or interrupt the copy: the stamp must be gone and the next
+launch must request core setup. Repeat with success, optional failure, stamp
+removal failure, stamp write failure, npm failure and harness-only mode. Use the existing
 CLI stubs to verify update ignores even a broken project config, respects
 -H, and never receives the project, extra mounts, skill or project env.
