@@ -46,6 +46,8 @@ _try_tree() {  # api where field url_tmpl workdir dest keep clean
   ver=$(resolve "$1" "$2" "$3") || return 1
   url=$(_subst "$4" "$ver") || return 1
   _download "$url" "$5" --strip-components=1 || return 1
+  # Remove the stamp; it is written again once the core tools are installed.
+  rm -f -- "${AGT_STAMP:?}" || return 1
   for d in $8; do rm -rf "${6:?}/${d}"; done
   mkdir -p "$6"
   for k in $7; do
@@ -79,14 +81,10 @@ install_tool() {  # name required tree|bins api where field url args...
     return 1
   fi
   echo "Agent Box: WARNING -- ${name} install failed (${host} blocked?); skipping." >&2
-  # The old installation may be incomplete if this refresh is interrupted.
-  rm -f -- "${AGT_STAMP:?}"
   skipped="${skipped} ${name}"
 }
 
 if [ "${AGT_DO_CORE}" = "1" ]; then
-  # The old installation may be incomplete if this refresh is interrupted.
-  rm -f -- "${AGT_STAMP:?}"
   skipped=
 @CALLS@
   if [ -n "${skipped}" ]; then

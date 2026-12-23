@@ -220,23 +220,65 @@ class SkipPathEndToEnd(unittest.TestCase):
         self.assertIn("ERROR -- node install failed", r.stderr)
         self.assertFalse((tools.parent / "lib" / "agent-box.stamp").exists())
 
-    def test_failed_refresh_invalidates_old_stamp_and_next_launch_retries(self):
+    def _refresh(self, stub_name=None, stub="", **kw):
+        """Run a core install over an existing one (stamp "old", bin/node "old"),
+        with one more command stubbed. Returns the result, the stamp's text (None:
+        no stamp) and bin/node's."""
+        def stubs(tmp):
+            d = self._stub_dir(tmp)
+            if stub_name:
+                (d / stub_name).write_text(stub)
+                (d / stub_name).chmod(0o755)
+            for name in ("lib/agent-box.stamp", "prefix/bin/node"):
+                (tmp / name).parent.mkdir(parents=True)
+                (tmp / name).write_text("old")
+            return d
+        r, tools = self._run(stubs, **kw)
+        lib = tools.parent / "lib"
+        stamp = lib / "agent-box.stamp"
+        self.assertLessEqual(set(os.listdir(lib)), {stamp.name})  # no temp file left
+        return r, stamp.read_text() if stamp.exists() else None, (tools / "bin/node").read_text()
+
+    def test_success_renews_the_stamp(self):
+        r, stamp, node = self._refresh()
+        self.assertEqual((r.returncode, node), (0, ""), r.stderr)
+        self.assertNotIn(stamp, (None, "", "old"))
+
+    def test_failed_node_download_keeps_the_working_toolchain(self):
+        # no version, then a version but no tarball
+        for name, stub in (("curl", "#!/bin/sh\nexit 7\n"), ("tar", "#!/bin/sh\ncat >/dev/null\nexit 2\n")):
+            with self.subTest(fails=name):
+                r, stamp, node = self._refresh(name, stub)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("ERROR -- node install failed", r.stderr)
+                self.assertEqual((stamp, node), ("old", "old"))
+
+    def test_failed_or_interrupted_copy_leaves_no_stamp(self):
+        for end in ("exit 1", "kill -TERM $PPID; exit 1", "kill -HUP $PPID; exit 1", "kill -KILL $PPID; exit 1"):
+            with self.subTest(end=end):
+                r, stamp, _ = self._refresh("cp", f"#!/bin/sh\n{end}\n")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIsNone(stamp)
+
+    def test_interruption_during_the_optional_tools_leaves_no_stamp(self):
+        curl = ('#!/bin/sh\ncase "$*" in *nodejs.org*) echo \'[{"version":"v20.0.0","lts":"x"}]\'; exit 0 ;; esac\n'
+                'kill -TERM 0\n')
+        r, stamp, node = self._refresh("curl", curl)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((stamp, node), (None, ""))
+
+    def test_failed_stamp_write_leaves_no_stamp(self):
+        for name in ("date", "mv"):
+            with self.subTest(fails=name):
+                r, stamp, _ = self._refresh(name, "#!/bin/sh\nexit 1\n")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIsNone(stamp)
+
+    def test_missing_stamp_requests_core_setup(self):
         from types import SimpleNamespace
 
-        from agtbox import core
         from agtbox.harnesses.claude import Claude
-
-        def stubs(tmp):
-            stub = self._stub_dir(tmp)
-            (stub / "curl").write_text("#!/bin/sh\nexit 7\n")
-            (tmp / "lib").mkdir()
-            (tmp / "lib/agent-box.stamp").write_text("old")
-            return stub
-        r, tools = self._run(stubs)
-        self.assertNotEqual(r.returncode, 0)
-        stamp = tools.parent / "lib/agent-box.stamp"
-        self.assertFalse(stamp.exists())
-        home = SimpleNamespace(root=str(tools), host_path=lambda p: stamp if p == core.STAMP else tools)
+        home = SimpleNamespace(root="/box", host_path=lambda p: "/nonexistent")
         ctx = SimpleNamespace(home=home, harness=Claude(), env=[])
         sandbox = mock.Mock()
         sandbox.install_machine.return_value = "x86_64"
@@ -244,13 +286,15 @@ class SkipPathEndToEnd(unittest.TestCase):
             install.ensure_tools(ctx, sandbox)
         self.assertEqual(dict(sandbox.install.call_args.args[2])["AGT_DO_CORE"], "1")
 
-    def test_cannot_remove_stamp_stops_before_node(self):
+    def test_unremovable_stamp_stops_before_the_tools_change(self):
         def stubs(tmp):
             (tmp / "lib/agent-box.stamp").mkdir(parents=True)
+            (tmp / "prefix/bin").mkdir(parents=True)
+            (tmp / "prefix/bin/node").write_text("old")
             return self._stub_dir(tmp)
-        r, _ = self._run(stubs)
+        r, tools = self._run(stubs)
         self.assertNotEqual(r.returncode, 0)
-        self.assertNotIn("installing node", r.stderr)
+        self.assertEqual((tools / "bin/node").read_text(), "old")
 
     def test_npm_failure_preserves_core_stamp(self):
         def stubs(tmp):
@@ -277,12 +321,14 @@ class SkipPathEndToEnd(unittest.TestCase):
         (tools / "bin").mkdir(parents=True, exist_ok=True)
         env = {**os.environ,
                "PATH": f"{stub}:{os.environ['PATH']}",
+               "TMPDIR": str(tmp),
                "AGT_PREFIX": str(tools),
                "AGT_STAMP": str(tmp / "lib" / "agent-box.stamp"),
                "AGT_NPM_PKGS": "",
                "AGT_DO_CORE": "1", **overrides}
         r = subprocess.run([bash, "-c", install.install_script("x86_64")],
-                           capture_output=True, text=True, env=env, check=False)
+                           capture_output=True, text=True, env=env, check=False,
+                           start_new_session=True)  # a stub may signal its whole group
         return r, tools
 
 
