@@ -10,8 +10,6 @@ Treat explicit mappings as intentional. Keep the launcher stdlib-only.
 
 ## Follow-up from the whole-project review
 
-- Verify Podman's env file (`--env-file /dev/fd/N`) on macOS, where the
-  engine is remote.
 - After stabilization, add a short README introduction covering the trust
   model, shared homes, project writes, network access and the
   stop/configure/restart workflow. Leave broader CLAUDE.md pruning to a
