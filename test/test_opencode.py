@@ -219,6 +219,13 @@ class Layouts(unittest.TestCase):
             self.assertIn("as a directory", code)
             sandbox.run_setup.assert_not_called()
 
+    def test_a_symlinked_database_still_launches(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "opencode.db").symlink_to(self.home / "elsewhere.db")
+        sandbox = mock.Mock()
+        self.assertIsNone(self.run_harness(sandbox, self.context())[0])
+        sandbox.run.assert_called_once()
+
     def test_data_dir_is_plain_files_in_the_home(self):
         self.assertFalse(hasattr(Opencode(), "binds"))
         _, _, detect = self.run_harness(mock.Mock(), self.context())
@@ -531,6 +538,7 @@ import sys
 from pathlib import Path
 from agtbox.locking import filesystem_type, launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 worker = '''
 import signal, sys, time
 signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(42))
@@ -542,9 +550,9 @@ while time.time() < deadline:
 sys.exit(1)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         with subprocess.Popen([sys.executable, "-c", script, str(self.lock)],
                               cwd=Path(__file__).resolve().parents[1],
@@ -573,6 +581,7 @@ import fcntl, sys, termios
 from pathlib import Path
 from agtbox.locking import launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 # This launcher is the session leader; acquire stdin as its controlling terminal.
 fcntl.ioctl(sys.stdin.fileno(), termios.TIOCSCTTY, 0)
 worker = '''
@@ -589,9 +598,9 @@ while time.time() < deadline:
 sys.exit(1)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, sys.argv[1]]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, sys.argv[1], '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         master, slave = pty.openpty()
         try:
@@ -630,6 +639,7 @@ import sys
 from pathlib import Path
 from agtbox.locking import launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 worker = '''
 import signal, sys, time
 count = 0
@@ -645,9 +655,9 @@ time.sleep(0.5)
 sys.exit(count)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         with subprocess.Popen([sys.executable, "-c", script, str(self.lock)],
                               cwd=Path(__file__).resolve().parents[1],

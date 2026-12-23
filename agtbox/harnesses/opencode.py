@@ -31,7 +31,7 @@ def storage_dir(ctx, dst):
     return Path(paths.ensure_home_dir(bind.src, os.path.relpath(dst, bind.dst)))
 
 
-def check_database(ctx, dst, directory, name):
+def check_database(ctx, dst, name):
     """The database and SQLite sidecars must stay together in the selected bind."""
     names = {name + suffix for suffix in (".db", ".db-wal", ".db-shm", ".db-journal",
                                          ".lock", ".path")}
@@ -39,10 +39,6 @@ def check_database(ctx, dst, directory, name):
         parent, leaf = os.path.split(entry.dst)
         if parent == dst and leaf in names:
             raise SystemExit(f"Error: map {dst} as a directory instead of {entry.dst}.")
-    for leaf in names:
-        if leaf.endswith((".lock", ".path")):
-            continue  # launch_lock and replace_file handle these without following links
-        paths.walk(directory, leaf, "OpenCode database")
 
 
 def print_status(message):
@@ -66,13 +62,13 @@ class Opencode(Harness):
         dst = os.path.join(ctx.home.sandbox_home, DATA_DIR)
         data = storage_dir(ctx, dst)
         if filesystem_type(data) not in NETWORK_FSTYPES:
-            check_database(ctx, dst, data, "opencode")
+            check_database(ctx, dst, "opencode")
             return super().run(sandbox, ctx)
 
         projects_dst = f"{dst}/projects"
         projects = storage_dir(ctx, projects_dst)
         pid = core.path_id(ctx.project_dir, "-")
-        check_database(ctx, projects_dst, projects, pid)
+        check_database(ctx, projects_dst, pid)
         lock = projects / f"{pid}.lock"
 
         def stop(signum, frame):  # before Sandbox.wait forwards signals: release the lock

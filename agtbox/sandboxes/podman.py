@@ -1,9 +1,7 @@
-import base64
-import json
+import hashlib
 import os
+import re
 import shutil
-import ssl
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,24 +13,75 @@ from agtbox.sandboxes.base import Sandbox
 PROJ_DIR = str(Path(__file__).resolve().parents[2])   # .../agtbox/sandboxes/podman.py -> repo root
 
 
-GUEST_EXEC = """import base64, json, os, sys
-os.environ.update(json.loads(base64.b64decode(os.environ.pop("AGT_ENV"))))
-os.execv(sys.argv[1], sys.argv[1:])
-"""
+CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\s.*?-----END CERTIFICATE-----", re.DOTALL)
+
+
+def ca_cert(block):
+    """One PEM block as canonical PEM; None if it isn't a valid CA certificate."""
+    import ssl  # not at the top: some Python builds lack it, and only this needs it
+    try:
+        der = ssl.PEM_cert_to_DER_cert(block.decode("ascii"))
+        store = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        store.load_verify_locations(cadata=der)
+    except (ValueError, ssl.SSLError):
+        return None
+    if store.get_ca_certs(binary_form=True) != [der]:
+        return None
+    return ssl.DER_cert_to_PEM_cert(der)
+
+
+def stage_certs(dst):
+    """Write every CA certificate in ~/.local/share/certs/*.crt (symlinks
+    followed, several per file allowed) to a file of its own in the new dir `dst`,
+    and nothing else from those files. Warn about whatever is skipped."""
+    dst.mkdir()
+    src = Path(core.HOME) / ".local/share/certs"
+
+    def skip(what, why):
+        print(f"Agent Box: warning: skipping {what}: {why}.", file=sys.stderr)
+
+    if not os.path.lexists(src):
+        return
+    try:
+        paths = sorted(p for p in src.iterdir() if not p.name.startswith("."))
+    except OSError as e:
+        skip(src, e.strerror)
+        return
+    for path in paths:
+        if path.suffix != ".crt":
+            skip(path, "only .crt files are used")
+            continue
+        if not path.is_file():
+            skip(path, "not a file")
+            continue
+        try:
+            blocks = CERT.findall(path.read_bytes())
+        except OSError as e:
+            skip(path, e.strerror)
+            continue
+        if not blocks:
+            skip(path, "no PEM certificate in it")
+        for n, block in enumerate(blocks, 1):
+            pem = ca_cert(block)
+            if pem is None:
+                skip(f"certificate {n} in {path}", "not a valid CA certificate")
+                continue
+            (dst / f"{hashlib.sha256(pem.encode()).hexdigest()}.crt").write_text(pem)
 
 
 class Podman(Sandbox):
     name = "podman"
     priority = 10
 
-    def attach_env(self, argv, pairs, stream):
-        # Podman env files are line-oriented. Decode inside the guest so even
-        # multiline values survive and guest settings never affect host Podman.
-        payload = base64.b64encode(json.dumps(pairs).encode())
-        stream.write(b"AGT_ENV=" + payload + b"\n")
-        pos = argv.index("--") + 2  # after image
-        return [*argv[:2], "--env-file", stream.name, *argv[2:pos],
-                "/usr/bin/python3", "-I", "-S", "-c", GUEST_EXEC, *argv[pos:]], {}
+    def env_data(self, pairs):
+        for name, value in pairs:
+            if "\n" in value or "\r" in value:
+                raise SystemExit(f"Error: the env variable {name} has a line break in its value, "
+                                 "which podman can't pass. Remove the line break, or use bwrap.")
+        return b"".join(os.fsencode(f"{name}={value}\n") for name, value in pairs)
+
+    def env_args(self, fd):
+        return ["--env-file", f"/dev/fd/{fd}"]
 
     def mount_entries(self):
         return []  # the image is the rootfs: no system mounts
@@ -76,50 +125,9 @@ class Podman(Sandbox):
         with tempfile.TemporaryDirectory() as context:
             recipe = Path(context) / "Containerfile"
             shutil.copyfile(Path(PROJ_DIR) / "container/Containerfile", recipe)
-            self.refresh_certs(Path(context) / "certs")
+            stage_certs(Path(context) / "certs")
             subprocess.run(["podman", "build", *args, "-t", core.IMAGE, "-f",
                             str(recipe), context], check=True)
-
-    @staticmethod
-    def _ca_pem(path):
-        """Return just one canonical PEM CA, rejecting bundles and extra data."""
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError
-            lines = f.read().strip().splitlines()
-        if (len(lines) < 3 or lines[0] != b"-----BEGIN CERTIFICATE-----"
-                or lines[-1] != b"-----END CERTIFICATE-----"):
-            raise ValueError
-        der = base64.b64decode(b"".join(lines[1:-1]), validate=True)
-        store = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        store.load_verify_locations(cadata=der)
-        if store.get_ca_certs(binary_form=True) != [der]:
-            raise ValueError
-        return ssl.DER_cert_to_PEM_cert(der)
-
-    def refresh_certs(self, dst):
-        """Stage only visible regular .crt files into a fresh build context."""
-        dst.mkdir()
-        src = Path(core.HOME) / ".local/share/certs"
-        try:
-            if src.is_symlink():
-                return
-            candidates = list(src.iterdir())
-        except FileNotFoundError:
-            return
-        except OSError as exc:
-            raise SystemExit(f"Error: cannot read {src}: {exc.strerror}") from None
-        for path in candidates:
-            if path.name.startswith(".") or path.suffix != ".crt":
-                continue
-            try:
-                if not stat.S_ISREG(path.lstat().st_mode):
-                    continue
-                pem = self._ca_pem(path)
-            except (OSError, ValueError):
-                raise SystemExit(f"Error: cannot load {path}, expected one readable PEM CA certificate.") from None
-            (dst / path.name).write_text(pem, encoding="ascii")
 
     def build_run_argv(self, ctx, cmd=None, tty=None):
         """tty=None: allocate a TTY (-t) only when attached to one; False: never."""
@@ -138,5 +146,5 @@ class Podman(Sandbox):
         pd = ["run", "--rm", "--security-opt", "label=disable",
               *self.mount_args(ctx.install_mounts)]
         argv = ["podman", *pd, "--", core.IMAGE, "/usr/bin/bash", "-c", script]
-        with self.invocation(argv, pairs) as (args, opts):
-            subprocess.run(args, check=True, **opts)
+        with self.with_env(argv, pairs) as (argv, fd):
+            subprocess.run(argv, pass_fds=(fd,), check=True)

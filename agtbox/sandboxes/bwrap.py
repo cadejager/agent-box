@@ -66,13 +66,12 @@ class Bwrap(Sandbox):
     name = "bwrap"
     priority = 20            # preferred over podman when available
 
-    def attach_env(self, argv, pairs, stream):
-        for name, value in pairs:
-            for word in ("--setenv", name, value):
-                stream.write(os.fsencode(word) + b"\0")
-        fd = stream.fileno()
-        pos = argv.index("--clearenv") + 1
-        return [*argv[:pos], "--args", str(fd), *argv[pos:]], {"pass_fds": (fd,)}
+    def env_data(self, pairs):
+        words = [w for name, value in pairs for w in ("--setenv", name, value)]
+        return b"".join(os.fsencode(w) + b"\0" for w in words)
+
+    def env_args(self, fd):
+        return ["--args", str(fd)]
 
     def mount_entries(self):
         """The system dirs, read-only; resolv.conf's real path and the SLES CA store
@@ -120,5 +119,5 @@ class Bwrap(Sandbox):
         ensure_identity_files()
         bw = self.base_args(ctx.install_mounts)
         argv = ["bwrap", *bw, "--", "/usr/bin/bash", "-c", script]
-        with self.invocation(argv, pairs) as (args, opts):
-            subprocess.run(args, check=True, **opts)
+        with self.with_env(argv, pairs) as (argv, fd):
+            subprocess.run(argv, pass_fds=(fd,), check=True)

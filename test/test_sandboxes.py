@@ -45,15 +45,17 @@ class FakeSandbox(Sandbox):
     @classmethod
     def is_available(cls):
         return True
-    def attach_env(self, argv, pairs, stream):
-        return argv, {}
+    def env_data(self, pairs):
+        return b""
+    def env_args(self, fd):
+        return []
     def mount_entries(self):
         return []
     def fmt_mount(self, m):
         return [f"B:{m.src}>{m.dst}{':ro' if m.kind == 'ro' else ''}"]
     def build_run_argv(self, ctx, cmd=None, tty=None):
         self.last_tty = tty
-        return ["fake", *self.mount_args(ctx.mounts), *(cmd or self.command(ctx))]
+        return ["fake", *self.mount_args(ctx.mounts), "--", *(cmd or self.command(ctx))]
     def install_machine(self):
         return "x86_64"
     def install(self, ctx, script, pairs):
@@ -113,7 +115,7 @@ class Render(unittest.TestCase):
         from agtbox.harnesses.claude import Claude
         ctx = unit_ctx(Claude(), volumes=["/rw"], ro_volumes=["/ro"])
         out = FakeSandbox().build_run_argv(ctx, ["X"])
-        self.assertEqual(out[1:-1], [f"B:{m.src}>{m.dst}{':ro' if m.kind == 'ro' else ''}"
+        self.assertEqual(out[1:-2], [f"B:{m.src}>{m.dst}{':ro' if m.kind == 'ro' else ''}"
                                      for m in ctx.mounts])
 
     def test_no_skill_for_bash(self):
@@ -174,8 +176,8 @@ class Wait(unittest.TestCase):
         child.wait.side_effect = wait
         with mock.patch("agtbox.sandboxes.base.subprocess.Popen", return_value=child), \
              mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
-             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]):
-            self.assertEqual(FakeSandbox().wait(None), 128 + signal.SIGTERM)
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake", "--"]):
+            self.assertEqual(FakeSandbox().wait(unit_ctx(None)), 128 + signal.SIGTERM)
         self.assertEqual(child.send_signal.call_args_list,
                          [mock.call(signal.SIGTERM), mock.call(signal.SIGHUP)])
         self.assertEqual(handlers, previous)
@@ -200,8 +202,8 @@ class Wait(unittest.TestCase):
         child.wait.side_effect = wait
         with mock.patch("agtbox.sandboxes.base.subprocess.Popen", return_value=child), \
              mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
-             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]):
-            self.assertEqual(FakeSandbox().wait(None), 0)
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake", "--"]):
+            self.assertEqual(FakeSandbox().wait(unit_ctx(None)), 0)
         child.send_signal.assert_not_called()
         for handler in installed.values():
             # SIG_IGN would be inherited across exec and make the harness ignore Ctrl-C.
@@ -229,8 +231,8 @@ class Wait(unittest.TestCase):
         child.wait.side_effect = wait
         with mock.patch("agtbox.sandboxes.base.subprocess.Popen", return_value=child), \
              mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
-             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]):
-            self.assertEqual(FakeSandbox().wait(None), 0)
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake", "--"]):
+            self.assertEqual(FakeSandbox().wait(unit_ctx(None)), 0)
         child.send_signal.assert_called_once_with(signal.SIGTERM)
         self.assertEqual(len(timeouts), 2)
         self.assertTrue(all(t is not None for t in timeouts))  # never blocks unbounded
@@ -248,15 +250,15 @@ class Wait(unittest.TestCase):
             handlers[sig] = handler
             return old
 
-        def popen(argv):
+        def popen(argv, **kw):
             handlers[signum](signum, None)  # lands before Popen returns
             self.fail("the sandbox started after a SIGTERM/SIGHUP")
 
         with mock.patch("agtbox.sandboxes.base.subprocess.Popen", side_effect=popen), \
              mock.patch("agtbox.sandboxes.base.signal.signal", side_effect=set_handler), \
-             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]), \
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake", "--"]), \
              self.assertRaises(SystemExit) as cm:
-            FakeSandbox().wait(None)
+            FakeSandbox().wait(unit_ctx(None))
         self.assertEqual(cm.exception.code, 128 + signum)
         self.assertEqual(handlers[signum], signal.SIG_DFL)  # restored
 
@@ -264,9 +266,9 @@ class Wait(unittest.TestCase):
         signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
         before = [signal.getsignal(s) for s in signals]
         with mock.patch("agtbox.sandboxes.base.subprocess.Popen", side_effect=OSError("spawn")), \
-             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake"]), \
+             mock.patch.object(FakeSandbox, "build_run_argv", return_value=["fake", "--"]), \
              self.assertRaisesRegex(OSError, "spawn"):
-            FakeSandbox().wait(None)
+            FakeSandbox().wait(unit_ctx(None))
         self.assertEqual([signal.getsignal(s) for s in signals], before)
 
 
@@ -278,26 +280,26 @@ class ScriptSandbox(FakeSandbox):
 
     def build_run_argv(self, ctx, cmd=None, tty=None):
         self.last_tty = tty
-        return [sys.executable, "-c", self.script]
+        return [sys.executable, "-c", self.script, "--"]
 
 
 class Capture(unittest.TestCase):
     def test_capture_returns_status_and_stdout_without_tty(self):
         sandbox = ScriptSandbox("print('out', end='')")
-        self.assertEqual(sandbox.capture(None, ["x"]), (0, "out"))
+        self.assertEqual(sandbox.capture(unit_ctx(None), ["x"]), (0, "out"))
         self.assertIs(sandbox.last_tty, False)
 
     def test_capture_reads_devnull(self):
         sandbox = ScriptSandbox("import sys; print(repr(sys.stdin.read()), end='')")
-        self.assertEqual(sandbox.capture(None, ["x"]), (0, "''"))
+        self.assertEqual(sandbox.capture(unit_ctx(None), ["x"]), (0, "''"))
 
     def test_capture_reports_nonzero_exit(self):
         sandbox = ScriptSandbox("import sys; print('partial'); sys.exit(3)")
-        self.assertEqual(sandbox.capture(None, ["x"]), (3, "partial\n"))
+        self.assertEqual(sandbox.capture(unit_ctx(None), ["x"]), (3, "partial\n"))
 
     def test_capture_tolerates_invalid_utf8(self):
         sandbox = ScriptSandbox("import sys; sys.stdout.buffer.write(b'\\xff\\xfe[]')")
-        code, out = sandbox.capture(None, ["x"])
+        code, out = sandbox.capture(unit_ctx(None), ["x"])
         self.assertEqual(code, 0)
         self.assertIsInstance(out, str)
         self.assertTrue(out.endswith("[]"))
@@ -368,8 +370,7 @@ class BwrapArgv(unittest.TestCase):
         from agtbox.sandboxes.bwrap import Bwrap
         ctx = self._ctx()
         captured = {}
-        with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab), \
-             mock.patch("agtbox.sandboxes.bwrap.subprocess.run",
+        with mock.patch("agtbox.sandboxes.bwrap.subprocess.run",
                         side_effect=lambda argv, **kw: captured.update(argv=argv)), \
              mock.patch("agtbox.sandboxes.bwrap.ensure_identity_files"):
             Bwrap().install(ctx, "SCRIPT", [("HTTPS_PROXY", "http://p"), ("AGT_NPM_PKGS", "x")])
@@ -433,8 +434,7 @@ class PodmanArgv(unittest.TestCase):
     def test_install_mounts_home_and_arch_binds_only(self):
         from agtbox.sandboxes.podman import Podman
         ctx = self._ctx()
-        with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab), \
-             mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
+        with mock.patch("agtbox.sandboxes.podman.subprocess.run") as run:
             Podman().install(ctx, "SCRIPT", [("AGT_NPM_PKGS", "x")])
         argv = run.call_args.args[0]
         self.assertEqual(argv[-3:], ["/usr/bin/bash", "-c", "SCRIPT"])
@@ -520,6 +520,31 @@ BqWTrBqYaGFy+uGh0PsceGCmQ5nFuMQCIQCcAu/xlJyzlvnrxir4tiz+OpAUFteM
 YyRIHN8wfdVoOw==
 -----END CERTIFICATE-----
 """
+    # Self-signed for this test: a CA, and a server certificate (CA:FALSE).
+    CA2 = """-----BEGIN CERTIFICATE-----
+MIIBjzCCATWgAwIBAgIUQWFF+P59lincdvbrZIDN1KogmjAwCgYIKoZIzj0EAwIw
+HDEaMBgGA1UEAwwRQWdlbnQgQm94IHRlc3QgQ0EwIBcNMjYxMjIzMDMxNzI2WhgP
+MjEyNjExMjkwMzE3MjZaMBwxGjAYBgNVBAMMEUFnZW50IEJveCB0ZXN0IENBMFkw
+EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2gJW4M6v585bHjLvLQ0A6PfdHrw/0LhF
+LZYN6y+JmJH4RPg2wtWZF7uNNs7YEFr6rF50eEA4y02PaTHXfR5PeqNTMFEwHQYD
+VR0OBBYEFJ1NTu+B+gzGiZ8W5JpcSulFrBd+MB8GA1UdIwQYMBaAFJ1NTu+B+gzG
+iZ8W5JpcSulFrBd+MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIg
+RUOwVEmDPXGfXz7rfXYAr3v6blyS83aJT9KLpAHwDRACIQDLSTeptiEA29clhU2X
+IT+herOLW58R+O9vsQ7HVT+35g==
+-----END CERTIFICATE-----
+"""
+    SERVER = """-----BEGIN CERTIFICATE-----
+MIIBfzCCASagAwIBAgIUDDjm5zAQhi6qEtGk1zT4PyfAtvwwCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLdGVzdC1zZXJ2ZXIwIBcNMjYxMjIzMDMxNzI2WhgPMjEyNjEx
+MjkwMzE3MjZaMBYxFDASBgNVBAMMC3Rlc3Qtc2VydmVyMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEa5pPwYUp4UAKQS2kiy714iLqXP0hE37qXriWMNYCya14Vk+V
+Q89Tyryj9+VjEOTOmha0PqNuG9NNKiv5MHBYYaNQME4wHQYDVR0OBBYEFBso7Fhx
+Oes7IdrsnYwJit+faBZ0MB8GA1UdIwQYMBaAFBso7FhxOes7IdrsnYwJit+faBZ0
+MAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDRwAwRAIgbKpmCFZ218HLoCnz8qbU
+4KSVpJDWr2uT7A+PilbTQqACIFDvwxZ6AoXfbvRb0Qlf3Y8sEdo2ttZkmZ3dPXOt
+Pi0D
+-----END CERTIFICATE-----
+"""
 
     def setUp(self):
         from agtbox.sandboxes.podman import Podman
@@ -532,21 +557,26 @@ YyRIHN8wfdVoOw==
         home.start()
         self.addCleanup(home.stop)
 
+    def stage(self):
+        """Run stage_certs; return the staged files' contents and the warnings."""
+        from agtbox.sandboxes.podman import stage_certs
+        dst = self.tmp / "staged"
+        shutil.rmtree(dst, ignore_errors=True)
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            stage_certs(dst)
+        return [p.read_text() for p in sorted(dst.iterdir())], err.getvalue()
+
     def test_fresh_cert_context_per_build(self):
         cert = self.src / "company.crt"
         cert.write_text(self.CA)
-        (self.src / "company.key").write_text("dummy key")
-        (self.src / ".hidden.crt").write_text("hidden")
-        (self.src / "sub.crt").mkdir()
-        (self.src / "link.crt").symlink_to(cert)
         contexts = []
 
         def inspect(argv, **kw):
             root = Path(argv[-1])
             contexts.append(root)
             self.assertEqual({p.name for p in root.iterdir()}, {"certs", "Containerfile"})
-            staged = {p.name: p.read_text() for p in (root / "certs").iterdir()}
-            self.assertEqual(staged, {"company.crt": self.CA} if cert.exists() else {})
+            staged = [p.read_text() for p in (root / "certs").iterdir()]
+            self.assertEqual(staged, [self.CA] if cert.exists() else [])
 
         with mock.patch("subprocess.run", inspect):
             self.podman._build()
@@ -555,28 +585,68 @@ YyRIHN8wfdVoOw==
         self.assertEqual(len(contexts), 2)
         self.assertFalse(any(p.exists() for p in contexts))
 
-    def test_invalid_cert_aborts_before_build(self):
-        for data in ("dummy", self.CA * 2, self.CA + "-----BEGIN PRIVATE KEY-----\ndummy",
-                     self.CA.replace("MIIB", "!!!!"), self.CA.replace("MIIB", "AAAA")):
-            with self.subTest(data=data[:5]), mock.patch("subprocess.run") as run:
-                (self.src / "bad.crt").write_text(data)
-                with self.assertRaisesRegex(SystemExit, "bad.crt") as exc:
-                    self.podman._build()
-                self.assertNotIn("dummy", str(exc.exception))
-                run.assert_not_called()
-
-    def test_unreadable_certificate_is_reported_without_contents(self):
-        (self.src / "unreadable.crt").write_text(self.CA)
-        with mock.patch.object(self.podman, "_ca_pem", side_effect=PermissionError("dummy")), \
-             self.assertRaisesRegex(SystemExit, "unreadable.crt") as exc:
-            self.podman.refresh_certs(self.tmp / "certs")
-        self.assertNotIn("dummy", str(exc.exception))
-
-    def test_missing_source_is_fine(self):
+    def test_links_are_followed(self):
+        real = self.tmp / "dotfiles"
+        real.mkdir()
+        (real / "ca").write_text(self.CA)
+        (self.src / "link.crt").symlink_to(real / "ca")
+        self.assertEqual(self.stage(), ([self.CA], ""))
+        (self.src / "link.crt").rename(real / "link.crt")
+        (real / "ca").rename(real / "ca.crt")
+        (real / "link.crt").unlink()
         self.src.rmdir()
-        dst = self.tmp / "certs"
-        self.podman.refresh_certs(dst)
-        self.assertEqual(list(dst.iterdir()), [])
+        self.src.symlink_to(real)  # the dir itself is a link
+        self.assertEqual(self.stage(), ([self.CA], ""))
+
+    def test_only_valid_ca_certificates_are_taken(self):
+        key = "-----BEGIN PRIVATE KEY-----\nc2VjcmV0\n-----END PRIVATE KEY-----\n"
+        malformed = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+        (self.src / "bundle.crt").write_text(
+            f"\ufeffsubject=x\r\n{key}{self.CA2}\n{malformed}{self.CA}{self.CA}")
+        staged, err = self.stage()
+        self.assertEqual(sorted(staged), sorted([self.CA, self.CA2]))
+        self.assertEqual(err.count("warning"), 1)
+        self.assertRegex(err, "certificate 2 in .*bundle.crt: not a valid CA certificate")
+
+    def test_a_server_certificate_is_skipped(self):
+        (self.src / "server.crt").write_text(self.SERVER)
+        staged, err = self.stage()
+        self.assertEqual(staged, [])
+        self.assertIn("certificate 1", err)
+
+    def test_everything_skipped_is_named_without_contents(self):
+        (self.src / "company.pem").write_text("secret")
+        (self.src / "der.crt").write_bytes(b"\x30\x82secret")
+        (self.src / "dir.crt").mkdir()
+        (self.src / "gone.crt").symlink_to(self.tmp / "missing")
+        os.mkfifo(self.src / "fifo.crt")
+        (self.src / ".hidden.crt").write_text("secret")
+        staged, err = self.stage()
+        self.assertEqual(staged, [])
+        for name in ("company.pem", "der.crt", "dir.crt", "gone.crt", "fifo.crt"):
+            self.assertIn(name, err)
+        self.assertEqual(err.count("warning"), 5)
+        self.assertNotIn("secret", err)
+        self.assertNotIn(".hidden", err)
+
+    def test_unreadable_file_warns(self):
+        (self.src / "a.crt").write_text(self.CA)
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "Permission denied")):
+            staged, err = self.stage()
+        self.assertEqual(staged, [])
+        self.assertIn("a.crt: Permission denied", err)
+
+    def test_missing_source_is_fine_but_a_dangling_link_warns(self):
+        self.src.rmdir()
+        self.assertEqual(self.stage(), ([], ""))
+        self.src.symlink_to(self.tmp / "missing")
+        self.assertIn("certs: No such file", self.stage()[1])
+
+    def test_launcher_needs_no_ssl_module(self):
+        code = ("import sys; sys.modules['ssl'] = sys.modules['_ssl'] = None\n"
+                "from agtbox.discovery import discover_sandboxes; discover_sandboxes()")
+        subprocess.run([sys.executable, "-c", code], check=True,
+                       env={**os.environ, "PYTHONPATH": str(Path(agtbox.core.__file__).parents[1])})
 
 
 class BuildImage(unittest.TestCase):
@@ -756,31 +826,73 @@ class RoBindFormatting(unittest.TestCase):
 
 
 class PrivateEnvironment(unittest.TestCase):
-    def test_transport_and_cleanup_on_failure(self):
-        from agtbox.sandboxes.bwrap import Bwrap
-        from agtbox.sandboxes.podman import Podman
+    PAIRS = (("TOKEN", "  ≠ 'secret'=\"#x  "), ("EMPTY", ""))
 
-        value = "  ≠ 'secret'=\nsecond line  "
-        pairs = [("TOKEN", value), ("EMPTY", "")]
-        cmd = [sys.executable, "-c", ("import os;print(repr((os.environ['TOKEN'], "
-               "os.environ['EMPTY'], os.getenv('AGT_ENV'))))")]
-        for backend in (Bwrap(), Podman()):
-            with tempfile.TemporaryDirectory() as ab, mock.patch.object(agtbox.core, "AGENT_BOX", ab):
-                argv = backend.build_run_argv(unit_ctx(None), cmd)
-                with self.assertRaisesRegex(OSError, "spawn"), backend.invocation(argv, pairs) as (args, opts):
-                    path, = Path(ab).glob("*/*")
-                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-                    self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
-                    self.assertNotIn("secret", str(args))
-                    if backend.name == "bwrap":
-                        fd, = opts["pass_fds"]
-                        self.assertEqual(os.read(fd, 4096),
-                                         os.fsencode(f"--setenv\0TOKEN\0{value}\0--setenv\0EMPTY\0\0"))
-                    else:
-                        data = path.read_text().strip().split("=", 1)[1]
-                        guest = args[args.index("--") + 2:]
-                        guest[0] = sys.executable
-                        out = subprocess.check_output(guest, env={"AGT_ENV": data}, text=True)
-                        self.assertEqual(out.strip(), repr((value, "", None)))
-                    raise OSError("spawn")
-                self.assertFalse(list(Path(ab).iterdir()))
+    def read(self, sandbox, pairs):
+        """The argv words with_env adds, and the file's content."""
+        argv = sandbox.build_run_argv(unit_ctx(None), ["X"])
+        with sandbox.with_env(argv, pairs) as (args, fd):
+            self.assertEqual(os.fstat(fd).st_nlink, 0)  # deleted from the start
+            self.assertEqual(os.fstat(fd).st_mode & 0o777, 0o600)
+            end = argv.index("--")
+            self.assertEqual(args[:end] + args[end + 2:], argv)
+            self.assertNotIn("secret", str(args))
+            return [w.replace(str(fd), "FD") for w in args[end:end + 2]], os.read(fd, 4096)
+
+    def test_bwrap(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        words, data = self.read(Bwrap(), [*self.PAIRS, ("LINES", "a\nb")])
+        self.assertEqual(words, ["--args", "FD"])
+        self.assertEqual(data, os.fsencode("--setenv\0TOKEN\0  ≠ 'secret'=\"#x  \0"
+                                           "--setenv\0EMPTY\0\0--setenv\0LINES\0a\nb\0"))
+
+    def test_podman(self):
+        from agtbox.sandboxes.podman import Podman
+        words, data = self.read(Podman(), self.PAIRS)
+        self.assertEqual(words, ["--env-file", "/dev/fd/FD"])
+        self.assertEqual(data, os.fsencode("TOKEN=  ≠ 'secret'=\"#x  \nEMPTY=\n"))
+
+    def test_podman_refuses_a_line_break_without_showing_the_value(self):
+        from agtbox.sandboxes.podman import Podman
+        for value in ("secret\nOTHER=x", "secret\r"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as cm:
+                Podman().env_data([("TOKEN", value)])
+            self.assertRegex(cm.exception.code, "TOKEN has a line break")
+            self.assertNotIn("secret", cm.exception.code)
+
+    def test_every_path_hands_over_the_descriptor(self):
+        """run (exec), wait, capture and setup: the child can read the file."""
+        code = """if 1:
+            import os, sys, types
+            from test_sandboxes import ScriptSandbox, unit_ctx
+            class S(ScriptSandbox):
+                def env_data(self, pairs): return pairs[0][1].encode()
+                def env_args(self, fd): return [str(fd)]
+            s = S("import os, sys; print(os.read(int(sys.argv[1]), 99).decode()); sys.exit(5)")
+            harness = types.SimpleNamespace(name="h", bin="b", setup_args=["x"])
+            ctx = unit_ctx(None, env=[("A", "value")])
+            ctx.harness = harness
+            print(s.capture(ctx, ["x"]), s.wait(ctx), flush=True)
+            s.run_setup(ctx)
+            s.run(ctx)
+        """
+        r = self.child(code)
+        self.assertEqual(r.stdout.split("\n"), ["value", "(5, 'value\\n') 5", "value", "value", ""])
+        self.assertIn("failed; launching anyway", r.stderr)
+        self.assertEqual(r.returncode, 5)
+
+    def test_run_resets_the_signals_python_ignores(self):
+        for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+            r = self.child(f"""if 1:
+                from test_sandboxes import FakeSandbox, unit_ctx
+                class S(FakeSandbox):
+                    def build_run_argv(self, ctx, cmd=None, tty=None):
+                        return ["sh", "-c", "kill -{int(signum)} $$; exit 9", "--"]
+                S().run(unit_ctx(None))
+            """)
+            self.assertEqual(r.returncode, -signum, r.stderr)
+
+    def child(self, code):
+        here = Path(__file__).resolve().parent
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False,
+                              env={**os.environ, "PYTHONPATH": f"{here}:{here.parent}"})

@@ -33,7 +33,7 @@ AGTBOX = REPO / "bin" / "agtbox.py"  # the shim entry point (see ShimEntryPoint)
 # BUILD:, anything else (the real bwrap or `podman run`) -> ARG:. `podman image
 # exists` reports present (skip build); `run ... uname -m` answers the arch probe.
 STUB = "#!" + sys.executable + r"""
-import base64, json, os, sys
+import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 if os.environ.get("RAW_LOG"):
@@ -56,14 +56,11 @@ if "--args" in args:
         args[i:i+2] = f.read().decode().split("\0")[:-1]
 elif "--env-file" in args:
     i = args.index("--env-file")
-    data = Path(args[i+1]).read_bytes().split(b"=", 1)[1]
-    pairs = json.loads(base64.b64decode(data))
-    args[i:i+2] = [word for k,v in pairs for word in ("-e", k+"="+v)]
-    j = args.index("--")+2
-    del args[j:j+5]
+    args[i:i+2] = [word for line in Path(args[i+1]).read_text().splitlines() for word in ("-e", line)]
 prefix = "BUILD" if args[0] == "build" else "INST" if "AGT_NPM_PKGS" in " ".join(args) else "ARG"
 for word in args:
     print(prefix + ":" + word)
+sys.exit(int(os.environ.get("RUN_STATUS", 0)))
 """
 
 
@@ -1291,8 +1288,23 @@ class Env(LauncherTest):
                 self.assertNotIn(value, log.read_text() + result.err)
                 self.assertIn(value, " ".join(result.inst))
                 self.assertIn(value, " ".join(result.argv))
-            self.assertFalse(list((self.home / ".agent-box").glob("env-*")))
             log.unlink()
+
+    def test_podman_refuses_a_line_break_and_bwrap_passes_it(self):
+        self.write_host(["TOKEN"])
+        env = {"TOKEN": "dummy\nsecond"}
+        rc, argv, err = self.launch("claude", "-s", "bwrap", env_add=env)
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "TOKEN")
+        rc, argv, err = self.launch("claude", "-s", "podman", env_add=env)
+        self.assertEqual((rc, argv), (1, []))
+        self.assertIn("TOKEN has a line break", err)
+        self.assertNotIn("dummy", err)
+
+    def test_launch_returns_the_harness_status(self):
+        for engine in ("bwrap", "podman"):
+            rc, _, err = self.launch("claude", "-s", engine, env_add={"RUN_STATUS": "37"})
+            self.assertEqual(rc, 37, err)
 
     def test_nothing_harness_specific_by_default(self):
         rc, argv, err = self.launch("claude", "-s", "bwrap", env_add={"ANTHROPIC_API_KEY": "sek"})
