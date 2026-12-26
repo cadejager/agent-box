@@ -98,7 +98,7 @@ def ensure_mountpoint(root, rel, is_dir):
     return path
 
 
-def _samefile(a, b):
+def samefile(a, b):
     try:
         return os.path.samefile(a, b)
     except OSError:
@@ -109,7 +109,7 @@ def at_or_inside(path, parent):
     """Host `path` is `parent` or below it. Both are resolved; `path` and each dir
     above it are compared with `parent` by name (it may not exist) and as files."""
     path, parent = os.path.realpath(path), os.path.realpath(parent)
-    while path != parent and not _samefile(path, parent):
+    while path != parent and not samefile(path, parent):
         if path == "/":
             return False
         path = os.path.dirname(path)

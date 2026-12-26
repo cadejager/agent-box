@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import shutil
@@ -5,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -384,6 +386,211 @@ class BwrapArgv(unittest.TestCase):
         self.assertFalse([w for w in argv if "_aarch64" in w])
         for gone in ("/app", "/rw", "/ro", agtbox.core.SKILL_SRC, "--tmpfs"):
             self.assertNotIn(gone, argv)
+
+
+class MicroVMArgv(unittest.TestCase):
+    def test_container_is_used_for_launch_install_and_arch_probe(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.container import Container
+
+        sandbox = Container()
+        ctx = unit_ctx(Bash(), volumes=["/extra"])
+        launch = sandbox.build_run_argv(ctx, tty=True)
+        with mock.patch.object(sandbox, "_execute") as run:
+            sandbox.install(ctx, "SCRIPT", [("TOKEN", "sk-secret")])
+            install, fd = run.call_args.args[0], run.call_args.kwargs["pass_fds"][0]
+            sandbox.install_machine()
+            probe = run.call_args.args[0]
+            run.return_value.returncode = 0
+            sandbox.capture(ctx, ["true"])
+            capture = run.call_args.args[0]
+            ctx.harness.setup_args = ("setup",)
+            sandbox.run_setup(ctx)
+            setup = run.call_args.args[0]
+        names = {argv[argv.index("--name") + 1] for argv in (launch, install, probe, capture, setup)}
+        self.assertEqual(len(names), 5)
+        user = f"{os.getuid()}:{os.getgid()}"
+        for argv in (launch, install, probe):
+            self.assertEqual(argv[:3], ["container", "run", "--rm"])
+            self.assertEqual(argv[argv.index("--user") + 1], user)
+            self.assertNotIn("--security-opt", argv)
+        self.assertIn("-t", launch)
+        self.assertIn("/extra:/extra", launch)
+        self.assertNotIn("/extra:/extra", install)
+        self.assertEqual(install[install.index("--env-file") + 1], f"/dev/fd/{fd}")
+        self.assertNotIn("sk-secret", " ".join(install))
+        self.assertEqual(probe[-2:], ["uname", "-m"])
+
+    def test_container_network_overrides_are_optional(self):
+        from agtbox.sandboxes.container import Container
+        from agtbox.sandboxes.podman import Podman
+
+        sandbox = Container()
+        with mock.patch.dict(os.environ, AGTBOX_CONTAINER_NETWORK="", AGTBOX_CONTAINER_DNS=""):
+            argv = sandbox._run_argv([], ["true"])
+            self.assertNotIn("--network", argv)
+            self.assertNotIn("--dns", argv)
+            os.environ.update(AGTBOX_CONTAINER_NETWORK="work", AGTBOX_CONTAINER_DNS="192.0.2.1")
+            argv = sandbox._run_argv([], ["true"])
+            self.assertEqual(argv[argv.index("--network") + 1], "work")
+            self.assertEqual(argv[argv.index("--dns") + 1], "192.0.2.1")
+            with mock.patch.object(Podman, "_build") as build:
+                sandbox._build("--pull")
+                self.assertEqual(build.call_args.args[:3], ("--pull", "--dns", "192.0.2.1"))
+                self.assertNotIn("--network", build.call_args.args)
+            os.environ["AGTBOX_CONTAINER_DNS"] = "bad"
+            with self.assertRaisesRegex(SystemExit, "AGTBOX_CONTAINER_DNS"):
+                sandbox._run_argv([], ["true"])
+
+    def test_container_refuses_every_line_break_its_env_file_would_split_on(self):
+        from agtbox.sandboxes.container import Container
+
+        for c in "\n\v\f\r\x85\u2028\u2029":
+            with self.subTest(c=c), self.assertRaisesRegex(SystemExit, "TOKEN has a line break") as cm:
+                Container().env_data([("TOKEN", f"sk-secret{c}HOME")])
+            self.assertIn("which container can't pass", str(cm.exception))
+            self.assertNotIn("sk-secret", str(cm.exception))
+        self.assertEqual(Container().env_data([("A", " é#\t")]), "A= é#\t\n".encode())
+
+    def test_container_renders_mounts(self):
+        from agtbox.harnesses.bash import Bash
+        from agtbox.sandboxes.container import Container
+
+        ctx = unit_ctx(Bash())
+        ctx.mounts.append(Mount("/app/data", "ro", "/source"))
+        argv = Container().build_run_argv(ctx, ["bash", "-c", "true"], tty=False)
+        self.assertLess(argv.index("/app:/app"), argv.index("/source:/app/data:ro"))
+        self.assertNotIn("-t", argv)
+        self.assertEqual(argv[-4:], ["localhost/agent-box:latest", "bash", "-c", "true"])
+
+    def test_container_gets_half_of_the_memory(self):
+        from agtbox.sandboxes.container import Container
+
+        with mock.patch("agtbox.sandboxes.container.os.sysconf",
+                        side_effect={"SC_PHYS_PAGES": 1 << 20, "SC_PAGE_SIZE": 16384}.get):
+            argv = Container()._run_argv([], ["true"])
+        self.assertEqual(argv[argv.index("--memory") + 1], "8192M")
+
+    def test_container_refuses_file_mounts_it_would_break(self):
+        from agtbox.sandboxes.container import Container
+
+        with tempfile.TemporaryDirectory() as t:
+            for f in ("a", "b"):
+                Path(t, f).touch()
+            os.mkdir(f"{t}/sub")
+            Path(t, "sub/c").touch()
+            folder, a, b, c = (Mount(f"/{n or 'top'}", "ro", f"{t}/{n}".rstrip("/")) for n in ("", "a", "b", "sub/c"))
+            writable = Mount("/b", "rw", f"{t}/b")
+            for bad in ([folder, a], [a, folder], [a, writable]):
+                with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "Apple Container can't mount the file"):
+                    Container().check_mounts(bad)
+            missing = Mount("/m", "rw", f"{t}/missing")
+            for good in ([a, b], [folder, c], [folder, missing], [Mount("/dev", "dev", ""), a]):
+                with self.subTest(good=good):
+                    Container().check_mounts(good)
+
+    def test_container_vm_is_stopped_when_its_launch_is_ended(self):
+        # Like Apple's client on a terminal: dies on a hangup, ignores SIGTERM,
+        # and returns when the VM is gone. Like Apple's service: the boot goes on
+        # without the client, `stop` does nothing until the VM runs, and `delete`
+        # waits for the boot but refuses a running VM.
+        stub = """#!/bin/bash
+cd "$STUB"; echo "$*" >> log
+case $1 in
+  stop) [ -e running ] && touch gone; exit 0 ;;
+  delete) [ -e gone ] || [ -e running ] && exit 1
+          while [ ! -e booted ]; do sleep 0.05; done; touch gone ;;
+  inspect) [ ! -e gone ] ;;
+  run) trap '' TERM
+       [ -n "$EXIT" ] && touch gone started && exit "$EXIT"
+       if [ "$BOOT" ]; then (trap '' HUP; sleep "$BOOT"; touch booted) & touch started; else touch booted; fi
+       while [ ! -e booted ]; do sleep 0.05; done
+       [ -e gone ] && exit 1
+       touch running started
+       while [ ! -e gone ]; do sleep 0.05; done; exit 143 ;;
+esac
+"""
+        code = ("import types; from agtbox.sandboxes.container import Container; "
+                "h = types.SimpleNamespace(bin='x', default_args=()); "
+                "Container().run(types.SimpleNamespace(env=[], mounts=[], project_dir='/', harness=h, extra_args=()))")
+        for how, status in (("hangup", 129), ("terminate", 143),
+                            ("hangup in boot", 129), ("terminate in boot", 143), ("client killed", 137), ("0", 0), ("3", 3)):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as t:
+                Path(t, "container").write_text(stub)
+                Path(t, "container").chmod(0o755)
+                env = {**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "STUB": t,
+                       "BOOT": "1" if "boot" in how else "",
+                       "EXIT": how if how.isdigit() else ""}
+                with subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True,
+                                      stdin=subprocess.DEVNULL, cwd=Path(__file__).parents[1]) as p, \
+                        contextlib.ExitStack() as cleanup:
+                    cleanup.callback(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+                    deadline = time.monotonic() + 10
+                    while not Path(t, "started").exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if how.startswith("hangup"):
+                        os.killpg(p.pid, signal.SIGHUP)
+                    elif how.startswith("terminate"):
+                        p.send_signal(signal.SIGTERM)
+                    elif how == "client killed":
+                        subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=True)
+                    self.assertEqual(p.wait(timeout=10), status)
+                self.assertTrue(Path(t, "gone").exists())
+                log = Path(t, "log").read_text().splitlines()
+                name = log[0].split()[log[0].split().index("--name") + 1]
+                if how == "0":
+                    self.assertEqual(len(log), 1)
+                else:
+                    self.assertEqual(set(log[1:]), {f"{c} {name}" for c in ("stop", "delete", "inspect")})
+
+    def test_container_warns_when_its_vm_does_not_go_away(self):
+        from agtbox.sandboxes import container
+
+        err = io.StringIO()
+        with mock.patch.object(container.Container, "_control", return_value=0), \
+                mock.patch.object(container, "time") as clock, contextlib.redirect_stderr(err):
+            clock.monotonic.side_effect = range(100)
+            container.Container()._cleanup("vm-name", interrupted=False)
+        self.assertIn("container inspect vm-name", err.getvalue())
+
+    def test_automatic_order_skips_container_even_without_podman(self):
+        from agtbox.cli import resolve_sandbox
+        from agtbox.discovery import discover_sandboxes
+        from agtbox.sandboxes.bwrap import Bwrap
+        from agtbox.sandboxes.container import Container
+        from agtbox.sandboxes.podman import Podman
+
+        sandboxes = discover_sandboxes()
+        with mock.patch.object(Container, "is_available", return_value=True) as container, \
+             mock.patch.object(Bwrap, "is_available", return_value=True) as bwrap, \
+             mock.patch.object(Podman, "is_available", return_value=True):
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Bwrap)
+            container.assert_not_called()
+            bwrap.return_value = False
+            self.assertIs(type(resolve_sandbox(None, sandboxes)), Podman)
+            with mock.patch.object(Podman, "is_available", return_value=False):
+                self.assertIsNone(resolve_sandbox(None, sandboxes, required=False))
+            container.assert_not_called()
+            self.assertIs(type(resolve_sandbox("container", sandboxes)), Container)
+
+    def test_container_requires_a_supported_cli_and_running_service(self):
+        from agtbox.sandboxes import container
+
+        for version, status, available in (
+            ("1.2.9", 0, False),
+            ("1.3.0", 0, True),
+            ("1.10.0", 1, False),
+            ("1.10.0", 0, True),
+        ):
+            with self.subTest(version=version, status=status), \
+                 mock.patch.object(container.sys, "platform", "darwin"), \
+                 mock.patch.object(container.core, "ARCH", "aarch64"), \
+                 mock.patch.object(container.shutil, "which", return_value="/opt/homebrew/bin/container"), \
+                 mock.patch.object(container.subprocess, "run", side_effect=[
+                     subprocess.CompletedProcess([], 0, f"container CLI version {version} (build: release)"),
+                     subprocess.CompletedProcess([], status),
+                 ]):
+                self.assertEqual(container.Container.is_available(), available)
 
 
 class PodmanArgv(unittest.TestCase):

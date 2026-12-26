@@ -11,6 +11,7 @@ from contextlib import contextmanager
 class Sandbox(ABC):
     name = ""
     priority = 0
+    requirements = "Install its CLI and make it available on PATH."
 
     @classmethod
     def is_available(cls):
@@ -40,6 +41,8 @@ class Sandbox(ABC):
     @abstractmethod
     def fmt_mount(self, m):
         """argv for one planned Mount."""
+    def check_mounts(self, mounts):
+        """Exit if this sandbox can't show the planned `mounts` as configured."""
     @abstractmethod
     def build_run_argv(self, ctx, cmd=None, tty=None): ...
     @abstractmethod
@@ -103,13 +106,17 @@ class Sandbox(ABC):
                 signal.signal(signum, handler)
         return code if code >= 0 else 128 - code
 
+    def _execute(self, argv, *, check, **kwargs):
+        """Run one sandbox command, including any backend-specific cleanup."""
+        return subprocess.run(argv, check=check, **kwargs)
+
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).
         stdin is /dev/null; stderr passes through."""
         with self.with_env(self.build_run_argv(ctx, cmd, tty=False), ctx.env) as (argv, fd):
-            done = subprocess.run(argv, pass_fds=(fd,),
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  encoding="utf-8", errors="replace", check=False)
+            done = self._execute(argv, pass_fds=(fd,),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 encoding="utf-8", errors="replace", check=False)
         return done.returncode, done.stdout
 
     def run_setup(self, ctx):
@@ -117,7 +124,7 @@ class Sandbox(ABC):
             return
         argv = self.build_run_argv(ctx, [ctx.harness.bin, *ctx.harness.setup_args])
         with self.with_env(argv, ctx.env) as (argv, fd):
-            code = subprocess.run(argv, pass_fds=(fd,), check=False).returncode
+            code = self._execute(argv, pass_fds=(fd,), check=False).returncode
         if code != 0:
             print(f"Agent Box: warning: `{ctx.harness.name} {' '.join(ctx.harness.setup_args)}` "
                   "failed; launching anyway.", file=sys.stderr)

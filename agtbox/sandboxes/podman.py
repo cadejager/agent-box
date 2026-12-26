@@ -72,14 +72,18 @@ def stage_certs(dst):
 
 
 class Podman(Sandbox):
-    name = "podman"
+    name = "podman"  # also the command
     priority = 10
+    image = core.IMAGE
+    pull_flag = "--pull=always"
+    run_flags = ("--security-opt", "label=disable")
+    line_breaks = "\n\r"  # what ends a line in an env file
 
     def env_data(self, pairs):
         for name, value in pairs:
-            if "\n" in value or "\r" in value:
+            if any(c in value for c in self.line_breaks):
                 raise SystemExit(f"Error: the env variable {name} has a line break in its value, "
-                                 "which podman can't pass. Remove the line break, or use bwrap.")
+                                 f"which {self.name} can't pass. Remove the line break, or use bwrap.")
         return b"".join(os.fsencode(f"{name}={value}\n") for name, value in pairs)
 
     def env_args(self, fd):
@@ -114,39 +118,42 @@ class Podman(Sandbox):
     def rebuild(self):
         """Update the image: fetch the base image's current version (only new
         layers download); unchanged build steps come from the build cache."""
-        print(f"Agent Box: updating the {core.IMAGE} image...", file=sys.stderr)
-        self._build("--pull=always")
+        print(f"Agent Box: updating the {self.image} image...", file=sys.stderr)
+        self._build(self.pull_flag)
 
     def build_image(self):
-        if subprocess.run(["podman", "image", "exists", core.IMAGE], check=False).returncode == 0:
+        if self.image_exists():
             return
-        print(f"Agent Box: building the {core.IMAGE} image (one-time)...", file=sys.stderr)
+        print(f"Agent Box: building the {self.image} image (one-time)...", file=sys.stderr)
         self._build()
+
+    def image_exists(self):
+        return subprocess.run([self.name, "image", "exists", self.image], check=False).returncode == 0
 
     def _build(self, *args):
         with tempfile.TemporaryDirectory() as context:
             recipe = Path(context) / "Containerfile"
             shutil.copyfile(Path(PROJ_DIR) / "container/Containerfile", recipe)
             stage_certs(Path(context) / "certs")
-            subprocess.run(["podman", "build", *args, "-t", core.IMAGE, "-f",
+            subprocess.run([self.name, "build", *args, "-t", self.image, "-f",
                             str(recipe), context], check=True)
 
     def build_run_argv(self, ctx, cmd=None, tty=None):
         """tty=None: allocate a TTY (-t) only when attached to one; False: never."""
         if tty is None:
             tty = sys.stdin.isatty() and sys.stdout.isatty()
-        pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
-        pd += self.mount_args(ctx.mounts) + ["-w", ctx.project_dir]
-        return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
+        args = ["-i", *(["-t"] if tty else []), *self.mount_args(ctx.mounts), "-w", ctx.project_dir]
+        return self._run_argv(args, cmd or self.command(ctx))
+
+    def _run_argv(self, args, cmd):
+        return [self.name, "run", "--rm", *self.run_flags, *args, "--", self.image, *cmd]
 
     def install_machine(self):
         """The image's arch, which runs the toolchain (not the host's)."""
-        return subprocess.run(["podman", "run", "--rm", core.IMAGE, "uname", "-m"],
-                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        return self._execute(self._run_argv([], ["uname", "-m"]),
+                             check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def install(self, ctx, script, pairs):
-        pd = ["run", "--rm", "--security-opt", "label=disable",
-              *self.mount_args(ctx.install_mounts)]
-        argv = ["podman", *pd, "--", core.IMAGE, "/usr/bin/bash", "-c", script]
+        argv = self._run_argv(self.mount_args(ctx.install_mounts), ["/usr/bin/bash", "-c", script])
         with self.with_env(argv, pairs) as (argv, fd):
-            subprocess.run(argv, pass_fds=(fd,), check=True)
+            self._execute(argv, pass_fds=(fd,), check=True)
