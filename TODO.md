@@ -1,17 +1,157 @@
-# TODO — roadmap
+## Implementation plan from the whole-project review
 
-Five pieces of work left (the harnesses rename, the Agent Box home dir, mount
-ordering + block + JSON config layers, and env in the config layers are
-done). Each is its own design → plan → PR. Each section records what was already decided or found, so a
-fresh session can start from here instead of re-deriving it. Anything marked
-**open** still needs a decision with Chris before planning. Check the code
-before trusting a file/line reference here — it may have moved.
+The main use case is running an agent in auto mode without giving it the
+host's SSH keys, cloud credentials or unrelated files. Keep it easy to stop,
+add a directory with `config -r` or `-w`, check the preview and restart.
+Keep one private home per trust domain (typically two or three homes total).
+Projects may be shared with other users. A project checkout should never
+supply launcher code, configuration or secrets just because it is the cwd.
+Treat explicit mappings as intentional. Keep the launcher stdlib-only.
 
-Workflow: brainstorm the open questions → short design doc in
-`docs/superpowers/specs/` → plan → branch → PR. Delete the section in the same
-PR that lands it.
+Where a step below differs from its design doc, the design doc is current.
+Work in this order. Numbers in parentheses refer to the review findings at
+`b0583b1`. The numbered backlog below owns the longer-running items. In
+particular, leave Podman proxy inheritance for the network work in item 2.
+
+### Step A — Protect credentials and locate OpenCode storage
+
+[Design for step A](docs/superpowers/specs/2026-12-22-credentials-and-storage-design.md)
+
+- **Process arguments (#1)**. Start with backlog item 1 below. Keep it a
+  separate PR if it needs changes across both backends.
+- **Podman certificates (#3)**. In `Podman.refresh_certs` and
+  `container/Containerfile`, stage only public CA certificates from
+  `~/.local/share/certs`. Use a fresh temporary build context containing
+  the Containerfile and a certs directory, even when empty. Avoid modifying
+  the checkout or reusing stale files. Skip dotfiles, symlinks, directories,
+  special files and unrelated extensions. Report unreadable or malformed
+  candidates by name without printing contents. Check for a single PEM
+  certificate with no extra material, including private keys, even in a
+  file named `.crt`. Test a mixed directory, an empty one, a combined
+  cert/key file and two builds after removing a cert.
+- **Certificate formats**. The guest image determines the trust-store
+  format. Today's image is Debian trixie on every Podman host. Use one PEM
+  certificate per `.crt` in `/usr/local/share/ca-certificates`, then run
+  [update-ca-certificates](https://manpages.debian.org/trixie/ca-certificates/update-ca-certificates.8.en.html).
+  Ubuntu uses the [same convention](https://documentation.ubuntu.com/server/how-to/security/install-a-root-ca-certificate-in-the-trust-store/).
+  If we add other base images, keep PEM as the portable input and change
+  the destination and update command per image. [RHEL](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/security_guide/sec-shared-system-certificates)
+  accepts PEM or DER in `/etc/pki/ca-trust/source/anchors` with
+  `update-ca-trust`. [SUSE](https://documentation.suse.com/cloudnative/os-manager/1.8/en/installation/custom-certificate.html)
+  documents PEM in `/etc/pki/trust/anchors` with `update-ca-certificates`.
+  No need to copy arbitrary `.pem`, `.key`, bundles or DER files into the
+  Debian image. bwrap already uses the host trust store.
+- **OpenCode (#4)**. Allow sharing just `~/.config/opencode` with a host
+  installation. This is independent of the SQLite data and requires no
+  lock changes. A writable mapping also lets the agent change host settings,
+  and the existing service-disable setup writes there. Test both.
+- For shared **data**, prefer locating the lock beside the effective DB.
+  Support directory mappings with the existing layout selection. Leave
+  arbitrary XDG_DATA_HOME and OPENCODE_DB routing out of scope. Refuse
+  ambiguous overrides for mapped storage and suggest a directory mapping.
+  Resolve the sandbox path through the deepest matching destination in
+  `ctx.mounts` (reuse the planner's component-aware lookup), then append
+  the relative suffix to its source. Resolve the projects directory too,
+  since it can be mounted separately. Detect the filesystem at the actual
+  storage location. Keep the lock, path record and status message consistent
+  with the selected database. Preserve no-symlink checks and avoid creating
+  files in read-only mappings. Give a clear error if a requested shared DB
+  cannot be safely coordinated, including a separately mounted DB file.
+- **Cost estimate**. Mapping ordinary directory binds is a small change,
+  roughly half a day including tests. Budget another day or two to verify
+  redirected data, overrides and filesystem boundaries. A lookup scans the
+  final mounts once per path, with no new daemon. Test local home/network
+  data, the reverse, two homes sharing data, nested mappings, and an
+  unchanged config-only bind. The lock is cooperative. An OpenCode process
+  started outside Agent Box does not acquire it. Sharing settings alone is
+  the simplest way to keep independent sessions safe.
+
+### Step B — Make repeated launches work as the host layout changes
+
+[Design for step B](docs/superpowers/specs/2026-12-22-mountpoint-reuse-design.md)
+
+- **Directory modes (#5)**. Use `0700` for new directory placeholders in
+  private Agent Box storage. The owner can already chmod a `0500` directory.
+  The tradeoff is that writes after unmount can now silently land in the
+  home. Keep the skill's guidance about leftover directories current. Leave
+  bwrap's ephemeral parent dirs and file modes alone. Handle old
+  `0500` placeholders when they become parents, without recursively changing
+  permissions. Test `~/src` then `~/src/sub` in one home, including an old
+  placeholder, and the reverse order.
+- **Type changes (#7)**. Compare existing mountpoint type against the
+  source in `_missing_mountpoints`. Automatically replace obsolete empty
+  placeholders in managed storage in either direction. Use emptiness and type without a registry,
+  including empty user-created regular files or directories. Recheck at creation time, never follow
+  links, and preserve nonempty files, nonempty directories, special files and
+  external project contents. Report conflicts with both paths. Test both
+  conversions and data preservation. The config preview should show
+  replacements and make no filesystem changes.
+- **Missing sources (#8)**. If simpler, replace the broad exemption for
+  everything below `own_roots` with an internal `Mount` flag indicating
+  that preparation supplies this source (home, tmp, bwrap identity files).
+  Keep source creation separate from destination creation. No new JSON
+  option needed. Test missing user rw/ro entries under managed roots,
+  including override ordering, and first launch with no home yet.
+- **Accepted (#6)**. Leave creation of the bundled skill's empty mountpoint
+  under a mapped parent alone. The skill itself is bind-mounted read-only.
+  This exception does not authorize replacing existing user content.
+
+### Step C — Simplify installation and recovery
+
+[Design for step C](docs/superpowers/specs/2026-12-22-installation-recovery-design.md)
+
+- **Recovery (#9)**. For now, only invalidate the core stamp before a
+  required core update can modify the installation. Restore it on core
+  success. Leave it alone for harness-only installs. Test a failed update
+  with a pre-existing stamp followed by a launch that retries core setup.
+  Preserve best-effort optional downloads. Defer serialization and atomic
+  upgrades.
+- Move the Bash body to `agtbox/install.sh`. Read it relative to the module,
+  keep `releases.render` and its substitutions, and run the rendered script
+  inside the sandbox as today. Test rendering for both architectures,
+  `bash -n` on the rendered script, and a launch from outside the checkout.
+- Extract only the repeated preparation steps from `_launch` and `_update`
+  if that reduces code. Keep separate entry points. Launch requires project
+  config, prepares run mountpoints and copies skel. Update uses host defaults
+  or `-H`, reads no project config and gets only install mounts. Assert that
+  neither install path gets the project, skill or extra user mounts.
+
+### Step D — Validation, documentation and CI
+
+[Design for step D](docs/superpowers/specs/2026-12-22-validation-and-ci-design.md)
+
+- **Permissions (#10)**. Correct README and CLAUDE.md to distinguish modes
+  on creation from checks on existing dirs. Existing base, arch and tmp
+  levels must be real, owned by the user and not group/world-writable.
+  Launch restores the arch root to `0700` after skel. Existing `.ssh` is
+  checked for links and directory type without enforcing its mode.
+- **JSON (#11)**. Use stdlib `json.loads(object_pairs_hook=...)` with a
+  small duplicate-key check at every nesting level. Reuse that decoder
+  when editing existing project files. Keep filename diagnostics, reject
+  NUL in paths, and test repeated `block`, `mounts.rw` and entry keys.
+- **Python (#12)**. Require Python 3.13 or newer and test only 3.13.
+  Run pinned Ruff, unittest and a real bwrap smoke test in one standard
+  ubuntu-24.04 job. Trial the namespace and proc probe on GitHub before
+  requiring it. No paid runners or privileged tests. Keep real Podman
+  opt-in locally and avoid live toolchain downloads in routine CI.
+- **Diagnostics (#13)**. Only add a small handler for common operational
+  failures if it saves repetition. Include the failing operation and exit
+  status or OS error. Avoid dumping argv. Preserve Ctrl-C and harness exit
+  codes. Leave unexpected programming errors visible.
+- Add regression tests with each change. Keep CLAUDE.md accurate as the
+  implementation changes. Leave broad pruning to a Claude Code session.
+  **After stabilization**, add a short README introduction covering the
+  trust model, shared homes, project writes, network access and the
+  stop/configure/restart workflow.
 
 ---
+
+## Existing backlog
+
+Keep the design notes below with their respective items. Confirm open
+design choices with Chris, then write a short design in
+`docs/superpowers/specs/`, plan, branch and open a PR. Remove completed
+work in the PR that lands it. Check references against the current code.
 
 ## 1. Keep env values out of process argv
 
@@ -26,21 +166,34 @@ user on a shared host (HPC login nodes) can read it with `ps` or
   (`ensure_tools` passes the whole run env, config `env` included).
 - Config `env` invites literal secrets (`"ANTHROPIC_AUTH_TOKEN=sk-…"`), and
   bare names pass exported keys the same way, so both forms are exposed.
-- Likely shape: podman takes a bare `-e NAME` and reads the value from the
-  podman process's own env; bwrap inherits its process env unless
-  `--clearenv`, so exec it with a clean, built env instead of `--clearenv` +
-  `--setenv`. Check that `/proc/<pid>/environ` is owner-only on the target
-  hosts (it is on Linux), and that `os.execvpe` / `subprocess(env=…)` reach
-  every launch path.
+- Use one private temporary-file lifecycle across backends (step A).
+  bwrap reads its file via --args FD and Podman via --env-file. Keep
+  values away from host process settings. Test cleanup and interactive
+  signal behavior when replacing the ordinary exec path with wait.
 - A failed install's `CalledProcessError` traceback prints the argv, secrets
-  included; deliberately left as is (the full command helps debugging). Moving
-  values out of argv fixes that too.
+  included. Test dummy literal and inherited secrets against both argv and
+  stderr on failures. Cover exec, locked wait, setup, capture and install.
+- Preserve host executable lookup and Podman's own host environment. Avoid
+  applying arbitrary guest settings to the launcher or sandbox binary
+  itself (especially PATH, HOME and loader variables). Test empty values,
+  spaces, newlines and unrelated host variables. Keep key files in private
+  Agent Box homes supported. No requirement to migrate them into env.
 
 ## 2. Network layer  *(largest; last; expect to iterate)*
 
 **Goal:** allow and/or block by port and by hostname, including wildcard
 hostnames (`*.github.com`). **Optional**, at least at first: with no
 `network` rules configured, the network stays shared as today.
+
+**Podman proxy inheritance (review #2, part of this network work).**
+[Podman defaults](https://docs.podman.io/en/latest/markdown/podman-run.1.html#http-proxy)
+can inject proxy variables from the Podman process (server for a remote
+client), including credentials. Pass `--http-proxy=false` consistently to
+run, setup, capture, architecture probe and install. Forward only explicitly
+configured proxies or the filtering proxy selected here. Check build-time
+proxy needs separately. Test upper- and lower-case names, unset, explicit,
+and empty values, including a real container with a dummy host proxy.
+Update the environment documentation with this change.
 
 **What each sandbox offers (brainstormed 2026-12-13):**
 - **bwrap:** only `--unshare-net` (its own network namespace, loopback only).
