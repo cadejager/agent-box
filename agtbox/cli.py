@@ -1,5 +1,6 @@
 import argparse
 import os
+import subprocess
 import sys
 
 from agtbox import config, configure, core, mounts
@@ -69,6 +70,12 @@ def main(argv=None):
         _main(argv)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
+    except subprocess.CalledProcessError as exc:
+        # Never print the whole command, which may contain private inputs.
+        raise SystemExit(f"Error: {exc.cmd[0]} failed (status {exc.returncode}).") from None
+    except OSError as exc:
+        where = f" {exc.filename!r}:" if exc.filename else ""
+        raise SystemExit(f"Error:{where} {exc.strerror or exc}") from None
 
 
 def _main(argv):
@@ -94,10 +101,6 @@ def _main(argv):
         configure.run_config(ns, resolve_sandbox(ns.sandbox, sandboxes, required=False))
     else:
         _launch(ns, extra, sandboxes, harnesses)
-
-
-def _project_dir(ns):
-    return os.path.realpath(ns.project or os.getcwd())
 
 
 def _project_files(project_dir):
@@ -126,7 +129,7 @@ def _prepare_storage(home, plan):
 def _launch(ns, extra, sandboxes, harnesses):
     sandbox = resolve_sandbox(ns.sandbox, sandboxes)
     harness = harnesses[ns.command]()
-    project_dir = _project_dir(ns)
+    project_dir = core.project_dir(ns.project)
     files = _project_files(project_dir)
     if files is None:
         sys.exit(configure.unconfigured(project_dir))

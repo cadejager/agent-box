@@ -1,3 +1,3 @@
-from agtbox.cli import main
+from agtbox import main
 
 main()

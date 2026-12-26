@@ -1,4 +1,4 @@
-## Implementation plan from the whole-project review
+# TODO — roadmap
 
 The main use case is running an agent in auto mode without giving it the
 host's SSH keys, cloud credentials or unrelated files. Keep it easy to stop,
@@ -8,40 +8,12 @@ Projects may be shared with other users. A project checkout should never
 supply launcher code, configuration or secrets just because it is the cwd.
 Treat explicit mappings as intentional. Keep the launcher stdlib-only.
 
-Where a step below differs from its design doc, the design doc is current.
-Work in this order. Numbers in parentheses refer to the review findings at
-`b0583b1`. The numbered backlog below owns the longer-running items. In
-particular, leave Podman proxy inheritance for the network work in item 2.
+## Follow-up from the whole-project review
 
-### Step D — Validation, documentation and CI
-
-[Design for step D](docs/superpowers/specs/2026-12-22-validation-and-ci-design.md)
-
-- **Permissions (#10)**. Correct README and CLAUDE.md to distinguish modes
-  on creation from checks on existing dirs. Existing base, arch and tmp
-  levels must be real, owned by the user and not group/world-writable.
-  Launch restores the arch root to `0700` after skel. Existing `.ssh` is
-  checked for links and directory type without enforcing its mode.
-- **JSON (#11)**. Use stdlib `json.loads(object_pairs_hook=...)` with a
-  small duplicate-key check at every nesting level. Reuse that decoder
-  when editing existing project files. Keep filename diagnostics, reject
-  NUL in paths, and test repeated `block`, `mounts.rw` and entry keys.
-- **Python (#12)**. Require Python 3.13 or newer and test only 3.13.
-  Run pinned Ruff, unittest and a real bwrap smoke test in one standard
-  ubuntu-24.04 job. Trial the namespace and proc probe on GitHub before
-  requiring it. No paid runners or privileged tests. Keep real Podman
-  opt-in locally and avoid live toolchain downloads in routine CI.
-- **Diagnostics (#13)**. Only add a small handler for common operational
-  failures if it saves repetition. Include the failing operation and exit
-  status or OS error. Avoid dumping argv. Preserve Ctrl-C and harness exit
-  codes. Leave unexpected programming errors visible.
-- Add regression tests with each change. Keep CLAUDE.md accurate as the
-  implementation changes. Leave broad pruning to a Claude Code session.
-  **After stabilization**, add a short README introduction covering the
-  trust model, shared homes, project writes, network access and the
-  stop/configure/restart workflow.
-
----
+- After stabilization, add a short README introduction covering the trust
+  model, shared homes, project writes, network access and the
+  stop/configure/restart workflow. Leave broader CLAUDE.md pruning to a
+  Claude Code session.
 
 ## Existing backlog
 

@@ -3,7 +3,6 @@ block list, resolved (layer precedence, missing paths) and sorted parent before
 child. Sandboxes only render the result."""
 import os
 from dataclasses import dataclass, field
-from typing import Optional
 
 from agtbox import core, paths
 
@@ -18,7 +17,7 @@ class Mount:
     came from."""
     dst: str
     kind: str
-    src: Optional[str] = None
+    src: str | None = None
     layer: int = BUILTIN
     origin: str = ""
     optional: bool = False

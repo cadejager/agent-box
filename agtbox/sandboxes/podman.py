@@ -142,7 +142,7 @@ class Podman(Sandbox):
     def install_machine(self):
         """The image's arch, which runs the toolchain (not the host's)."""
         return subprocess.run(["podman", "run", "--rm", core.IMAGE, "uname", "-m"],
-                              check=True, capture_output=True, text=True).stdout.strip()
+                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def install(self, ctx, script, pairs):
         pd = ["run", "--rm", "--security-opt", "label=disable",

@@ -1,8 +1,2 @@
-# Lint config for CI (`pipx run ruff==VERSION check .`, pinned in lint.yml).
-# The launcher must import on Python 3.9, so keep 3.9-compatible fixes.
-target-version = "py39"
-
-[lint]
-# typing.Optional stays: `from __future__ import annotations` would turn every
-# annotation into a string for no gain here.
-ignore = ["FA100"]
+# Match the minimum host interpreter (agtbox/__init__.py) and the oldest CI version.
+target-version = "py311"

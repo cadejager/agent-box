@@ -997,6 +997,14 @@ class ConfigCommand(LauncherTest):
         from agtbox.config import project_path
         return Path(project_path(str(project or self.proj), str(self.ab)))
 
+    def test_edit_refuses_duplicate_keys_without_rewriting(self):
+        original = '{"home":"/a","block":["/sensitive"],"block":[]}'
+        self.pfile().write_text(original)
+        result = self._run(["config", "-y", "-H", str(self.base)], cwd=self.proj)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("duplicate key 'block'", result.stderr)
+        self.assertEqual(self.pfile().read_text(), original)
+
     def run_tty(self, args, answer=None, interrupt=False, cwd=None):
         """Run agtbox with a pty as stdin; type `answer`, or send SIGINT once the
         prompt shows. Returns (rc, stdout, stderr)."""

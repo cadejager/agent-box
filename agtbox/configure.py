@@ -1,11 +1,10 @@
 """From config layers to mounts: the entries of every layer, the checks that
 config and launch share, the report, and the config command."""
+import copy
 import io
-import json
 import os
 import sys
 from dataclasses import dataclass
-from typing import Optional
 
 from agtbox import config, core, mounts, paths
 from agtbox.home import Home, ensure_private_tree
@@ -126,7 +125,7 @@ class Change:
     pfile: str
     exists: bool               # the project already has a config
     data: dict                 # the whole new config
-    old_home: Optional[str]
+    old_home: str | None
     rw: list                   # the entries being added
     ro: list
 
@@ -137,11 +136,10 @@ def resolve_change(ns, project_dir, builtin, host):
     exists = os.path.lexists(pfile)
     rw, ro, new_home = requested(ns)
     if exists:
-        config.load(pfile, core.HOME, "project")  # refuse a bad file before editing it
-        with open(pfile) as f:
-            data = json.load(f)
+        data = config.read_data(pfile)
+        config.validate(data, pfile, core.HOME, "project")
     else:
-        data = json.loads(json.dumps(config.SKELETON))
+        data = copy.deepcopy(config.SKELETON)
         data["home"] = config.default_home(builtin, host)
     old_home = data.get("home") or None
     if new_home:
@@ -188,12 +186,12 @@ def _write(path, data):
 def run_config(ns, sandbox):
     """Print the project's config and mount tree. With changes (or no config yet):
     resolve and validate them, print the result, confirm, write."""
-    project_dir = os.path.realpath(ns.project or os.getcwd())
+    project_dir = core.project_dir(ns.project)
     builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
     change = resolve_change(ns, project_dir, builtin, host)
     changed = bool(change.rw or change.ro or ns.home) or not change.exists
 
-    project = config.parse(config.to_text(change.data), change.pfile, core.HOME, "project")
+    project = config.validate(change.data, change.pfile, core.HOME, "project")
     files = (builtin, host, project)
     home = Home(project.home)
     check_config(files, project.home, project_dir)

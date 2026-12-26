@@ -5,17 +5,33 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.13']  # the minimum, and Debian 13's
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
-      # pipx is preinstalled on the ubuntu-latest runner; ruff runs ephemerally.
+          python-version: ${{ matrix.python-version }}
+      # pipx is preinstalled on the ubuntu-26.04 runner; ruff runs ephemerally.
       # Pinned: ruff's default rules change between releases. Config: ruff.toml.
       - name: ruff
+        if: matrix.python-version == '3.13'
         run: pipx run ruff==0.17.7 check .
       - name: tests
         run: python3 -m unittest discover -s test -v
+      - name: Bubblewrap smoke test
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          python3 -m unittest test.smoke_sandbox -v
