@@ -90,8 +90,8 @@ class Home:
 
     def mount_entries(self):
         """The built-in layer: the home's /tmp dir and the home at $HOME."""
-        return [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in"),
-                Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in")]
+        return [Mount("/tmp", "rw", self.tmp_dir, BUILTIN, "built-in", prepared=True),
+                Mount(self.sandbox_home, "rw", self.root, BUILTIN, "built-in", prepared=True)]
 
     def host_path(self, sandbox_path):
         prefix = self.sandbox_home.rstrip("/") + "/"

@@ -83,7 +83,7 @@ class EnsureMountpoint(PathsTest):
         self.assertTrue(stat.S_ISREG(st.st_mode))
         self.assertEqual(st.st_size, 0)
         self.assertEqual(stat.S_IMODE(st.st_mode), 0o400)
-        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x/y").st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x/y").st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.lstat(self.tmp / "x").st_mode) & 0o200, 0o200)
 
     def test_ensure_mountpoint_keeps_existing(self):
@@ -99,8 +99,8 @@ class EnsureMountpoint(PathsTest):
         (self.tmp / "link").symlink_to(self.tmp / "d")
         self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link", True)
         self.assertRefused("contains a symlink", paths.ensure_mountpoint, str(self.tmp), "link/x", True)
-        self.assertRefused("is a directory", paths.ensure_mountpoint, str(self.tmp), "d", False)
-        self.assertRefused("is not a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
+        self.assertRefused("is a directory, but the mount needs a file", paths.ensure_mountpoint, str(self.tmp), "d", False)
+        self.assertRefused("needs a directory", paths.ensure_mountpoint, str(self.tmp), "f", True)
 
 
 class AtOrInside(PathsTest):

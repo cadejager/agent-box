@@ -2,6 +2,7 @@
 mountpoint under a root without following links, and whether one path is inside
 another."""
 import os
+import shlex
 import stat
 
 
@@ -16,6 +17,13 @@ def _described(path, what):
 def refuse_link(path, link, what=""):
     """Exit: `path` (described by `what`) has the symlink `link` in it."""
     raise SystemExit(f"Error: {_described(path, what)} contains a symlink: {link}")
+
+
+def refuse_unwritable(path):
+    """Exit: `path` can't be created in its parent dir."""
+    parent = os.path.dirname(path)
+    raise SystemExit(f"Error: can't create {path}: {parent} is not writable. "
+                     f"If it is yours, run: chmod 700 {shlex.quote(parent)}") from None
 
 
 def walk(root, rel, what="", create=False, mode=0o777):
@@ -39,6 +47,8 @@ def walk(root, rel, what="", create=False, mode=0o777):
                 os.mkdir(path, mode)
             except FileExistsError:
                 pass  # created concurrently: validated below like any other
+            except PermissionError:
+                refuse_unwritable(path)
             st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
             refuse_link(os.path.join(root, rel), path, what)
@@ -54,25 +64,28 @@ def ensure_home_dir(root, rel, mode=0o777):
     return path
 
 
-def _check_type(path, is_dir):
+def check_type(path, is_dir):
+    """Exit unless the mountpoint `path` fits: a dir for a dir, anything but a dir
+    (or a symlink) for a file, socket or other special file."""
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
         refuse_link(path, path)
-    if is_dir and not stat.S_ISDIR(st.st_mode):
-        raise SystemExit(f"Error: {path} is not a directory.")
-    if not is_dir and stat.S_ISDIR(st.st_mode):
-        raise SystemExit(f"Error: {path} is a directory.")
+    if stat.S_ISDIR(st.st_mode) != is_dir:
+        found, needed = ("a file", "a directory") if is_dir else ("a directory", "a file")
+        raise SystemExit(f"Error: the mountpoint {path} is {found}, but the mount needs {needed}. "
+                         "If it is left over from an earlier mount, close every sandbox "
+                         "using it, then remove it.")
 
 
 def ensure_mountpoint(root, rel, is_dir):
-    """Create the mountpoint `root/rel` (a 0500 dir, or an empty 0400 file) and
+    """Create the mountpoint `root/rel` (a 0700 dir, or an empty 0400 file) and
     its missing parent dirs, refusing any symlink or wrong-type component.
     Returns the full path."""
-    parent = ensure_home_dir(root, os.path.dirname(rel.strip("/")))
+    parent = ensure_home_dir(root, os.path.dirname(rel.strip("/")), mode=0o700)
     path = os.path.join(parent, os.path.basename(rel.rstrip("/")))
     try:
         if is_dir:
-            os.mkdir(path, 0o500)
+            os.mkdir(path, 0o700)
         else:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
             os.fchmod(fd, 0o400)
@@ -80,9 +93,8 @@ def ensure_mountpoint(root, rel, is_dir):
     except FileExistsError:
         pass  # existing (or created concurrently): validated below
     except PermissionError:
-        raise SystemExit(f"Error: can't create the mountpoint {path}: {parent} "
-                         f"is not writable.") from None
-    _check_type(path, is_dir)
+        refuse_unwritable(path)
+    check_type(path, is_dir)
     return path
 
 

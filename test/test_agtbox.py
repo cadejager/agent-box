@@ -11,6 +11,7 @@ Run: python3 -m unittest discover -s test   (or: python3 test/test_agtbox.py)
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -865,12 +866,13 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(rc, 0, err)
         self.assertBind(argv, "--bind", REPO, REPO)
 
-    def test_launch_creates_the_skill_mountpoint_read_only(self):
+    def test_skill_placeholder_is_private_but_skill_is_mounted_read_only(self):
         self.assertFalse((self.root / ".claude").exists())
-        rc, _argv, err = self.launch("claude", "-s", "bwrap")
+        rc, argv, err = self.launch("claude", "-s", "bwrap")
         self.assertEqual(rc, 0, err)
         mp = self.root / ".claude/skills/agent-box"
-        self.assertEqual(stat.S_IMODE(mp.stat().st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(mp.stat().st_mode), 0o700)
+        self.assertBind(argv, "--ro-bind", core.SKILL_SRC, self.home / ".claude/skills/agent-box")
 
     def test_symlink_planted_above_the_skill_mountpoint_refused(self):
         outside = self.tmp / "outside"
@@ -880,6 +882,106 @@ class ConfigLayers(LauncherTest):
         self.assertEqual((rc, argv), (1, []), err)
         self.assertIn(f"contains a symlink: {self.root / '.claude'}", err)
         self.assertEqual(list(outside.iterdir()), [])
+
+
+class MountpointReuse(LauncherTest):
+    """Consecutive launcher processes with the same persistent home."""
+
+    def run_project(self, project):
+        rc, argv, err = self.launch("bash", "-s", "bwrap", cwd=project)
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--bind", project, project)
+
+    def test_parent_then_child_then_parent(self):
+        parent = self.home / "src"
+        child = parent / "project"
+        child.mkdir(parents=True)
+        for project in (parent, child):
+            self.configure(project=project)
+        self.run_project(parent)
+        self.assertEqual(stat.S_IMODE((self.root / "src").stat().st_mode), 0o700)
+        self.run_project(child)
+        self.assertTrue((self.root / "src/project").is_dir())
+        self.run_project(parent)
+        self.assertTrue((self.root / "src/project").is_dir())
+
+    def test_old_read_only_placeholder_stops_with_the_chmod_command(self):
+        for name, deep in (("src", "src/project"), ("lib", "lib/a/b")):
+            with self.subTest(deep=deep):
+                old, project = self.root / name, self.home / deep
+                old.mkdir(mode=0o500)
+                self.addCleanup(old.chmod, 0o700)
+                project.mkdir(parents=True)
+                self.configure(project=project)
+                rc, argv, err = self.launch("bash", "-s", "bwrap", cwd=project)
+                self.assertEqual((rc, argv), (1, []), err)
+                self.assertIn(f"chmod 700 {old}\n", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(stat.S_IMODE(old.stat().st_mode), 0o500)
+                old.chmod(0o700)
+                self.run_project(project)
+
+    def test_sibling_mounts_share_a_new_parent(self):
+        sources = [self.home / "src" / name for name in ("one", "two")]
+        for source in sources:
+            source.mkdir(parents=True)
+        self.configure(rw=sources)
+        self.run_project(self.app)
+        for source in sources:
+            self.assertTrue((self.root / "src" / source.name).is_dir())
+
+    def test_wrong_type_leftover_is_refused_and_kept(self):
+        src, mp = self.home / "data", self.root / "data"
+        src.touch()
+        self.configure(rw=[src])
+        self.run_project(self.app)
+        inode = mp.stat().st_ino
+        src.unlink()
+        src.mkdir()
+        for run in (["config", "-s", "bwrap"], ["bash", "-s", "bwrap"]):
+            r = self._run(run)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn(f"the mountpoint {mp} is a file, but the mount needs a directory", r.stderr)
+        self.assertEqual(mp.stat().st_ino, inode)
+
+    def test_nonempty_placeholders_survive_type_conflicts(self):
+        for name in ("directory", "file"):
+            with self.subTest(target=name):
+                src, mp = self.home / name, self.root / name
+                self.configure(rw=[src])
+                if name == "directory":
+                    src.mkdir()
+                    marker = mp
+                else:
+                    mp.mkdir()
+                    src.touch()
+                    marker = mp / "saved"
+                marker.write_text("keep")
+                rc, argv, err = self.launch("bash", "-s", "bwrap")
+                self.assertEqual((rc, argv), (1, []), err)
+                self.assertIn(str(mp), err)
+                self.assertEqual(marker.read_text(), "keep")
+
+    def test_empty_external_project_file_survives_type_conflict(self):
+        existing = self.app / "empty"
+        existing.touch()
+        config = self.configure()
+        data = json.loads(config.read_text())
+        data["mounts"]["rw"] = [{"dst": str(existing), "src": str(self.rw)}]
+        config.write_text(json.dumps(data))
+        rc, argv, err = self.launch("bash", "-s", "bwrap")
+        self.assertEqual((rc, argv), (1, []), err)
+        self.assertIn(str(existing), err)
+        self.assertTrue(existing.is_file())
+
+    def test_socket_mounts_over_an_existing_socket(self):
+        path = self.app / "s"
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(path))
+        self.configure(rw=[path])
+        rc, argv, err = self.launch("bash", "-s", "bwrap")
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--bind", path, path)
 
 
 class ConfigCommand(LauncherTest):

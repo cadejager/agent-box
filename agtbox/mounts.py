@@ -22,6 +22,7 @@ class Mount:
     layer: int = BUILTIN
     origin: str = ""
     optional: bool = False
+    prepared: bool = False  # preparation provides the source even on first run
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,10 @@ class Plan:
     warnings: list      # message bodies; the caller prefixes and prints them
     overrides: dict = field(default_factory=dict)  # dst -> the highest entry it replaced
 
+    def prepare_mountpoints(self):
+        for entry in self.create:
+            paths.ensure_mountpoint(*entry)
+
 
 def _who(m):
     return f"{m.origin or LAYER_NAMES[m.layer]}, {LAYER_NAMES[m.layer]} layer"
@@ -123,17 +128,12 @@ def _highest_per_path(entries, overrides):
     return [e for e in entries if best[os.path.normpath(e.dst)] is e]
 
 
-def _missing(e, own_roots):
-    """A source that doesn't exist and isn't Agent Box's own (created before launch)."""
-    return e.src is not None and not os.path.exists(e.src) and not _under(e.src, own_roots)
-
-
-def _check_sources(entries, own_roots, warnings):
+def _check_sources(entries, warnings):
     """Entries whose source exists. A missing rw source is refused; a missing ro
     one is dropped with a warning, an optional one silently."""
     kept, errors = [], []
     for e in entries:
-        if not _missing(e, own_roots):
+        if e.prepared or e.src is None or os.path.exists(e.src):
             kept.append(e)
         elif e.optional:
             continue
@@ -169,11 +169,11 @@ def _missing_mountpoints(entries, own_roots, create):
             continue
         rel = os.path.relpath(e.dst, parent.dst)
         mp = os.path.normpath(os.path.join(parent.src, rel))
-        # a missing source here is Agent Box's own, created as a dir
-        is_dir = e.src is None or not os.path.exists(e.src) or os.path.isdir(e.src)
+        is_dir = e.src is None or os.path.isdir(e.src) or (e.prepared and e.kind == "rw")
         if paths.walk(parent.src, rel, f"mountpoint for {e.dst}"):
+            paths.check_type(mp, is_dir)
             continue
-        if _under(mp, own_roots) or e.layer in (BUILTIN, SKILL):
+        if _under(parent.src, own_roots) or e.layer in (BUILTIN, SKILL):
             create.append((parent.src, rel, is_dir))
             continue
         errors.append(f"{e.dst} ({_who(e)}) needs {mp} created inside {parent.dst} "
@@ -194,7 +194,7 @@ def plan(entries, own_roots):
     warnings, create, overrides = [], [], {}
     _same_layer_dupes(entries)
     entries = _highest_per_path(entries, overrides)
-    entries = _check_sources(entries, own_roots, warnings)
+    entries = _check_sources(entries, warnings)
     _no_ro_inside_rw(entries)
     _missing_mountpoints(entries, own_roots, create)
     return Plan(mounts=sort_mounts(entries), create=create, warnings=warnings,

@@ -76,14 +76,14 @@ class Bwrap(Sandbox):
     def mount_entries(self):
         """The system dirs, read-only; resolv.conf's real path and the SLES CA store
         so the /etc symlinks into /run and /var resolve."""
-        def ro(path, src=None, optional=False):
-            return Mount(path, "ro", src or path, SANDBOX, self.name, optional)
+        def ro(path, src=None, optional=False, prepared=False):
+            return Mount(path, "ro", src or path, SANDBOX, self.name, optional, prepared=prepared)
         out = [ro("/usr"), ro("/etc")]
         resolv = os.path.realpath("/etc/resolv.conf")
         if resolv != "/etc/resolv.conf":
             out.append(ro(resolv, optional=True))
-        out += [ro("/etc/passwd", f"{core.AGENT_BOX}/passwd"),
-                ro("/etc/group", f"{core.AGENT_BOX}/group"),
+        out += [ro("/etc/passwd", f"{core.AGENT_BOX}/passwd", prepared=True),
+                ro("/etc/group", f"{core.AGENT_BOX}/group", prepared=True),
                 ro("/var/lib/ca-certificates", optional=True)]
         out += [ro(p, optional=True) for p in ("/bin", "/sbin", "/lib", "/lib64")]
         out += [Mount("/dev", "dev", None, SANDBOX, self.name),
