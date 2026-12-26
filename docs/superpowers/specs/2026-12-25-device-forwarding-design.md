@@ -1,6 +1,6 @@
 # Device forwarding
 
-Status: proposed, waiting for Chris's approval.
+Status: approved by Chris on 2026-12-26.
 
 ## Why
 
@@ -27,7 +27,7 @@ installing or running an LLM server for the agent; checking that a device works.
 
 ## Approaches
 
-1. **A `devices` list (proposed).** Agent Box writes each entry as bubblewrap's
+1. **A `devices` list (chosen).** Agent Box writes each entry as bubblewrap's
    `--dev-bind` or podman's `--device`. One config works in both sandboxes.
 2. **Raw sandbox arguments in the config.** The most flexible, but each sandbox
    needs its own list, and any option could be passed, including ones that turn

@@ -26,14 +26,20 @@ def layer_entries(files, home, sandbox, project_dir, skills_dir):
     return entries
 
 
+def devices(files):
+    """Every layer's devices, each once."""
+    return list(dict.fromkeys(d for f in files for d in f.devices))
+
+
 def check_config(files, home_base, project_dir):
-    """Blocks (project dir, home, every host/project src) and no symlink in the
-    home or a host/project src."""
+    """Blocks (project dir, home, every host/project src and device) and no
+    symlink in the home or a host/project src."""
     user = [f for f in files if f.kind in ("host", "project")]
     project = files[2]
     requests = [(project_dir, "project dir"), (home_base, f"home, {project.path}")]
     for f in user:
         requests += [(src, f.path) for _dst, src in f.rw + f.ro]
+        requests += [(os.path.abspath(d), f.path) for d in f.devices]
     mounts.check_blocks(requests, mounts.blocks_from(files))
 
     checks = [(home_base, "home", project.path)]
@@ -44,7 +50,8 @@ def check_config(files, home_base, project_dir):
 
 
 def print_report(files, project_dir, home, plan, env_names, out, sandbox=None):
-    """The config files, project, sandbox, home, mount tree, env names and warnings."""
+    """The config files, project, sandbox, home, mount tree, devices, env names
+    and warnings."""
     print("config:", file=out)
     for f in files:
         name = "built-in" if f.kind == "builtin" else f.kind
@@ -56,6 +63,7 @@ def print_report(files, project_dir, home, plan, env_names, out, sandbox=None):
     print("mounts:", file=out)
     for line in _tree_lines(plan):
         print(f"  {line}", file=out)
+    print(f"devices: {' '.join(devices(files)) or 'none'}", file=out)
     print(f"env: {' '.join(env_names)}", file=out)
     for w in plan.warnings:
         print(f"warning: {w}", file=out)
@@ -128,6 +136,7 @@ class Change:
     old_home: str | None
     rw: list                   # the entries being added
     ro: list
+    devices: list
 
 
 def resolve_change(ns, project_dir, builtin, host):
@@ -149,8 +158,11 @@ def resolve_change(ns, project_dir, builtin, host):
     m = data.setdefault("mounts", {})
     for key, items in (("rw", rw), ("ro", ro)):
         m[key] = list(m.get(key, [])) + items
+    old_devices = data.get("devices", [])
+    new_devices = [d for d in dict.fromkeys(ns.devices) if d not in old_devices]
+    data["devices"] = old_devices + new_devices
     core.refuse([f"{e['src']} does not exist" for e in rw + ro if not os.path.exists(e["src"])])
-    return Change(pfile, exists, data, old_home, rw, ro)
+    return Change(pfile, exists, data, old_home, rw, ro, new_devices)
 
 
 def print_change(change, host, out):
@@ -162,6 +174,8 @@ def print_change(change, host, out):
             linked = core.expand_tilde(e["dst"], core.HOME) != e["src"]
             print(f"  {kind}  {e['dst']} \u2192 {e['src']}"
                   f"{'  (through a symlink)' if linked else ''}", file=out)
+    for d in change.devices:
+        print(f"  device  {d}", file=out)
     if not change.exists:
         print(f"  home: {home}", file=out)
     elif home != change.old_home:
@@ -189,7 +203,7 @@ def run_config(ns, sandbox):
     project_dir = core.project_dir(ns.project)
     builtin, host = config.load_base(core.HOME, core.AGENT_BOX)
     change = resolve_change(ns, project_dir, builtin, host)
-    changed = bool(change.rw or change.ro or ns.home) or not change.exists
+    changed = bool(change.rw or change.ro or change.devices or ns.home) or not change.exists
 
     project = config.validate(change.data, change.pfile, core.HOME, "project")
     files = (builtin, host, project)

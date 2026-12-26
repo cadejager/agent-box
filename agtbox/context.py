@@ -14,4 +14,5 @@ class RunContext:
     home: "Home | None" = None
     mounts: list = field(default_factory=list)          # planned Mounts for a run, sorted
     install_mounts: list = field(default_factory=list)  # built-in + sandbox layers only
+    devices: list = field(default_factory=list)         # for a run, not the install
     extra_args: list = field(default_factory=list)

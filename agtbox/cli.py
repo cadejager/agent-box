@@ -42,6 +42,8 @@ def build_parser(sandbox_names, harness_names):
                    help="mount PATH read-write (repeatable)")
     c.add_argument("-r", dest="ro", action="append", default=[], metavar="PATH",
                    help="mount PATH read-only (repeatable)")
+    c.add_argument("-d", dest="devices", action="append", default=[], metavar="DEVICE",
+                   help="pass DEVICE, e.g. /dev/dri/renderD128, to the sandbox (repeatable)")
     c.add_argument("-y", dest="yes", action="store_true",
                    help="apply without asking for confirmation")
     return p
@@ -142,7 +144,8 @@ def _launch(ns, extra, sandboxes, harnesses):
 
     env = core.resolve_env(files)
     ctx = RunContext(harness=harness, env=env, project_dir=project_dir, home=home,
-                     mounts=plan.mounts, install_mounts=install.mounts, extra_args=extra)
+                     mounts=plan.mounts, install_mounts=install.mounts,
+                     devices=configure.devices(files), extra_args=extra)
     sandbox.prepare(ctx)
     try:
         code, _ = sandbox.capture(ctx, SKEL_CMD)

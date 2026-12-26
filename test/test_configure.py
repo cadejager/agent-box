@@ -9,10 +9,11 @@ from agtbox import config, configure, core
 from agtbox.config import ConfigFile
 
 
-def files(rw=(), ro=(), block=()):
+def files(rw=(), ro=(), block=(), devices=()):
     builtin = ConfigFile(path="builtin.json", kind="builtin", block=list(block), exists=True)
     host = ConfigFile(path="host.json", kind="host", exists=False)
-    project = ConfigFile(path="p.json", kind="project", rw=list(rw), ro=list(ro), exists=True)
+    project = ConfigFile(path="p.json", kind="project", rw=list(rw), ro=list(ro),
+                         devices=list(devices), exists=True)
     return builtin, host, project
 
 
@@ -62,6 +63,22 @@ class CheckConfig(unittest.TestCase):
         msg = self.refused(files(ro=[("/h/a", str(self.T / "link")),
                                      ("/opt/x", str(self.T / "link"))]))
         self.assertEqual(msg.count("Error: "), 1)
+
+
+    def test_blocks_apply_to_devices(self):
+        real = str(self.T / "real")
+        self.check(files(devices=["/dev/null", "/dev/missing", "nvidia.com/gpu=all"], block=[real]))
+        for device in (real, str(self.T), str(self.T / "link"), os.path.relpath(real)):
+            with self.subTest(device=device):
+                self.assertIn(f"it is or contains blocked {real}",
+                              self.refused(files(devices=[device], block=[real])))
+
+
+class Devices(unittest.TestCase):
+    def test_layers_combined_without_repeats(self):
+        fs = files(devices=["/dev/b", "/dev/a", "/dev/b"])
+        fs[1].devices = ["/dev/a", "/dev/c"]
+        self.assertEqual(configure.devices(fs), ["/dev/a", "/dev/c", "/dev/b"])
 
 
 class Requested(unittest.TestCase):

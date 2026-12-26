@@ -884,6 +884,34 @@ class ConfigLayers(LauncherTest):
         self.assertEqual(list(outside.iterdir()), [])
 
 
+class Devices(LauncherTest):
+    def setUp(self):
+        super().setUp()
+        path = self.configure(host={"devices": ["/dev/null"]})
+        data = json.loads(path.read_text())
+        data["devices"] = ["/dev/null", "/dev/zero"]
+        path.write_text(json.dumps(data))
+
+    def test_launch_passes_them_to_each_sandbox(self):
+        rc, argv, err = self.launch("claude", "-s", "bwrap")
+        self.assertEqual(rc, 0, err)
+        self.assertBind(argv, "--dev-bind", "/dev/null", "/dev/null")
+        self.assertBind(argv, "--dev-bind", "/dev/zero", "/dev/zero")
+        self.assertEqual(argv.count("--dev-bind"), 2)
+        rc, argv, err = self.launch("claude", "-s", "podman")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(argv.count("--device"), 2)
+        self.assertArg(argv, "keep-groups")
+
+    def test_install_gets_none(self):
+        self.stamp.unlink()
+        for sandbox, option in (("bwrap", "--dev-bind"), ("podman", "--device")):
+            with self.subTest(sandbox=sandbox):
+                run = self.launch_capture("claude", "-s", sandbox)
+                self.assertTrue(run.inst, run.err)
+                self.assertNotIn(option, run.inst)
+
+
 class MountpointReuse(LauncherTest):
     """Consecutive launcher processes with the same persistent home."""
 
@@ -1052,6 +1080,24 @@ class ConfigCommand(LauncherTest):
         self.assertEqual(data["mounts"]["ro"], [{"dst": str(self.ro), "src": str(self.ro)}])
         for f in (self.pfile(), self.ab / "config.json"):
             self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600, f)
+
+    def test_config_adds_a_device_once(self):
+        args = ["config", "-y", "-d", "/dev/null", "-d", "/dev/null"]
+        p = self._run(args, cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("  device  /dev/null\n", p.stdout)
+        self.assertIn("\ndevices: /dev/null\n", p.stdout)
+        self.assertEqual(json.loads(self.pfile().read_text())["devices"], ["/dev/null"])
+        p = self._run(args, cwd=str(self.proj))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Changes to", p.stdout)
+        self.assertNotIn("Wrote", p.stdout)
+
+    def test_config_refuses_a_blocked_folder_as_a_device(self):
+        p = self._run(["config", "-y", "-d", str(self.home)], cwd=str(self.proj))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn(f"refusing to mount {self.home}", p.stderr)
+        self.assertFalse(self.pfile().exists())
 
     def test_config_new_without_tty_or_y_writes_nothing(self):
         shutil.rmtree(self.ab)

@@ -106,35 +106,6 @@ Update the environment documentation with this change.
   read those today (`~/.agent-box/` is never mounted), so exposing them
   read-only is part of this item.
 
-## 3. GPU devices for in-sandbox inference (llama.cpp)
-
-**Goal:** let an agent run its own llama.cpp (or similar) on the GPU, opt-in,
-for faster model testing.
-
-**Found / notes for the design:**
-- `-w /dev/dri` does **not** work today (tested 2026-12-13, bwrap): the dir
-  mounts, but bwrap's `--bind` is `nodev`, so opening `/dev/dri/renderD128`
-  fails with EACCES. `--dev-bind /dev/dri /dev/dri` works (the user's real
-  `render`/`video` groups still apply inside, though they show as `nogroup`).
-- Likely shape: a new opt-in mount kind for device paths (config
-  `mounts.dev` + a flag), refused outside `/dev`, rendered as bwrap
-  `--dev-bind` and podman `--device`. Rootless podman may also need
-  `--group-add keep-groups` for the render/video group.
-- What each GPU needs:
-  - Vulkan / Mesa (llama.cpp's Vulkan backend; Intel, AMD, the Pi's v3d):
-    `/dev/dri/renderD*`. bwrap gets the ICDs from the host `/usr`; the podman
-    image would need `mesa-vulkan-drivers`. Device enumeration may need
-    `-r /sys`.
-  - NVIDIA CUDA: `/dev/nvidia0…`, `/dev/nvidiactl`, `/dev/nvidia-uvm`
-    (+ `-tools`); driver libs from the host `/usr` under bwrap; podman needs
-    CDI (nvidia-container-toolkit, `--device nvidia.com/gpu=all`).
-  - AMD ROCm: `/dev/kfd` + `/dev/dri`, and `/sys/class/kfd`.
-- macOS: podman's VM can't use Metal (only a virtualized Vulkan path with
-  libkrun/krunkit, unverified). Simpler there: run llama.cpp on the Mac and
-  point the agent at it (already supported through config `env`).
-- Security: not a filesystem escape, but GPU drivers are a large kernel attack
-  surface, so keep it opt-in. Model files are big: give them a `-w`/`-r` dir.
-
 ## 4. Optional: block nested user namespaces (bwrap `--disable-userns`)
 
 **Goal:** an opt-in setting (flag or config) that stops the agent creating

@@ -9,7 +9,7 @@ from agtbox import core
 
 BUILTIN_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config.json")
-SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": []}, "env": []}
+SKELETON = {"home": "", "block": [], "mounts": {"rw": [], "ro": []}, "devices": [], "env": []}
 TOP_KEYS = tuple(SKELETON)
 MOUNT_KEYS = tuple(SKELETON["mounts"])
 
@@ -22,6 +22,7 @@ class ConfigFile:
     block: list = field(default_factory=list)
     rw: list = field(default_factory=list)
     ro: list = field(default_factory=list)
+    devices: list = field(default_factory=list)
     env: list = field(default_factory=list)
     kind: str = "host"
     exists: bool = False
@@ -60,6 +61,14 @@ def _entries(value, path, key, home_dir):
         out.append((_expand(e["dst"], path, f"{key}: dst", home_dir),
                     _expand(e["src"], path, f"{key}: src", home_dir)))
     return out
+
+
+def _devices(value, path):
+    """Values for the sandbox's own device option, kept as written."""
+    if not isinstance(value, list) or not all(
+            isinstance(d, str) and d and "\0" not in d for d in value):
+        _fail(path, "devices: expected a list of non-empty strings without null bytes")
+    return value
 
 
 def _env(value, path):
@@ -126,6 +135,7 @@ def validate(data, path, home_dir, kind):
             _fail(path, f"mounts: unknown key {k!r} (known: {', '.join(MOUNT_KEYS)})")
     c.rw = _entries(mounts.get("rw", []), path, "mounts.rw", home_dir)
     c.ro = _entries(mounts.get("ro", []), path, "mounts.ro", home_dir)
+    c.devices = _devices(data.get("devices", []), path)
     c.env = _env(data.get("env", []), path)
     return c
 
