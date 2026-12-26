@@ -121,8 +121,19 @@ them with `{file:…}`, or put them inline. Like every login in the home, they a
 readable by any agent that uses this home.
 
 **Browser logins** (`opencode auth login`, e.g. Anthropic or GitHub Copilot) are
-stored in OpenCode's database, so where they work depends on where the home is.
-Agent Box picks the database layout itself:
+stored in OpenCode's database. To share settings alone, map
+`~/.config/opencode`. A writable mapping lets the agent edit those host
+settings, including the service setting written at startup.
+
+To relocate data, map a writable directory at `~/.local/share/opencode`.
+Leave `XDG_DATA_HOME` and `OPENCODE_DB` unset when mapping storage.
+Agent Box checks the filesystem backing the data directory and follows
+a separate `projects` mapping when placing per-project locks and path records.
+Mount the whole directory so SQLite files stay together. Agent Box refuses
+symlinks at the managed database and its SQLite sidecar paths. An independent
+host OpenCode process does not acquire Agent Box's lock.
+
+Agent Box picks the database layout itself.
 
 - **Local filesystem (or one it can't identify)** — one shared `opencode.db` for
   every project, and launches run concurrently; log in once and every project has it.
@@ -295,6 +306,8 @@ The sandbox starts with an empty environment. Agent Box sets `HOME`, `PATH` and 
 
 The built-in file passes only your terminal and locale (`TERM`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `LC_CTYPE`). Proxies, API keys, endpoints, model names and feature flags are yours to add. For the same name, the higher layer wins (project over host over built-in), so a project can turn a host setting off by giving its own value. A name listed twice in one file, an invalid name, a null byte, or a name Agent Box reserves (`HOME`, `PATH`, `PIP_BREAK_SYSTEM_PACKAGES`, `npm_config_prefix`/`NPM_CONFIG_PREFIX` — the harness must install into `~/.local` — and anything starting with `AGT_`, the install's own settings) stops the launch with an error naming the file. Every harness gets the same variables, including the `bash` shell, and so does the toolchain install (so a configured proxy reaches its downloads).
 
+The values never appear on a command line, where other users of a shared host could read them, and no file holding them is left on disk. Processes in the sandbox can read them, and so can anyone who can inspect your podman containers. Podman can't pass a value with a line break (the launch stops and names the variable) or one over about 64 KB; bwrap can.
+
 A work host file might be:
 
 ```json
@@ -398,7 +411,7 @@ CLAUDE.md                 # terse architecture reference (for AI assistants)
 - **Recommended host hardening (TTY injection).** A sandboxed process sharing your terminal can use the legacy `TIOCSTI` ioctl to push keystrokes into your shell — commands that would run *after* the agent exits. Close it once on the host (it's the kernel default on some distros but not all): `echo 'dev.tty.legacy_tiocsti=0' | sudo tee /etc/sysctl.d/99-agtbox.conf && sudo sysctl --system`. This doesn't affect clipboard copy/paste (that's OSC 52 / `xclip`-style, unrelated to `TIOCSTI`).
 - **macOS / podman.** podman runs a Linux VM that shares your `$HOME`, so the Agent Box home, your project, and this repo checkout (the bundled skill is mounted from it) must live where the VM can reach them: by default, **under `$HOME`**. Agent Box doesn't check this (your VM may share more); podman fails to start with a missing-path error if one isn't shared.
 - **Shared home across different-arch machines (HPC).** If the same `$HOME` is mounted on nodes of different CPU architectures (e.g. x86_64 and aarch64), that's fine: each arch gets its own home in `<home>/<arch>` (see above), with its own toolchain, config and logins, so log in once per arch. The first run on each new arch does its own one-time install.
-- **Behind a corporate proxy?** If a TLS-intercepting proxy sits between you and the internet, the **podman** sandbox bakes your company's CA certs into the image at build time: drop them (PEM, `.crt` extension) into `~/.local/share/certs/` and they're trusted inside the container. The **bwrap** sandbox needs nothing — it reuses your host's own trust store (the `/etc` CA binds, plus `/var/lib/ca-certificates` on SLES/openSUSE, where `/etc/ssl` symlinks into `/var`), so whatever your host already trusts, the agents trust too. List your proxy variables (`HTTPS_PROXY` etc.) in your host config's `env` so they reach the sandbox and the toolchain install.
+- **Behind a corporate proxy?** If a TLS-intercepting proxy sits between you and the internet, the **podman** sandbox bakes your company's CA certs into the image at build time: drop them (PEM, `.crt` extension; symlinks and files with several certificates are fine) into `~/.local/share/certs/` and they're trusted inside the container. Only CA certificates are copied, never a key in the same file, and anything skipped is listed when the image is built. After changing them, run `agtbox.py build`. The **bwrap** sandbox needs nothing — it reuses your host's own trust store (the `/etc` CA binds, plus `/var/lib/ca-certificates` on SLES/openSUSE, where `/etc/ssl` symlinks into `/var`), so whatever your host already trusts, the agents trust too. List your proxy variables (`HTTPS_PROXY` etc.) in your host config's `env` so they reach the sandbox and the toolchain install.
 - **Locked-down network?** The harness CLIs (node + npm) are **required**; `uv`, `gh`, and `glab` are **auxiliary** and installed best-effort. They need only `github.com` and `gitlab.com`: the latest version is read from the `releases/latest` redirect, not from `api.github.com`, so there is no API host to allowlist and no API rate limit. The warning names the host each tool contacts first. If they're blocked while the node/npm registries are allowed, the install **warns and continues** — the core toolchain still completes (so the harnesses run) and isn't re-downloaded every launch. Run `agtbox.py update` to retry the skipped tools once they're reachable (e.g. via a proxy or once a host is allowlisted).
 - See [`CLAUDE.md`](CLAUDE.md) for the architecture-level reference.
 

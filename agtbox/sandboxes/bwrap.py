@@ -66,11 +66,12 @@ class Bwrap(Sandbox):
     name = "bwrap"
     priority = 20            # preferred over podman when available
 
-    def fmt_env(self, pairs):
-        out = []
-        for k, v in pairs:
-            out += ["--setenv", k, v]
-        return out
+    def env_data(self, pairs):
+        words = [w for name, value in pairs for w in ("--setenv", name, value)]
+        return b"".join(os.fsencode(w) + b"\0" for w in words)
+
+    def env_args(self, fd):
+        return ["--args", str(fd)]
 
     def mount_entries(self):
         """The system dirs, read-only; resolv.conf's real path and the SLES CA store
@@ -101,15 +102,14 @@ class Bwrap(Sandbox):
     def prepare(self, ctx):
         ensure_identity_files()
 
-    def base_args(self, env_pairs, mounts):
+    def base_args(self, mounts):
         dirs = [a for d in parent_dirs(mounts) for a in ("--perms", "0500", "--dir", d)]
         bw = ["--clearenv", *dirs, *self.mount_args(mounts),
               "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
-        bw += self.fmt_env(env_pairs)
         return bw
 
     def build_run_argv(self, ctx, cmd=None, tty=None):  # bwrap never allocates a TTY
-        bw = self.base_args(ctx.env, ctx.mounts) + ["--chdir", ctx.project_dir]
+        bw = self.base_args(ctx.mounts) + ["--chdir", ctx.project_dir]
         return ["bwrap", *bw, "--", *(cmd or self.command(ctx))]
 
     def install_machine(self):
@@ -117,5 +117,7 @@ class Bwrap(Sandbox):
 
     def install(self, ctx, script, pairs):
         ensure_identity_files()
-        bw = self.base_args(list(pairs), ctx.install_mounts)
-        subprocess.run(["bwrap", *bw, "--", "/usr/bin/bash", "-c", script], check=True)
+        bw = self.base_args(ctx.install_mounts)
+        argv = ["bwrap", *bw, "--", "/usr/bin/bash", "-c", script]
+        with self.with_env(argv, pairs) as (argv, fd):
+            subprocess.run(argv, pass_fds=(fd,), check=True)

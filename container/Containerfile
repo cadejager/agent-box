@@ -12,6 +12,6 @@ RUN apt-get update \
       build-essential \
  && rm -rf /var/lib/apt/lists/*
 
-# Trust the CA certs the launcher copied into container/certs/ (PEM, *.crt).
+# Trust the CA certs the launcher staged in the temporary context (PEM, *.crt).
 COPY certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates

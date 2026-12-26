@@ -17,6 +17,7 @@ from agtbox.context import RunContext
 from agtbox.harnesses.opencode import NETWORK_FSTYPES, Opencode
 from agtbox.home import Home
 from agtbox.locking import filesystem_type, launch_lock
+from agtbox.mounts import Mount
 
 
 def project_id(path):
@@ -110,7 +111,7 @@ class Layouts(unittest.TestCase):
     def context(self, path=None):
         harness = Opencode()
         return RunContext(harness=harness, home=self.box,
-                          env=core.resolve_env([]),
+                          env=core.resolve_env([]), mounts=self.box.mount_entries(),
                           project_dir=str(path or self.project))
 
     def files(self, path=None):
@@ -144,6 +145,99 @@ class Layouts(unittest.TestCase):
         """Run on a network filesystem: the per-project database and lock."""
         code, err, _ = self.run_harness(sandbox, ctx or self.context(), "nfs")
         return code, err
+
+    def mapped(self, rel=".local/share/opencode", kind="rw"):
+        ctx = self.context()
+        root = self.home / "shared"
+        root.mkdir(exist_ok=True)
+        ctx.mounts.append(Mount(str(self.home / rel), kind, str(root)))
+        return ctx, root
+
+    def test_local_mapped_parent_and_config_only(self):
+        for rel, path in [(".local/share", self.home / "shared/opencode"),
+                          (".config/opencode", self.data)]:
+            with self.subTest(rel=rel):
+                ctx, _ = self.mapped(rel)
+                sandbox = mock.Mock()
+                code, _, detect = self.run_harness(sandbox, ctx)
+                self.assertIsNone(code)
+                detect.assert_called_once_with(path)
+                sandbox.run.assert_called_once_with(ctx)
+
+    def test_two_homes_contend_on_mapped_network_data(self):
+        ctx, root = self.mapped()
+        other, _ = self.mapped()
+        other.home = Home(str(self.home / "second"), sandbox_home=str(self.home))
+        other.mounts = other.home.mount_entries() + [other.mounts[-1]]
+        pid, _, _ = self.files()
+        lock = root / "projects" / f"{pid}.lock"
+        sandbox = mock.Mock()
+
+        def contend(ctx):
+            self.assertTrue(lock.exists())
+            code, _ = self.launch(mock.Mock(), other)
+            self.assertIn("already locked", code)
+            return 0
+
+        sandbox.wait.side_effect = contend
+        code, err, detect = self.run_harness(sandbox, ctx, "nfs")
+        self.assertEqual(code, 0)
+        detect.assert_called_once_with(root)
+        self.assertIn(str(lock), err)
+        self.assertFalse(lock.exists())
+        self.assertFalse(self.projects.exists())
+
+    def test_nested_projects_bind_used_only_for_network_data(self):
+        ctx, root = self.mapped(".local/share/opencode/projects")
+        pid, _, _ = self.files()
+        record = root / f"{pid}.path"
+        self.run_harness(mock.Mock(), ctx)
+        self.assertFalse(record.exists())
+        self.launch(mock.Mock(), ctx)
+        self.assertEqual(record.read_text(), f"{self.project}\n")
+        self.assertFalse(self.projects.exists())
+
+    def test_mapped_data_rejects_read_only_symlinks_and_env_conflicts(self):
+        ctx, root = self.mapped(kind="ro")
+        self.assertIn("writable", self.launch(mock.Mock(), ctx)[0])
+        for key in ("OPENCODE_DB", "XDG_DATA_HOME"):
+            ctx, _ = self.mapped()
+            ctx.env.append((key, "/elsewhere"))
+            self.assertIn(key, self.launch(mock.Mock(), ctx)[0])
+        root.rmdir()
+        root.symlink_to(self.data)
+        ctx.env.pop()
+        self.assertIn("symlink", self.launch(mock.Mock(), ctx)[0])
+
+    def test_individual_database_or_sidecar_binds_refused(self):
+        pid, _, _ = self.files()
+        for fs, name in [("ext4", "opencode.db"), ("nfs", f"projects/{pid}.db-wal"),
+                         ("nfs", f"projects/{pid}.lock")]:
+            ctx, _ = self.mapped(f".local/share/opencode/{name}")
+            sandbox = mock.Mock()
+            code, _, _ = self.run_harness(sandbox, ctx, fs)
+            self.assertIn("as a directory", code)
+            sandbox.run_setup.assert_not_called()
+
+    def test_database_and_sidecar_symlinks_refused_before_setup(self):
+        pid, _, _ = self.files()
+        shared = self.home / "elsewhere.db"
+        shared.write_text("preserve")
+        for fs in ("ext4", "nfs"):
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                with self.subTest(fs=fs, suffix=suffix):
+                    ctx, root = self.mapped(".local/share/opencode/projects")
+                    db = root / f"{pid}.db" if fs == "nfs" else self.data / "opencode.db"
+                    link = db.with_name(db.name + suffix)
+                    link.symlink_to(shared if not suffix else self.home / "missing")
+                    sandbox = mock.Mock()
+                    code, _, _ = self.run_harness(sandbox, ctx, fs)
+                    self.assertIn("symlink", code)
+                    self.assertIn(str(link), code)
+                    sandbox.run_setup.assert_not_called()
+                    self.assertFalse((root / f"{pid}.path").exists())
+                    link.unlink()
+        self.assertEqual(shared.read_text(), "preserve")
 
     def test_data_dir_is_plain_files_in_the_home(self):
         self.assertFalse(hasattr(Opencode(), "binds"))
@@ -457,6 +551,7 @@ import sys
 from pathlib import Path
 from agtbox.locking import filesystem_type, launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 worker = '''
 import signal, sys, time
 signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(42))
@@ -468,9 +563,9 @@ while time.time() < deadline:
 sys.exit(1)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         with subprocess.Popen([sys.executable, "-c", script, str(self.lock)],
                               cwd=Path(__file__).resolve().parents[1],
@@ -499,6 +594,7 @@ import fcntl, sys, termios
 from pathlib import Path
 from agtbox.locking import launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 # This launcher is the session leader; acquire stdin as its controlling terminal.
 fcntl.ioctl(sys.stdin.fileno(), termios.TIOCSCTTY, 0)
 worker = '''
@@ -515,9 +611,9 @@ while time.time() < deadline:
 sys.exit(1)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, sys.argv[1]]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, sys.argv[1], '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         master, slave = pty.openpty()
         try:
@@ -556,6 +652,7 @@ import sys
 from pathlib import Path
 from agtbox.locking import launch_lock
 from agtbox.sandboxes.bwrap import Bwrap
+from types import SimpleNamespace
 worker = '''
 import signal, sys, time
 count = 0
@@ -571,9 +668,9 @@ time.sleep(0.5)
 sys.exit(count)
 '''
 sandbox = Bwrap()
-sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker]
+sandbox.build_run_argv = lambda ctx: [sys.executable, '-c', worker, '--']
 with launch_lock(Path(sys.argv[1]), '/project'):
-    raise SystemExit(sandbox.wait(None))
+    raise SystemExit(sandbox.wait(SimpleNamespace(env=[])))
 """
         with subprocess.Popen([sys.executable, "-c", script, str(self.lock)],
                               cwd=Path(__file__).resolve().parents[1],

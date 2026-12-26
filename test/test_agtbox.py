@@ -32,24 +32,35 @@ AGTBOX = REPO / "bin" / "agtbox.py"  # the shim entry point (see ShimEntryPoint)
 # phases apart: an install (carries AGT_NPM_PKGS) -> INST:, an image build ->
 # BUILD:, anything else (the real bwrap or `podman run`) -> ARG:. `podman image
 # exists` reports present (skip build); `run ... uname -m` answers the arch probe.
-STUB = r"""#!/usr/bin/env bash
-prefix=ARG
-# The skeleton copy runs as a captured command (stdout swallowed): flag it on
-# stderr, which the launcher passes through. SKEL_FAIL makes it fail.
-case " $* " in
-  *"/etc/skel"*) echo SKEL >&2; if [ -n "${SKEL_CHMOD:-}" ]; then chmod 755 "$SKEL_CHMOD"; fi; if [ -n "${SKEL_FAIL:-}" ]; then exit 3; fi ;;
-esac
-case " $* " in *AGT_NPM_PKGS*) prefix=INST ;; esac
-case "$1" in
-  image) exit 0 ;;
-  build) printf 'BUILD:%s\n' "$@"; exit 0 ;;
-  run)
-    case " $* " in
-      *" uname -m "*) echo aarch64; exit 0 ;;
-    esac ;;
-esac
-printf "${prefix}:%s\n" "$@"
-exit 0
+STUB = "#!" + sys.executable + r"""
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if os.environ.get("RAW_LOG"):
+    with open(os.environ["RAW_LOG"], "a") as out:
+        print(json.dumps(args), file=out)
+if args[0] == "image":
+    sys.exit(0)
+if args[-2:] == ["uname", "-m"]:
+    print("aarch64")
+    sys.exit(0)
+if "/etc/skel" in " ".join(args):
+    print("SKEL", file=sys.stderr)
+    if os.environ.get("SKEL_CHMOD"):
+        os.chmod(os.environ["SKEL_CHMOD"], 0o755)
+    sys.exit(3 if os.environ.get("SKEL_FAIL") else 0)
+# Show the effective settings in the old logical form for the CLI assertions.
+if "--args" in args:
+    i = args.index("--args")
+    with os.fdopen(int(args[i+1]), "rb") as f:
+        args[i:i+2] = f.read().decode().split("\0")[:-1]
+elif "--env-file" in args:
+    i = args.index("--env-file")
+    args[i:i+2] = [word for line in Path(args[i+1]).read_text().splitlines() for word in ("-e", line)]
+prefix = "BUILD" if args[0] == "build" else "INST" if "AGT_NPM_PKGS" in " ".join(args) else "ARG"
+for word in args:
+    print(prefix + ":" + word)
+sys.exit(int(os.environ.get("RUN_STATUS", 0)))
 """
 
 
@@ -1263,6 +1274,37 @@ class Env(LauncherTest):
         ab = self.home / ".agent-box"
         ab.mkdir(exist_ok=True)
         (ab / "config.json").write_text(json.dumps({"env": env}))
+
+    def test_secret_values_never_in_engine_arguments(self):
+        self.write_host(["TOKEN", "OTHER=literal-dummy"])
+        self.stamp.unlink()
+        log = self.tmp / "raw"
+        for engine in ("bwrap", "podman"):
+            result = self.launch_capture("opencode", "-s", engine,
+                                         env_add={"TOKEN": "exported-dummy", "RAW_LOG": str(log)})
+            self.assertEqual(result.rc, 0, result.err)
+            self.assertGreaterEqual(len(log.read_text().splitlines()), 4)
+            for value in ("literal-dummy", "exported-dummy"):
+                self.assertNotIn(value, log.read_text() + result.err)
+                self.assertIn(value, " ".join(result.inst))
+                self.assertIn(value, " ".join(result.argv))
+            log.unlink()
+
+    def test_podman_refuses_a_line_break_and_bwrap_passes_it(self):
+        self.write_host(["TOKEN"])
+        env = {"TOKEN": "dummy\nsecond"}
+        rc, argv, err = self.launch("claude", "-s", "bwrap", env_add=env)
+        self.assertEqual(rc, 0, err)
+        self.assertArg(argv, "TOKEN")
+        rc, argv, err = self.launch("claude", "-s", "podman", env_add=env)
+        self.assertEqual((rc, argv), (1, []))
+        self.assertIn("TOKEN has a line break", err)
+        self.assertNotIn("dummy", err)
+
+    def test_launch_returns_the_harness_status(self):
+        for engine in ("bwrap", "podman"):
+            rc, _, err = self.launch("claude", "-s", engine, env_add={"RUN_STATUS": "37"})
+            self.assertEqual(rc, 37, err)
 
     def test_nothing_harness_specific_by_default(self):
         rc, argv, err = self.launch("claude", "-s", "bwrap", env_add={"ANTHROPIC_API_KEY": "sek"})

@@ -3,7 +3,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 
 
 class Sandbox(ABC):
@@ -15,7 +17,23 @@ class Sandbox(ABC):
         return bool(shutil.which(cls.name))
 
     @abstractmethod
-    def fmt_env(self, pairs): ...
+    def env_data(self, pairs):
+        """The env `pairs` as the bytes of a file this sandbox can read."""
+    @abstractmethod
+    def env_args(self, fd):
+        """The options that read that file from the inherited descriptor `fd`."""
+
+    @contextmanager
+    def with_env(self, argv, pairs):
+        """Yield (argv, fd): argv plus the options that read `pairs` from a temp
+        file. The file is already deleted; only its descriptor `fd`, which the
+        sandbox must inherit, leads to it."""
+        with tempfile.TemporaryFile() as f:
+            f.write(self.env_data(pairs))
+            f.seek(0)  # also flushes
+            end = argv.index("--")
+            yield [*argv[:end], *self.env_args(f.fileno()), *argv[end:]], f.fileno()
+
     @abstractmethod
     def mount_entries(self):
         """The sandbox layer: this sandbox's own system mounts (agtbox.mounts.Mount)."""
@@ -48,8 +66,12 @@ class Sandbox(ABC):
         return args
 
     def run(self, ctx):
-        argv = self.build_run_argv(ctx)
-        os.execvp(argv[0], argv)
+        with self.with_env(self.build_run_argv(ctx), ctx.env) as (argv, fd):
+            os.set_inheritable(fd, True)
+            # Python ignores these; exec would pass that on to the sandbox.
+            for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+                signal.signal(signum, signal.SIG_DFL)
+            os.execvp(argv[0], argv)
 
     def wait(self, ctx):
         """Run without exec so the caller can clean up; returns the exit status.
@@ -68,7 +90,8 @@ class Sandbox(ABC):
                     signal.SIGINT: lambda signum, frame: None}
         previous = {s: signal.signal(s, h) for s, h in handlers.items()}
         try:
-            with subprocess.Popen(self.build_run_argv(ctx)) as child:
+            with self.with_env(self.build_run_argv(ctx), ctx.env) as (argv, fd), \
+                    subprocess.Popen(argv, pass_fds=(fd,)) as child:
                 while True:  # poll, so a forward is never held up by a blocking wait
                     try:
                         code = child.wait(timeout=0.5)
@@ -83,15 +106,18 @@ class Sandbox(ABC):
     def capture(self, ctx, cmd):
         """Run `cmd` in the sandbox without a TTY; return (returncode, stdout).
         stdin is /dev/null; stderr passes through."""
-        done = subprocess.run(self.build_run_argv(ctx, cmd, tty=False),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              encoding="utf-8", errors="replace", check=False)
+        with self.with_env(self.build_run_argv(ctx, cmd, tty=False), ctx.env) as (argv, fd):
+            done = subprocess.run(argv, pass_fds=(fd,),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  encoding="utf-8", errors="replace", check=False)
         return done.returncode, done.stdout
 
     def run_setup(self, ctx):
         if not ctx.harness.setup_args:
             return
         argv = self.build_run_argv(ctx, [ctx.harness.bin, *ctx.harness.setup_args])
-        if subprocess.run(argv, check=False).returncode != 0:
+        with self.with_env(argv, ctx.env) as (argv, fd):
+            code = subprocess.run(argv, pass_fds=(fd,), check=False).returncode
+        if code != 0:
             print(f"Agent Box: warning: `{ctx.harness.name} {' '.join(ctx.harness.setup_args)}` "
                   "failed; launching anyway.", file=sys.stderr)

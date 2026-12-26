@@ -93,8 +93,9 @@ when using the per-project layout. Never place a lock in the shadowed home.
 - Network data uses the existing project ID and relative database name.
   Place the lock, path record and reported host DB path in the resolved
   projects directory. Hold the lock through setup and child exit. Reject
-  individual DB, sidecar or lock mounts that split this storage. A symlinked
-  database file inside the directory is the user's own and keeps working.
+  individual DB, sidecar or lock mounts that split this storage. Refuse links at
+  managed database and sidecar paths before setup so the database stays
+  on the filesystem selected for locking.
 - Preserve existing OPENCODE_DB behavior for unmapped homes. For redirected
   data, refuse explicit DB or XDG data overrides that would make the chosen
   path ambiguous. Do not add routing for arbitrary env paths. Explain how
