@@ -331,6 +331,19 @@ class BwrapArgv(unittest.TestCase):
         self.assertEqual(argv[-1], "--resume")        # extra args last
         self.assertNotIn("--setenv", argv)
 
+    def test_devices_bound_after_the_mounts(self):
+        from agtbox.sandboxes.bwrap import Bwrap
+        ctx = self._ctx()
+        self.assertNotIn("--dev-bind", Bwrap().build_run_argv(ctx))
+        ctx.devices = ["/dev/a", "/dev/b"]
+        argv = Bwrap().build_run_argv(ctx)
+        i = argv.index("--dev-bind")
+        self.assertEqual(argv[i:i + 6], ["--dev-bind", "/dev/a", "/dev/a",
+                                         "--dev-bind", "/dev/b", "/dev/b"])
+        self.assertGreater(i, argv.index("--dev"))
+        self.assertGreater(i, argv.index("/ro"))
+        self.assertLess(i, argv.index("--"))
+
     def test_command_is_bin_then_user_args(self):
         from agtbox.sandboxes.bwrap import Bwrap
         ctx = self._ctx()
@@ -387,6 +400,19 @@ class BwrapArgv(unittest.TestCase):
 
 
 class PodmanArgv(unittest.TestCase):
+    def test_devices_keep_the_users_groups(self):
+        from agtbox.sandboxes.podman import Podman
+        ctx = self._ctx()
+        argv = Podman().build_run_argv(ctx, tty=False)
+        self.assertNotIn("--device", argv)
+        self.assertNotIn("keep-groups", argv)
+        ctx.devices = ["/dev/a", "nvidia.com/gpu=all"]
+        argv = Podman().build_run_argv(ctx, tty=False)
+        i = argv.index("--group-add")
+        self.assertEqual(argv[i:i + 6], ["--group-add", "keep-groups", "--device", "/dev/a",
+                                         "--device", "nvidia.com/gpu=all"])
+        self.assertLess(i, argv.index("--"))
+
     def test_tty_false_never_allocates_a_tty(self):
         from unittest import mock
 

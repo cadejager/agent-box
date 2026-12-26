@@ -49,12 +49,23 @@ class Parse(unittest.TestCase):
 
     def test_skeleton_round_trips_to_empty(self):
         c = parse(json.dumps(SKELETON), "f.json", "/h")
-        self.assertEqual((c.home, c.block, c.rw, c.ro, c.env),
-                         (None, [], [], [], []))
+        self.assertEqual((c.home, c.block, c.rw, c.ro, c.devices, c.env),
+                         (None, [], [], [], [], []))
 
     def test_skeleton_shape(self):
         self.assertEqual(SKELETON, {"home": "", "block": [],
-                                    "mounts": {"rw": [], "ro": []}, "env": []})
+                                    "mounts": {"rw": [], "ro": []},
+                                    "devices": [], "env": []})
+
+    def test_devices_kept_as_written(self):
+        given = ["/dev/dri/renderD128", "nvidia.com/gpu=all", "/dev/a:/dev/b"]
+        self.assertEqual(parse(json.dumps({"devices": given}), "f", "/h").devices, given)
+        self.assertEqual(parse("{}", "f", "/h").devices, [])
+
+    def test_bad_devices_refused(self):
+        for value in ("/dev/x", [1], [""], ["/dev/x\0"], [{"dst": "/a", "src": "/a"}]):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "f.json: devices: "):
+                parse(json.dumps({"devices": value}), "f.json", "/h")
 
     def test_env_parsed(self):
         c = parse('{"env":["A_1","B=x=y","C="]}', "f", "/h")

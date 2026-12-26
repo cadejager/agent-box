@@ -77,6 +77,12 @@ class Parser(unittest.TestCase):
         self.assertEqual((ns.command, ns.project, ns.rw, ns.yes, ns.sandbox),
                          ("config", "/p", [], False, "bwrap"))
 
+    def test_config_devices(self):
+        self.assertEqual(self.parse("config", "-d", "/dev/a", "-d", "/dev/b").devices,
+                         ["/dev/a", "/dev/b"])
+        self.assertEqual(self.parse("config").devices, [])
+        self.assertEqual(self.exits("bash", "-d", "/dev/a"), 2)
+
     def test_update_build_flags(self):
         self.assertEqual(self.parse("update", "-s", "podman", "--home", "/h").home, "/h")
         self.assertEqual(self.parse("build", "-s", "bwrap").sandbox, "bwrap")

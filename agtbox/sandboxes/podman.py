@@ -136,6 +136,9 @@ class Podman(Sandbox):
         if tty is None:
             tty = sys.stdin.isatty() and sys.stdout.isatty()
         pd = ["run", "-i", *(["-t"] if tty else []), "--rm", "--security-opt", "label=disable"]
+        if ctx.devices:  # keep-groups: many device nodes open only through a group
+            pd += ["--group-add", "keep-groups"]
+            pd += [a for d in ctx.devices for a in ("--device", d)]
         pd += self.mount_args(ctx.mounts) + ["-w", ctx.project_dir]
         return ["podman", *pd, "--", core.IMAGE, *(cmd or self.command(ctx))]
 

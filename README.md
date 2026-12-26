@@ -50,7 +50,7 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | Command | What it does |
 |---------|--------------|
 | `<harness>` | Run `claude`, `opencode`, `codex`, `pi` or `bash` in the project's sandbox |
-| `config` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) and env names. With `-w`/`-r`/`-H`, or when the project has no config yet, it first shows the changes and the resulting mounts and asks before writing. Works with no sandbox installed (without the sandbox's own mounts) |
+| `config` | Print the project's config files, sandbox, home, planned mounts (with layers and overrides) devices and env names. With `-w`/`-r`/`-d`/`-H`, or when the project has no config yet, it first shows the changes and the resulting mounts and asks before writing. Works with no sandbox installed (without the sandbox's own mounts) |
 | `update` | Refresh the core toolchain and every harness's packages in a home; works in any directory |
 | `build` | Update the sandbox image: fetches the current base image and rebuilds only what changed (podman; no-op under bwrap) |
 
@@ -60,6 +60,7 @@ The harness or command comes **first**, its flags after it; each has its own `-h
 | `-s SANDBOX` | Sandbox: `bwrap` or `podman` (default: auto — highest priority available) |
 | `-w PATH` | (`config`) mount PATH **read-write** (repeatable) |
 | `-r PATH` | (`config`) mount PATH **read-only** (repeatable) |
+| `-d DEVICE` | (`config`) pass a device to the sandbox (repeatable); see [Devices](#devices) |
 | `-H HOME`, `--home HOME` | (`config`/`update`) the Agent Box home dir; its `<arch>` subdirectory is mounted as `$HOME` (default: the host config's `home`, else `~/.agent-box/home`) |
 | `-y` | (`config`) apply without asking (the preview is still printed, with a warning) |
 
@@ -272,12 +273,14 @@ Three JSON files share one shape: the **built-in** `config.json` in this repo, t
     "rw": [{"dst": "~/data", "src": "/gpfs/you/data"}],
     "ro": [{"dst": "/opt/tools", "src": "/opt/tools"}]
   },
+  "devices": [],
   "env": []
 }
 ```
 
 - `home` — the Agent Box home. A launch reads it **only from the project file**, which `config` always fills in with a resolved path. The host and built-in values are defaults for `config` and `update`.
 - `mounts.rw`, `mounts.ro` — `{"dst", "src"}` entries: `dst` is the path inside the sandbox (absolute, or `~/…` for the sandbox `$HOME`), `src` the host path (absolute or `~/…`). A plain mount is just one with `dst` equal to `src`. The lists add up across layers. A hand-written `~/…` (in `src` or `home`) expands to your `$HOME` as is; if that goes through a symlink, launches refuse it like any other symlinked path, so write the real path there.
+- `devices` — devices for the sandbox (below). The lists add up across layers.
 - `env` — environment variables for the sandbox (below).
 - `block` — paths that may never be mounted (below). The lists add up; no layer can remove a block.
 - Unknown keys, wrong types and invalid JSON stop the launch with an error naming the file. Hand edits are checked at every launch like `config`'s own entries.
@@ -298,6 +301,24 @@ A host file for an HPC system might be:
 ```
 
 `~/.agent-box/` is never mounted, so the agent can neither read nor change these files, and a cloned repo can't bring its own mounts.
+
+### Devices
+
+The sandbox gets no hardware devices unless you list them. To let an agent run its own LLM server on an Intel, AMD or other Mesa-supported GPU through Vulkan (Linux only):
+
+```bash
+agtbox.py config -d /dev/dri/renderD128 -r /sys -w ~/models
+```
+
+- `ls /dev/dri` shows your GPUs; with more than one, pick the right `renderD…`.
+- `-w` doesn't work for devices: a device in an ordinary mount can't be opened.
+- Many GPU drivers also need `/sys`. Without it, Vulkan under bwrap finds no GPU and may silently use the CPU. Podman shows its own read-only `/sys`.
+- Under bwrap the host's GPU drivers are used. The podman image has none.
+- To check, run `vulkaninfo --summary` in `agtbox.py bash` (package `vulkan-tools`). `llvmpipe` alone means CPU only.
+
+Each entry goes to the sandbox as written: bwrap's `--dev-bind`, or podman's `--device` (so `nvidia.com/gpu=all` works only there). Agent Box doesn't check that a device exists or works; the sandbox reports a missing one. An entry can't be a blocked path (below), because bwrap would mount a plain folder read-write. With a device listed, podman also gets `--group-add keep-groups`, since many devices open only through a group such as `render`; that needs the `crun` runtime.
+
+A device gives the agent direct access to its kernel driver, and GPU drivers are large, so list one only in projects that need it. `/sys` shows the agent details of your hardware.
 
 ### Environment
 
