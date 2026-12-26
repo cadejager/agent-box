@@ -360,6 +360,7 @@ agtbox/
   config.py               # the JSON config layers (built-in, host, project)
   mounts.py               # the mount planner: layers, blocks, overrides, ordering, tree
   install.py              # ensure_tools + install_script
+  install.sh              # Bash template rendered and run inside the sandbox
   releases.py             # the downloadable-tool table (node, uv, gh, glab)
   context.py              # RunContext dataclass
   home.py                 # the Agent Box home: per-arch layout, /tmp, skeleton
@@ -406,6 +407,7 @@ CLAUDE.md                 # terse architecture reference (for AI assistants)
 
 - **The agent can persist only to:** the project, the Agent Box home, the per-home `/tmp` dir, and any `rw` mounts. Everything else is read-only; global installs persist in the home (and are shared between runs and harnesses) by design.
 - **What stays *readable*:** `/usr` and `/etc` are bound read-only (needed for the toolchain, DNS, and the CA trust store), so system files there — including things like `/etc/passwd` and host config — are visible to the agent, just not writable. Your real home directory, SSH/cloud keys, and the rest of the filesystem are hidden entirely (`$HOME` is the Agent Box home).
+- **Interrupted update.** If an update can't download node (offline, a blocked host), nothing changes and the installed tools keep working. If it is interrupted after that, the next launch finishes the job.
 - **Concurrent runs share** the home (so agents see each other's config, logins and installs); simultaneous installs of the same package could race, and concurrent writes to one harness's files aren't locked against each other.
 - **Shared network.** The agent reaches the network like the host does — including services on `127.0.0.1` and cloud metadata endpoints. That's required for it to reach its APIs, but don't bind sensitive dev services to loopback while an agent is running.
 - **Recommended host hardening (TTY injection).** A sandboxed process sharing your terminal can use the legacy `TIOCSTI` ioctl to push keystrokes into your shell — commands that would run *after* the agent exits. Close it once on the host (it's the kernel default on some distros but not all): `echo 'dev.tty.legacy_tiocsti=0' | sudo tee /etc/sysctl.d/99-agtbox.conf && sudo sysctl --system`. This doesn't affect clipboard copy/paste (that's OSC 52 / `xclip`-style, unrelated to `TIOCSTI`).

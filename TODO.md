@@ -13,26 +13,6 @@ Work in this order. Numbers in parentheses refer to the review findings at
 `b0583b1`. The numbered backlog below owns the longer-running items. In
 particular, leave Podman proxy inheritance for the network work in item 2.
 
-### Step C — Simplify installation and recovery
-
-[Design for step C](docs/superpowers/specs/2026-12-22-installation-recovery-design.md)
-
-- **Recovery (#9)**. For now, only invalidate the core stamp before a
-  required core update can modify the installation. Restore it on core
-  success. Leave it alone for harness-only installs. Test a failed update
-  with a pre-existing stamp followed by a launch that retries core setup.
-  Preserve best-effort optional downloads. Defer serialization and atomic
-  upgrades.
-- Move the Bash body to `agtbox/install.sh`. Read it relative to the module,
-  keep `releases.render` and its substitutions, and run the rendered script
-  inside the sandbox as today. Test rendering for both architectures,
-  `bash -n` on the rendered script, and a launch from outside the checkout.
-- Extract only the repeated preparation steps from `_launch` and `_update`
-  if that reduces code. Keep separate entry points. Launch requires project
-  config, prepares run mountpoints and copies skel. Update uses host defaults
-  or `-H`, reads no project config and gets only install mounts. Assert that
-  neither install path gets the project, skill or extra user mounts.
-
 ### Step D — Validation, documentation and CI
 
 [Design for step D](docs/superpowers/specs/2026-12-22-validation-and-ci-design.md)

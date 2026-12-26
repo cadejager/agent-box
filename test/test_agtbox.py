@@ -1276,6 +1276,29 @@ class InstallTrigger(LauncherTest):
             self.assertIn(pkg, pkgs)
         self.assertEqual(r.argv, [])
 
+    def test_update_ignores_broken_project_config_and_uses_explicit_home(self):
+        self.configure().write_text("{")
+        base = self.tmp / "other-home"
+        self.home_tmp(base)
+        for engine in ("bwrap", "podman"):
+            result = self.launch_capture("update", "-s", engine, "-H", str(base))
+            self.assertEqual(result.rc, 0, result.err)
+            args = " ".join(result.inst)
+            self.assertIn(str(base / ARCH), args)
+            self.assertNotIn(str(self.app), args)
+            self.assertNotIn("SKEL", result.err)
+            self.assertNotIn("skills/agent-box", args)
+
+    def test_update_gets_no_project_env_or_mounts(self):
+        path = self.configure(rw=[self.rw])
+        path.write_text(json.dumps({**json.loads(path.read_text()), "env": ["ONLY_HERE=1"]}))
+        for engine in ("bwrap", "podman"):
+            result = self.launch_capture("update", "-s", engine)
+            self.assertEqual(result.rc, 0, result.err)
+            args = " ".join(result.inst)
+            for word in ("ONLY_HERE", str(self.rw), str(self.app)):
+                self.assertNotIn(word, args)
+
     def test_update_needs_no_project_config(self):
         other = self.tmp / "unconfigured"
         other.mkdir()
